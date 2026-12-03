@@ -28,9 +28,9 @@ flate2 = "1.1.11"
 futures = "0.3.34"
 getrandom = "0.4.3"
 hex = "0.4.3"
-goatgan-formats = { version = "0.1.0", path = "../goatgan-formats" }
-goatgan-rules = { version = "0.1.0", path = "../goatgan-rules" }
-goatgan-storage = { version = "0.1.0", path = "../goatgan-storage" }
+goatgan-formats = { version = "0.2.0", path = "../goatgan-formats" }
+goatgan-rules = { version = "0.2.0", path = "../goatgan-rules" }
+goatgan-storage = { version = "0.2.0", path = "../goatgan-storage" }
 lettre = { version = "0.11.24", default-features = false, features = ["aws-lc-rs", "builder", "hostname", "rustls-platform-verifier", "smtp-transport", "tokio1-rustls"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 rpassword = "7.5.4"
