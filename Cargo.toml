@@ -10,3 +10,11 @@ authors = ["The Goatgan Repo Authors"]
 repository = "https://github.com/KonnaCoffe/goatgan_repo"
 keywords = ["artifact-repository", "maven", "npm", "docker-registry", "air-gapped"]
 categories = ["web-programming::http-server", "development-tools"]
+
+# Tests hash many passwords with Argon2. Unoptimized it takes about a second per hash, so the
+# password hash crates are built optimized in the dev and test profiles too.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
