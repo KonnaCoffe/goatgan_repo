@@ -49,7 +49,7 @@
 | **둘러보기** | 읽기 전용 `/browse/` 화면(프로젝트·버전·파일), 버전 배지, Markdown 저장소 소개 |
 | **운영** | 실시간 요청을 보는 관리 콘솔, 감사 기록, 정리 정책, 블롭 GC, Prometheus `/metrics`, OpenAPI |
 | **에이전트** | 같은 포트의 MCP 엔드포인트 `/mcp`: 읽기 도구, 일괄 반입, 미리 받기, 확인을 거치는 일괄 삭제. 모두 토큰 스코프 안에서 |
-| **업데이트** | 서명된 릴리스에서 받는 `goatgan update`, 폐쇄망은 관리 API로 서명된 업데이트 패키지를 올려 적용 |
+| **업데이트** | 서명된 릴리스에서 받는 `goatgan update`, 폐쇄망은 관리 콘솔에서 서명된 업데이트 패키지를 올려 적용 |
 | **화면 언어** | 한국어·영어, 언어 팩으로 더하기 |
 
 ## 빠르게 시작하기
@@ -170,8 +170,7 @@ cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo
 
 ## 로드맵
 
-다음은 내장 TLS, OpenTelemetry, 저장소별 storage, 컨테이너 이미지, PostgreSQL,
-콘솔 업데이트 화면이에요. [docs/architecture.md](docs/architecture.md) 12장에 있어요.
+다음은 내장 TLS, OpenTelemetry, 저장소별 storage, 컨테이너 이미지, PostgreSQL이에요. [docs/architecture.md](docs/architecture.md) 12장에 있어요.
 
 ## 기여하기
 

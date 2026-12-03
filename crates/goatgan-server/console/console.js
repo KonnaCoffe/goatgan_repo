@@ -168,6 +168,8 @@ const ERR_BY_COMMAND = {
   "cleanup.run": { conflict: "이 저장소의 정리가 이미 돌고 있어요. 끝난 뒤에 다시 해 주세요.", not_found: "저장소가 이미 지워졌어요." },
   "gc.run": { conflict: "블롭 GC가 이미 돌고 있어요. 끝난 뒤에 다시 해 주세요." },
   "blobs.verify": { conflict: "블롭 검증이 이미 돌고 있어요. 끝난 뒤에 다시 해 주세요." },
+  "update.apply": { forbidden: "비밀번호가 맞지 않거나, 비밀번호로 로그인한 콘솔이 아니에요.", unavailable: "원격 업데이트가 꺼져 있거나 업데이트 도우미가 준비되지 않았어요.", conflict: "실행 중인 작업이 있거나 이미 업데이트를 적용하는 중이에요. 작업이 끝난 뒤에 다시 해 주세요.", not_found: "올라온 패키지가 바뀌었어요. 화면을 다시 확인해 주세요." },
+  "update.cancel": { forbidden: "비밀번호로 로그인한 콘솔에서만 취소할 수 있어요.", conflict: "이미 적용하는 중이라 취소할 수 없어요." },
 };
 const ERR_GENERIC = {
   forbidden: "이 작업을 할 권한이 없어요.",
@@ -265,7 +267,7 @@ function errText(name, err) {
 }
 
 function onMessage(m) {
-  if (m.type === "hello") { S.hello = m; renderChrome(); return; }
+  if (m.type === "hello") { S.hello = m; S.bootVer ||= m.server.version; renderChrome(); return; }
   if (m.type === "reply") { const p = S.pending.get(m.id); if (!p) return; S.pending.delete(m.id); m.ok ? p.resolve(m.data) : p.reject(m.error); return; }
   if (m.type === "resync") { S.ws.send(JSON.stringify({ type: "subscribe", topics: m.topics })); return; }
   if (m.type === "event" && S.seq[m.topic] != null && m.seq !== S.seq[m.topic] + 1 && m.topic !== "requests") {
@@ -790,7 +792,7 @@ function xhrSend(method, url, body, onProgress) {
       if (x.status === 401) { signedOut("expired"); return rej(null); }
       // PUT은 403, 관리 API는 409로 비활성 저장소를 거절해요.
       const message = /is disabled/.test(x.responseText) ? tr("비활성 저장소라서 올리지 못했어요. 저장소 설정에서 다시 활성화해 주세요.") : UPLOAD_ERR[x.status] && tr(UPLOAD_ERR[x.status]);
-      rej({ status: x.status, message: message || tr("올리지 못했어요. 서버 응답 {status}", { status: x.status }) });
+      rej({ status: x.status, text: x.responseText, message: message || tr("올리지 못했어요. 서버 응답 {status}", { status: x.status }) });
     };
     x.onerror = () => rej({ message: tr("네트워크 오류로 올리지 못했어요.") });
     x.send(body);
@@ -2264,9 +2266,208 @@ function verifySection() {
 }
 
 /* =======================================================================
+ * 업데이트 (architecture.md 14.5). 서명된 .update 파일을 올리고, 미리 보고, 비밀번호를 다시 넣어 적용하거나 예약해요.
+ * 교체는 서버 밖의 업데이트 도우미가 해요. 서버가 다시 시작하는 동안 연결이 끊기고, 다시 붙으면 마지막 결과를 보여 줘요.
+ * ======================================================================= */
+const INSTALL_KIND = { archive: "압축 파일 (tar.gz, zip)", deb: "deb 패키지", rpm: "rpm 패키지", msi: "Windows 설치 프로그램 (msi)" };
+const UPDATE_REFUSED = {
+  bad_package: "업데이트 패키지가 아니거나 망가진 파일이에요. 릴리스에서 받은 .update 파일인지 확인해 주세요.",
+  bad_signature: "Goatgan Repo 릴리스 키로 서명되지 않은 패키지예요. 정식 릴리스에서 받은 파일만 올릴 수 있어요.",
+  bad_checksum: "패키지 안의 파일이 서명된 내용과 달라요. 파일을 다시 받아 주세요.",
+  wrong_platform: "다른 OS나 CPU용 패키지예요. 파일 이름의 OS와 CPU가 이 서버와 맞는지 확인해 주세요.",
+  wrong_install: "이 서버의 설치 방식에 쓸 파일이 패키지에 없어요.",
+  not_newer: "지금 버전보다 새 버전이 아니에요. 낮은 버전으로는 콘솔에서 내릴 수 없어요.",
+  too_old_to_upgrade_from: "지금 버전에서 바로 올릴 수 없는 패키지예요. 릴리스 노트의 중간 버전을 먼저 적용해 주세요.",
+};
+const UPDATE_UPLOAD_ERR = {
+  403: "비밀번호로 로그인한 관리자만 올릴 수 있어요.",
+  409: "업데이트를 적용하는 중이라 올릴 수 없어요.",
+  503: "원격 업데이트가 꺼져 있어요.",
+};
+/* "1.2.3"끼리 비교해요. 프리릴리스(-rc.1)는 같은 숫자의 정식보다 낮아요. */
+function cmpVer(a, b) {
+  const p = (v) => { const [core, pre] = String(v).split("-", 2); return [core.split(".").map(Number), pre]; };
+  const [x, xp] = p(a), [y, yp] = p(b);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  return xp === yp ? 0 : !xp ? 1 : !yp ? -1 : xp < yp ? -1 : 1;
+}
+const fmtWhen = (sec) => new Date(sec * 1000).toLocaleString(I18N.lang, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+function loadUpdate(force) {
+  if (!force && S.ui.upd !== undefined) return;
+  if (S.conn !== "open") return;
+  if (S.ui.upd === undefined) S.ui.upd = null;
+  send("update.status").then((r) => { S.ui.upd = r; S.ui.updErr = null; render(); }, (e) => { S.ui.updErr = e.message; render(); });
+}
+/* 적용 중이거나 예약이 있으면 3초마다, 연결이 끊겼다 붙으면 바로 다시 물어봐요. */
+setInterval(() => {
+  if (!S.signedIn || S.route.page !== "update" || S.conn !== "open") return;
+  const st = S.ui.upd;
+  if (st === undefined) return render();
+  if (S.ui.updWatch || st?.applying || st?.scheduled || S.ui.updLostAt) { S.ui.updLostAt = 0; loadUpdate(true); }
+}, 3000);
+setInterval(() => { if (S.route.page === "update" && S.conn !== "open" && S.ui.updWatch) S.ui.updLostAt = Date.now(); }, 1000);
+
+PAGES.update = {
+  main() {
+    loadUpdate();
+    const st = S.ui.upd;
+    const body = st ? [
+      updateVersionSection(st),
+      st.applying || (S.ui.updWatch && S.conn !== "open") ? updateApplyingSection(st) : null,
+      st.last ? updateLastSection(st) : null,
+      st.applying ? null : st.staged ? updateStagedSection(st) : null,
+      st.applying ? null : updateUploadSection(st),
+      updateHowSection(st),
+    ] : [sec(null, S.ui.updErr ? el("p", { class: "err", style: "margin:0" }, S.ui.updErr) : el("p", { class: "note", style: "margin:0" }, tr("업데이트 상태를 받는 중이에요.")))];
+    return [bar(tr("업데이트")), scroll(el("div", { style: "max-width:680px" }, ...body))];
+  },
+  side: null,
+};
+
+function updateVersionSection(st) {
+  const newer = st.latest && cmpVer(st.latest, st.current) > 0;
+  return sec(tr("지금 버전"), el("dl", { class: "props" },
+    el("dt", {}, tr("버전")), el("dd", { class: "mono" }, st.current),
+    el("dt", {}, tr("설치 방식")), el("dd", {}, tr(INSTALL_KIND[st.installKind] || st.installKind)),
+    el("dt", {}, tr("실행")), el("dd", {}, st.service ? tr("OS 서비스") : tr("서비스 없이 직접 실행")),
+    el("dt", {}, tr("새 릴리스")), el("dd", {}, newer ? el("b", { style: "color:var(--accent)" }, tr("{version}이 나왔어요.", { version: st.latest }))
+      : st.latest ? tr("최신 버전이에요.") : tr("확인하지 않아요. 설정 파일의 update.check를 켜면 하루에 한 번 확인해요."))));
+}
+
+function updateApplyingSection(st) {
+  const v = st.applying?.version || S.ui.updWatch?.version;
+  const lost = S.conn !== "open";
+  return sec(tr("적용하는 중"), el("div", { class: "confirm info", style: "margin:0" },
+    el("div", {}, tr("{version}을 적용하고 있어요.", { version: v }) + " " + (lost
+      ? tr("서버가 다시 시작하는 동안 연결이 끊겼어요. 다시 연결되면 결과를 보여 줘요.")
+      : tr("업데이트 도우미가 서버를 멈추고 바꾼 뒤 다시 시작해요. 보통 1분 안에 끝나요."))),
+    el("div", { class: "progress" }, el("i", { style: "width:100%;opacity:.5" }))));
+}
+
+function updateLastSection(st) {
+  const o = st.last;
+  // 지켜보던 적용의 결과가 오면 그만 물어봐요.
+  if (S.ui.updWatch && o.at >= S.ui.updWatch.at && !st.applying) S.ui.updWatch = null;
+  const head = o.ok ? tr("{from}에서 {to}로 바꿨어요.", { from: o.from, to: o.to })
+    : o.rolledBack ? tr("{to}로 바꾸지 못해서 {from}으로 되돌렸어요.", { from: o.from, to: o.to })
+    : tr("{to}로 바꾸지 못했어요.", { to: o.to });
+  const who = o.requestedBy ? tr("{ago}, {user} 요청", { ago: fmtAgo(o.at), user: o.requestedBy }) : fmtAgo(o.at);
+  return sec(tr("마지막 업데이트"), el("div", { class: o.ok ? "confirm info" : "confirm", style: "margin:0" },
+    el("div", { style: "margin-bottom:6px" }, el("b", {}, head), " ", el("span", { class: "muted" }, who)),
+    o.ok ? null : el("p", { class: "mono", style: "margin:0 0 6px;font-size:12px;white-space:pre-wrap" }, o.message),
+    o.ok ? null : el("p", { class: "note", style: "margin:0" }, o.rolledBack ? tr("서버는 이전 버전과 업데이트 전 DB로 돌아왔어요. 서버 로그와 위 메시지를 확인해 주세요.")
+      : tr("자동으로 되돌리지 못했어요. 위 메시지대로 이전 패키지를 설치하고 DB를 백업에서 복사해 주세요.")),
+    o.ok && S.bootVer && S.bootVer !== st.current ? el("div", { class: "inline", style: "margin-top:8px" },
+      el("span", { class: "note", style: "margin:0" }, tr("콘솔 화면도 새 버전으로 바뀌었어요.")),
+      el("button", { type: "button", class: "btn", onclick: () => location.reload() }, tr("새로 고침"))) : null));
+}
+
+function updateStagedSection(st) {
+  const p = st.staged;
+  const k = "upd.";
+  const running = [...S.jobs.values()].filter((j) => j.state === "running").length;
+  const ready = st.remote && st.helper;
+  const when = draft(k + "when", "now");
+  const cancel = (e) => act(e.currentTarget, () => send("update.cancel"), st.scheduled ? tr("예약을 취소하고 올린 패키지를 지웠어요.") : tr("올린 패키지를 지웠어요.")).then((r) => { if (r) { S.ui.upd = r; render(); } });
+  const apply = async (btn) => {
+    let at = null;
+    if (when === "later") {
+      const v = S.draft[k + "at"];
+      at = v ? Math.floor(new Date(v).getTime() / 1000) : NaN;
+      if (!Number.isFinite(at) || at <= nowSec()) return toast(tr("앞으로 올 시각을 골라 주세요."), true);
+    }
+    const r = await act(btn, () => send("update.apply", { version: p.version, at, password: S.draft[k + "pw"] || "" }),
+      at ? tr("{when}에 적용하도록 예약했어요.", { when: fmtWhen(at) }) : tr("업데이트를 시작했어요. 곧 서버가 다시 시작해요."));
+    delete S.draft[k + "pw"];
+    if (r) {
+      S.ui.upd = r;
+      if (!at) S.ui.updWatch = { version: p.version, at: nowSec() - 5 };
+    }
+    render();
+  };
+  const scheduled = st.scheduled;
+  return sec(tr("올린 패키지"),
+    el("dl", { class: "props" },
+      el("dt", {}, tr("바뀌는 버전")), el("dd", { class: "mono" }, `${st.current} → `, el("b", {}, p.version)),
+      el("dt", {}, tr("설치할 파일")), el("dd", { class: "mono" }, p.file),
+      el("dt", {}, tr("올린 때")), el("dd", {}, fmtAgo(p.uploadedAt)),
+      el("dt", {}, tr("DB 변경")), el("dd", {}, p.newMigrations.length
+        ? [tr("마이그레이션 {count}개", cnt(p.newMigrations.length)), el("ul", { class: "sample mono" }, p.newMigrations.map((m) => el("li", { title: m }, m)))]
+        : tr("없어요")),
+      p.notes ? [el("dt", {}, tr("릴리스 노트")), el("dd", { style: "white-space:pre-wrap" }, /^https?:\/\/\S+$/.test(p.notes.trim()) ? el("a", { href: p.notes.trim(), target: "_blank", rel: "noopener" }, p.notes.trim()) : p.notes)] : null),
+    el("p", { class: "note", style: "margin:12px 0 10px" },
+      tr("적용하는 동안 서버가 멈춰요. 바꾸기 전에 DB를 데이터 폴더의 backups에 복사해 두고, 새 버전이 뜨지 않으면 이전 버전으로 되돌려요."),
+      p.newMigrations.length ? " " + tr("DB 마이그레이션이 있어서 되돌리면 업데이트 뒤에 바뀐 내용은 잃어요.") : ""),
+    running ? el("p", { class: "err", style: "margin:0 0 10px" }, tr("실행 중인 작업이 {count}개 있어요. 작업이 끝나야 적용할 수 있어요.", cnt(running)), " ", el("a", { href: "#/imports" }, tr("작업 보기"))) : null,
+    st.service ? null : el("p", { class: "note", style: "margin:0 0 10px" }, tr("서비스로 실행하지 않아서 바꾼 뒤 서버를 직접 다시 시작해야 해요.")),
+    scheduled ? el("div", { class: "confirm info", style: "margin:0 0 10px" }, tr("{when}에 적용하도록 예약돼 있어요. {user} 요청.", { when: fmtWhen(scheduled.notBefore), user: scheduled.requestedBy })) : null,
+    !ready ? el("p", { class: "err", style: "margin:0 0 10px" }, !st.remote ? tr("원격 업데이트가 꺼져 있어서 적용할 수 없어요. 아래 켜는 방법을 봐 주세요.") : tr("업데이트 도우미가 준비되지 않아서 적용할 수 없어요. 아래 켜는 방법을 봐 주세요.")) : null,
+    ready && !scheduled ? [
+      el("div", { class: "inline", style: "margin-bottom:8px" },
+        field(tr("언제"), select(k + "when", [["now", "지금"], ["later", "시각 정하기"]], "now", () => render())),
+        when === "later" ? field(tr("적용할 시각"), input(k + "at", { type: "datetime-local" })) : null),
+      el("div", { class: "inline" },
+        input(k + "pw", { type: "password", autocomplete: "current-password", placeholder: tr("내 비밀번호"), "aria-label": tr("내 비밀번호"), onkeydown: (e) => { if (e.key === "Enter") apply(e.currentTarget.nextSibling); } }),
+        el("button", { type: "button", class: "btn primary", "data-mut": "", disabled: when === "now" && running > 0, onclick: (e) => apply(e.currentTarget) }, when === "later" ? tr("예약하기") : tr("적용하기")),
+        el("button", { type: "button", class: "btn", "data-mut": "", onclick: cancel }, tr("패키지 지우기"))),
+      el("p", { class: "note" }, tr("소프트웨어를 설치하는 일이라 내 비밀번호를 다시 넣어요. 감사 기록에 남아요.")),
+    ] : el("div", { class: "inline" }, el("button", { type: "button", class: "btn", "data-mut": "", onclick: cancel }, scheduled ? tr("예약 취소") : tr("패키지 지우기"))));
+}
+
+function updateUploadSection(st) {
+  const up = S.ui.updUp;
+  const pick = el("input", { type: "file", accept: ".update", hidden: "", onchange: (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) uploadUpdate(f); } });
+  return sec(tr("패키지 올리기"),
+    el("p", { class: "note", style: "margin:0 0 10px" }, st.staged
+      ? tr("다른 패키지를 올리면 지금 올라온 패키지 대신 써요. 거절된 파일은 지금 패키지를 지우지 않아요.")
+      : tr("릴리스 페이지의 goatgan-<버전>-<OS>-<CPU>.update 파일을 올려요. 서명, 파일, OS, 버전을 확인한 뒤에 보관해요. 24시간 동안 적용하지 않으면 지워요.")),
+    up ? el("div", { style: "font-size:13px" }, tr("{file} 올리는 중", { file: up.name }), up.p >= 1 ? " " + tr("서명을 확인하는 중이에요.") : ` ${Math.round(up.p * 100)}%`,
+      el("div", { class: "progress" }, el("i", { style: `width:${(up.p * 100).toFixed(1)}%` })))
+      : el("div", { class: "inline" }, pick, el("button", { type: "button", class: "btn", "data-mut": "", disabled: !st.remote, onclick: () => pick.click() }, icon("in", "width:14px;height:14px"), tr("파일 고르기"))),
+    S.ui.updUpErr ? el("p", { class: "err" }, S.ui.updUpErr) : null,
+    st.remote ? null : el("p", { class: "note" }, tr("원격 업데이트가 꺼져 있어서 올릴 수 없어요.")));
+}
+
+async function uploadUpdate(file) {
+  S.ui.updUp = { name: file.name, p: 0 }; S.ui.updUpErr = null; render();
+  try {
+    await xhrSend("PUT", `/api/admin/update/packages/${encodeURIComponent(file.name)}`, file, (p) => { S.ui.updUp = { name: file.name, p }; renderMain(); });
+    toast(tr("패키지를 확인하고 보관했어요."));
+    S.ui.updUp = null;
+    loadUpdate(true);
+  } catch (e) {
+    S.ui.updUp = null;
+    if (!e) return render();
+    let msg = UPDATE_UPLOAD_ERR[e.status] ? tr(UPDATE_UPLOAD_ERR[e.status]) : e.message;
+    if (e.status === 400) {
+      let err = "";
+      try { err = JSON.parse(e.text).error || ""; } catch {}
+      const code = err.split(":", 1)[0];
+      msg = UPDATE_REFUSED[code] ? tr(UPDATE_REFUSED[code]) : tr("올린 파일을 받지 않았어요: {reason}", { reason: err });
+    }
+    S.ui.updUpErr = msg;
+    render();
+  }
+}
+
+function updateHowSection(st) {
+  const off = !st.remote, noHelper = st.remote && !st.helper;
+  const unsupported = !st.service && st.installKind === "archive";
+  return sec(tr("원격 업데이트 켜기"),
+    el("dl", { class: "props" },
+      el("dt", {}, tr("설정")), el("dd", {}, st.remote ? tr("켜짐 (update.remote: true)") : el("span", { style: "color:var(--warn)" }, tr("꺼짐"))),
+      el("dt", {}, tr("업데이트 도우미")), el("dd", {}, st.helper ? tr("준비됨") : el("span", { style: "color:var(--warn)" }, tr("준비 안 됨")))),
+    off ? el("p", { class: "note", style: "margin:10px 0 8px" }, tr("서버 관리자가 설정 파일 goatgan.yaml에 update.remote: true를 넣고 서버를 다시 시작해야 켜져요. 관리자 계정으로 서버에 소프트웨어를 설치하게 되는 기능이라 기본은 꺼져 있어요.")) : null,
+    noHelper && !unsupported ? [el("p", { class: "note", style: "margin:10px 0 6px" }, tr("Linux에서는 서버에서 한 번 아래 명령으로 업데이트 도우미를 켜요.")),
+      el("div", { class: "inline" }, el("code", { class: "mono" }, "sudo systemctl enable --now goatgan-update.path"), copyBtn("sudo systemctl enable --now goatgan-update.path", "명령"))] : null,
+    unsupported ? el("p", { class: "note", style: "margin:10px 0 8px" }, tr("서비스로 설치하지 않은 서버는 원격 업데이트를 쓸 수 없어요. 서버에서 goatgan update --file <패키지>로 바꿔 주세요.")) : null,
+    el("p", { class: "note", style: "margin:0" }, tr("인터넷에 닿는 서버는 서버에서 goatgan update로 바로 받아 바꿀 수도 있어요. 낮은 버전으로 내리는 것도 그 명령으로만 해요.")));
+}
+
+/* =======================================================================
  * 5. 찾기 창 (⌘K)
  * ======================================================================= */
-const MENUS = [["overview", "개요"], ["live", "실시간 요청"], ["repos", "저장소"], ["imports", "반입"], ["bundles", "망분리 번들"], ["users", "사용자"], ["tokens", "토큰"], ["audit", "감사 기록"], ["settings", "네트워크와 설정"]];
+const MENUS = [["overview", "개요"], ["live", "실시간 요청"], ["repos", "저장소"], ["imports", "반입"], ["bundles", "망분리 번들"], ["users", "사용자"], ["tokens", "토큰"], ["audit", "감사 기록"], ["settings", "네트워크와 설정"], ["update", "업데이트"]];
 let palSel = 0;
 function palItems() {
   const q = $("palInput").value.trim().toLowerCase();

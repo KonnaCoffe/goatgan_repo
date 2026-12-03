@@ -52,7 +52,7 @@ air gap as bundles, and keep building from what you have.
 | **Browse** | Read-only `/browse/` pages for projects, versions and files, version badges, Markdown repository pages |
 | **Operations** | Admin console with live requests, audit log, cleanup policies, blob GC, Prometheus `/metrics`, OpenAPI |
 | **Agents** | MCP endpoint `/mcp` on the same port: read tools, bulk import, prefetch and confirmed bulk delete, all under token scopes |
-| **Updates** | `goatgan update` from signed releases, or signed update packages uploaded through the admin API on air-gapped servers |
+| **Updates** | `goatgan update` from signed releases, or signed update packages uploaded in the admin console on air-gapped servers |
 | **Languages** | Korean and English UI, with add-on language packs |
 
 ## Quick start
@@ -174,8 +174,8 @@ cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo
 
 ## Roadmap
 
-Next up: built-in TLS, OpenTelemetry, per-repository storage, a container image,
-PostgreSQL, and a console screen for updates. See chapter 12 of [docs/architecture.md](docs/architecture.md).
+Next up: built-in TLS, OpenTelemetry, per-repository storage, a container image
+and PostgreSQL. See chapter 12 of [docs/architecture.md](docs/architecture.md).
 
 ## Contributing
 
