@@ -11,7 +11,6 @@ use crate::config::RepoKind;
 #[derive(Debug, Clone)]
 pub struct Site {
     pub data_dir: PathBuf,
-    pub base_url: String,
     pub formats_dir: Option<PathBuf>,
 }
 

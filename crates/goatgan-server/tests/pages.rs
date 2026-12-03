@@ -9,6 +9,10 @@ async fn unknown_addresses_show_browsers_a_page_and_clients_a_bare_404() {
     let yaml = format!("data: {{ dir: '{}' }}\n", dir.path().display());
     let cfg: goatgan_server::config::Config = serde_yaml::from_str(&yaml).unwrap();
     let svc = goatgan_server::build(&cfg).await.unwrap();
+    // Before the first administrator only the setup screen answers.
+    goatgan_server::account::setup::create_admin(&svc, "admin", "Admin-password-1")
+        .await
+        .unwrap();
     let app = goatgan_server::http::router(goatgan_server::http::AppState::new(svc, &cfg));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());

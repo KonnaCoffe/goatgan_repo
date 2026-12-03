@@ -17,6 +17,7 @@ mod project_reads;
 mod projects;
 pub use project_reads::{FileRow, HitRow, ProjectRow, TreeEntry, VersionRow};
 mod repo_active;
+mod server_settings;
 pub use oci::Referrer;
 
 pub fn now_unix() -> i64 {

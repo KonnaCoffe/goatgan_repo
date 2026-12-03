@@ -12,11 +12,19 @@ use serde_json::Value;
 const SURFACES: &[(&str, &[&str])] = &[
     (
         "en.browse.json",
-        &["src/browse/page/browse.js", "src/browse/page/index.html"],
+        &[
+            "src/browse/page/browse.js",
+            "src/browse/page/index.html",
+            "console/theme.js",
+        ],
     ),
     (
         "en.console.json",
-        &["console/console.js", "console/index.html"],
+        &[
+            "console/console.js",
+            "console/index.html",
+            "console/theme.js",
+        ],
     ),
     (
         "en.account.json",

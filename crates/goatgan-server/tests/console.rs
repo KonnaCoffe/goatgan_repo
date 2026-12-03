@@ -11,6 +11,9 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_util::sync::CancellationToken;
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -41,12 +44,22 @@ async fn start_with(server_extra: &str) -> Server {
     let dir = tempfile::tempdir().unwrap();
     let yaml = format!(
         "server: {{ listen: \"127.0.0.1:0\", baseUrl: \"{BASE_URL}\", shutdownTimeout: 5s, {server_extra} }}\n\
-         data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\n\
+         data: {{ dir: '{}' }}\n\
          network: {{ mode: online, probeUrl: \"\" }}\n\
          repositories:\n  - {{ name: files, format: raw, kind: hosted }}\n",
         dir.path().display()
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
+    {
+        // The administrator these tests sign in as.
+        let seed = goatgan_server::build(&cfg).await.unwrap();
+        if seed.db.count_users().await.unwrap() == 0 {
+            goatgan_server::account::setup::create_admin(&seed, "admin", ADMIN_PASSWORD)
+                .await
+                .unwrap();
+        }
+        seed.db.close().await;
+    }
     let ready = Arc::new(Ready::default());
     let stop = CancellationToken::new();
     let task = {
@@ -59,10 +72,7 @@ async fn start_with(server_extra: &str) -> Server {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    let password = std::fs::read_to_string(dir.path().join("admin.password"))
-        .unwrap()
-        .trim()
-        .to_string();
+    let password = ADMIN_PASSWORD.to_string();
     Server {
         addr,
         password,

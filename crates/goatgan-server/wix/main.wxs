@@ -9,14 +9,17 @@
   service settings below still match that code.
 
   - Program Files\Goatgan Repo\bin\goatgan.exe, added to the system PATH.
-  - Service Goatgan ("Goatgan Repo"), automatic (delayed start), NT SERVICE\Goatgan,
-    restart after 5 s, 5 s, then 60 s on failure; started after install and upgrade.
+  - Service Goatgan ("Goatgan Repo"), automatic (delayed start), LocalSystem (so the
+    console can change the firewall rule), restart after 5 s, 5 s, then 60 s on failure;
+    started after install and upgrade.
   - Event log source Goatgan (Application log), message file goatgan.exe.
-  - %ProgramData%\Goatgan Repo: SYSTEM and Administrators full control, NT SERVICE\Goatgan
-    modify, nothing for Users (setup.code, admin.password and session.key live there).
+  - %ProgramData%\Goatgan Repo: SYSTEM and Administrators full control, nothing for
+    Users (setup.code and session.key live there).
     The folder and goatgan.yaml are permanent: uninstall removes the program and
     the service but keeps configuration, data (data\) and logs (logs\).
   - Upgrades never overwrite goatgan.yaml (NeverOverwrite + Permanent).
+  - The firewall rule Goatgan (added by `goatgan service install` with its open-firewall option, or by the
+    console) is removed on uninstall, kept on upgrade.
 -->
 
 <?if $(sys.BUILDARCH) = x64 or $(sys.BUILDARCH) = arm64 ?>
@@ -70,7 +73,7 @@
                                 Type='ownProcess'
                                 Start='auto'
                                 ErrorControl='normal'
-                                Account='NT SERVICE\Goatgan'
+                                Account='LocalSystem'
                                 Arguments='service run --config "[GOATGANDATADIR]goatgan.yaml"'
                                 Vital='yes'>
                                 <ServiceConfig
@@ -106,12 +109,11 @@
             <Directory Id='CommonAppDataFolder'>
                 <Directory Id='GOATGANDATADIR' Name='Goatgan Repo'>
                     <!-- Protected DACL (no inherited Users access), same as the icacls call in
-                         windows::install. S-1-5-80-2895655817-... is the service SID of NT SERVICE\Goatgan
-                         (SHA-1 of "GOATGAN"), so the ACL can be set before the service exists. -->
+                         windows::install. -->
                     <Component Id='DataFolder' Guid='4FCC1ECA-E288-4D43-9B81-E8A4E633D996' Permanent='yes'>
                         <CreateFolder>
                             <PermissionEx Id='DataFolderAcl'
-                                Sddl='D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;S-1-5-80-2895655817-2569637246-3997756895-2969527587-1852112680)' />
+                                Sddl='D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' />
                         </CreateFolder>
                     </Component>
                     <Component Id='Config' Guid='9189F686-348F-4944-BBD5-3D7B0162675D' Permanent='yes' NeverOverwrite='yes'>
@@ -126,8 +128,12 @@
              numbers), so sc.exe sets them after the service is registered. -->
         <CustomAction Id='GoatganRecovery' Directory='Bin' Execute='deferred' Impersonate='no' Return='check'
             ExeCommand='"[SystemFolder]sc.exe" failure Goatgan reset= 86400 actions= restart/5000/restart/5000/restart/60000' />
+        <!-- The firewall rule for goatgan.exe (host/firewall.rs). A missing rule is fine. -->
+        <CustomAction Id='GoatganFirewallRemove' Directory='Bin' Execute='deferred' Impersonate='no' Return='ignore'
+            ExeCommand='"[SystemFolder]netsh.exe" advfirewall firewall delete rule name=Goatgan' />
         <InstallExecuteSequence>
             <Custom Action='GoatganRecovery' After='InstallServices'>NOT REMOVE~="ALL"</Custom>
+            <Custom Action='GoatganFirewallRemove' Before='RemoveFiles'>REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
         </InstallExecuteSequence>
 
         <Feature Id='Complete' Title='Goatgan Repo' Level='1' Absent='disallow'>

@@ -238,6 +238,8 @@ pub struct Service {
     pub accounts: crate::account::Accounts,
     /// The key for kept token values.
     pub vault: crate::token_vault::Vault,
+    /// `server.listen` and `server.baseUrl` in effect.
+    pub endpoint: crate::endpoint::Endpoint,
 }
 
 /// Rejects empty, absolute, traversal and odd paths.
@@ -323,6 +325,7 @@ impl Service {
             logins: crate::throttle::Limiter::default(),
             accounts: Default::default(),
             vault: Default::default(),
+            endpoint: Default::default(),
         }
     }
 
@@ -518,10 +521,10 @@ impl Service {
         let ureq = r.format.upstream_request(&up.url, p);
         let base = r.format.upstream_base(&up.url, p);
         let url = upstream_url(&base, &ureq.path)?;
-        let mut req = self.http.get(url).header(
-            "User-Agent",
-            concat!("goatgan/", env!("CARGO_PKG_VERSION")),
-        );
+        let mut req = self
+            .http
+            .get(url)
+            .header("User-Agent", concat!("goatgan/", env!("CARGO_PKG_VERSION")));
         if !up.token.is_empty() {
             req = req.bearer_auth(&up.token);
         } else if !up.username.is_empty() {

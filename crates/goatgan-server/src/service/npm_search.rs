@@ -63,10 +63,7 @@ impl Service {
         let mut req = self
             .http
             .get(url)
-            .header(
-                "User-Agent",
-                concat!("goatgan/", env!("CARGO_PKG_VERSION")),
-            )
+            .header("User-Agent", concat!("goatgan/", env!("CARGO_PKG_VERSION")))
             .header("Accept", "application/json");
         if !up.token.is_empty() {
             req = req.bearer_auth(&up.token);

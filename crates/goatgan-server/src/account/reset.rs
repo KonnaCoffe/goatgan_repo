@@ -38,13 +38,11 @@ const MAX_TRACKED: usize = 20_000;
 
 pub(crate) struct ResetMail {
     mailer: Mailer,
-    /// The configured `server.baseUrl`, the only source of links.
-    base_url: String,
 }
 
 impl ResetMail {
-    pub(super) fn new(mailer: Mailer, base_url: String) -> Self {
-        Self { mailer, base_url }
+    pub(super) fn new(mailer: Mailer) -> Self {
+        Self { mailer }
     }
 }
 
@@ -159,7 +157,7 @@ async fn request(State(st): State<AppState>, req: Request) -> Response {
         Ok(b) => b,
         Err(r) => return r,
     };
-    if st.svc.accounts.reset_mail().is_none() {
+    if super::reset_mail(&st.svc).is_none() {
         return unavailable();
     }
     let Ok(address) = b.email.trim().parse::<Address>() else {
@@ -188,7 +186,7 @@ async fn request(State(st): State<AppState>, req: Request) -> Response {
 
 /// Runs after the request is answered; failures only reach the log.
 async fn send_link(svc: Arc<Service>, address: Address, client: String) {
-    let Some(reset) = svc.accounts.reset_mail() else {
+    let Some((reset, base_url)) = super::reset_mail(&svc) else {
         return;
     };
     let sent = async {
@@ -214,7 +212,7 @@ async fn send_link(svc: Arc<Service>, address: Address, client: String) {
         {
             return Ok(());
         }
-        let text = mail_text(&user.username, &reset.base_url, &token, &client);
+        let text = mail_text(&user.username, &base_url, &token, &client);
         reset
             .mailer
             .send(to, "Goatgan Repo 비밀번호 재설정", text)
@@ -263,7 +261,7 @@ async fn check(State(st): State<AppState>, req: Request) -> Response {
         Ok(b) => b,
         Err(r) => return r,
     };
-    if st.svc.accounts.reset_mail().is_none() {
+    if super::reset_mail(&st.svc).is_none() {
         return unavailable();
     }
     match st
@@ -303,7 +301,7 @@ async fn confirm(State(st): State<AppState>, req: Request) -> Response {
         Ok(b) => b,
         Err(r) => return r,
     };
-    if st.svc.accounts.reset_mail().is_none() {
+    if super::reset_mail(&st.svc).is_none() {
         return unavailable();
     }
     match ops::account::reset_password(&st.svc, &auth::hash_token(&b.token), b.password).await {

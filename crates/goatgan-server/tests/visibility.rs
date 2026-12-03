@@ -13,6 +13,9 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 const DISABLED: &str = "repository is disabled";
 const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
@@ -104,7 +107,6 @@ async fn setup() -> Env {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
-security: {{ firstAdmin: generate }}
 server: {{ baseUrl: "http://goatgan.test" }}
 network: {{ mode: online }}
 repositories:
@@ -116,7 +118,10 @@ repositories:
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
     let (base, svc, server) = serve(&cfg).await;
-    let password = std::fs::read_to_string(dir.path().join("admin.password")).unwrap();
+    goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
+        .await
+        .unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     Env {
         base,
         http: reqwest::Client::new(),

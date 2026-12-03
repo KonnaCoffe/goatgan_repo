@@ -12,6 +12,9 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 /// Routes under `/api/` that are deliberately not in the document.
 const UNDOCUMENTED: &[(&str, &str, &str)] = &[(
     "GET",
@@ -140,7 +143,7 @@ async fn app() -> App {
     let dir = tempfile::tempdir().unwrap();
     let yaml = format!(
         "server: {{ listen: \"127.0.0.1:0\" }}\n\
-         data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\n\
+         data: {{ dir: '{}' }}\n\
          network: {{ mode: offline, probeUrl: \"\" }}\n\
          repositories:\n\
          \x20 - {{ name: files, format: raw, kind: hosted }}\n\
@@ -150,7 +153,10 @@ async fn app() -> App {
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
     let svc = goatgan_server::build(&cfg).await.unwrap();
-    let password = std::fs::read_to_string(dir.path().join("admin.password")).unwrap();
+    goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
+        .await
+        .unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     use base64::Engine;
     let basic = format!(
         "Basic {}",

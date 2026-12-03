@@ -96,6 +96,21 @@ pub(super) async fn run(console: &Console, who: &Principal, name: &str, a: Value
             svc.audit(me, "network.mode", mode.as_str()).await;
             Ok(serde_json::to_value(svc.net.status()).map_err(anyhow::Error::from)?)
         }
+        "server.setEndpoint" => {
+            let s: ops::server::SetEndpoint = args(a)?;
+            let cur = ops::server::set_endpoint(svc, me, s).await?;
+            console.publish_status();
+            Ok(serde_json::to_value(&*cur).map_err(anyhow::Error::from)?)
+        }
+        "server.firewall" => Ok(
+            serde_json::to_value(ops::server::firewall_status(svc).await?)
+                .map_err(anyhow::Error::from)?,
+        ),
+        "server.setFirewall" => {
+            let s: ops::server::SetFirewall = args(a)?;
+            let st = ops::server::set_firewall(svc, me, s).await?;
+            Ok(serde_json::to_value(st).map_err(anyhow::Error::from)?)
+        }
         "network.probe" => {
             svc.net.probe().await;
             Ok(serde_json::to_value(svc.net.status()).map_err(anyhow::Error::from)?)

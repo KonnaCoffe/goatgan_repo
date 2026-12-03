@@ -9,16 +9,16 @@ use goatgan_formats::docker;
 use crate::http::AppState;
 use crate::service::Repo;
 
-/// The origin the token realm is on, and the service name: `server.baseUrl`,
-/// or the request's host when it is a repository's Docker domain (a client
-/// using that name may not be able to reach any other).
+/// The origin the token realm is on, and the service name: `server.baseUrl`
+/// (the request's host when it is not set), or the request's host when it is
+/// a repository's Docker domain (a client using that name may not be able to
+/// reach any other).
 pub(super) fn realm(st: &AppState, headers: &HeaderMap) -> (String, String) {
     let host = request_host(headers);
     let base = st
         .svc
-        .site()
-        .map(|s| s.base_url.clone())
-        .filter(|b| !b.is_empty())
+        .endpoint
+        .configured_base_url()
         .unwrap_or_else(|| format!("http://{}", host.as_deref().unwrap_or("localhost")));
     let (scheme, authority) = base.split_once("://").unwrap_or(("http", &base));
     let authority = authority.split('/').next().unwrap_or_default();

@@ -61,12 +61,17 @@ cd goatgan_repo
 cargo run --release -p goatgan-server -- --config configs/goatgan.example.yaml
 ```
 
-Open <http://localhost:8081/>. On first start the console asks for the administrator's username and password,
-plus the one-time setup code in `configs/data/setup.code` (the start log shows it too). After you sign in, the
-console opens on the **Overview** page. Visitors who are not signed in see the public repositories.
-For unattended installs, set `GOATGAN_ADMIN_PASSWORD` before the first start and the server creates `admin` with
-that password. With `security.firstAdmin: generate`, the server writes a generated password to `configs/data/admin.password`.
-Relative paths in the config file, such as `data.dir`, are resolved from the folder the config file is in.
+Open <http://localhost:8081/>. On first start the console asks for the administrator's username and password, and
+optionally the server address and port. Until the administrator exists the server serves only this setup screen.
+On the server machine that is all it needs; a browser on another machine also needs the one-time setup code in
+`configs/data/setup.code` (the start log shows it too). After you sign in, the console opens on the **Overview**
+page. Visitors who are not signed in see the public repositories.
+
+From a terminal, `goatgan setup --config configs/goatgan.example.yaml` creates the administrator instead
+(`--listen` and `--base-url` set the address). For unattended installs, set `GOATGAN_ADMIN_PASSWORD` before the
+first start and the server creates `admin` with that password. Passwords live only in the database; if one is lost,
+`goatgan reset-password <user>` sets a new one. The address and port can be changed later in the console's
+**Settings**. Relative paths in the config file, such as `data.dir`, are resolved from the folder the config file is in.
 
 <p align="center">
   <img src="docs/images/console-login.png" alt="Goatgan Repo admin console sign-in" width="820">
@@ -92,14 +97,20 @@ macOS the server runs in the foreground.
 
 ```bash
 sudo cp target/release/goatgan /usr/local/bin/
-sudo goatgan service install --start   # systemd unit, goatgan user, start on boot
+sudo goatgan service install --start --open-firewall   # systemd unit, start on boot, open the port
+sudo goatgan setup                     # create the administrator (or use the console on this machine)
 goatgan service status
 sudo goatgan service uninstall         # keeps config and data (--purge removes them)
 ```
 
 Packages do the same for you: `sudo apt install ./goatgan_*.deb` or `sudo dnf install ./goatgan-*.rpm`.
-On Windows, use the MSI or run `goatgan.exe service install --start` from an elevated terminal.
+On Windows, use the MSI or run `goatgan.exe service install --start --open-firewall` from an elevated terminal.
 The default config lives in `/etc/goatgan/goatgan.yaml` (Linux) or `%ProgramData%\Goatgan Repo\goatgan.yaml` (Windows).
+
+The service runs as root (Linux) or LocalSystem (Windows) so the console can manage the firewall rule.
+`--open-firewall` adds a rule for `goatgan.exe` in Windows Defender Firewall, or opens the listen port in firewalld
+or ufw on Linux. Without it, or after a package install, allow other machines under **Settings > Firewall** in the
+console. A changed listen port takes an open Linux port rule along, and `service uninstall` removes the rule.
 
 ## Client setup
 

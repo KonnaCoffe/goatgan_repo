@@ -121,6 +121,9 @@ pub struct BrowseRepo {
 #[serde(rename_all = "camelCase")]
 pub struct BrowseRepoList {
     pub repos: Vec<BrowseRepo>,
+    /// `server.baseUrl` when set: the address client settings name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
 }
 
 /// Repositories the caller may list: public ones for anonymous callers,
@@ -143,7 +146,11 @@ async fn list_repos(State(st): State<AppState>, headers: HeaderMap) -> ApiResult
             projects: counts.get(&r.id).copied().unwrap_or(0),
         })
         .collect();
-    Ok(Json(BrowseRepoList { repos }).into_response())
+    Ok(Json(BrowseRepoList {
+        repos,
+        base_url: st.svc.endpoint.configured_base_url(),
+    })
+    .into_response())
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -161,6 +168,9 @@ pub struct BrowseRepoDetail {
     pub members: Vec<String>,
     /// `settings.page` rendered to HTML (raw HTML shown as text); empty when unset.
     pub page_html: String,
+    /// `server.baseUrl` when set: the address client settings name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
 }
 
 /// One repository and its introduction page.
@@ -211,6 +221,7 @@ async fn show_repo(
         docker_domain: r.settings.docker.as_ref().map(|d| d.domain.clone()),
         members,
         page_html,
+        base_url: st.svc.endpoint.configured_base_url(),
     })
     .into_response())
 }

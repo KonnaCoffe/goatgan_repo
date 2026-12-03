@@ -32,7 +32,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::{self, Access, Denied, Principal};
-use crate::config::{RepoKind, ServerConfig};
+use crate::config::RepoKind;
 use crate::http::{self, AppState, RepoNote};
 use crate::service::{Repo, Service};
 use crate::visibility::{listed, DISABLED};
@@ -227,23 +227,13 @@ struct Pending {
     token: Option<String>,
 }
 
-/// Pending web logins and where browsers reach this server.
+/// Pending web logins.
+#[derive(Default)]
 pub struct WebLogins {
-    /// `server.baseUrl`, only when configured (not the localhost guess).
-    base: Option<String>,
     pending: Mutex<HashMap<String, Pending>>,
 }
 
 impl WebLogins {
-    pub fn new(server: &ServerConfig) -> Self {
-        let base = Some(server.base_url.trim_end_matches('/').to_string())
-            .filter(|b| !b.is_empty() && !server.base_url_guessed);
-        Self {
-            base,
-            pending: Mutex::default(),
-        }
-    }
-
     fn live(map: &mut HashMap<String, Pending>) {
         map.retain(|_, p| p.started.elapsed() < WEB_LOGIN_TTL);
     }
@@ -265,7 +255,8 @@ async fn web_start(State(st): State<AppState>, Path(name): Path<String>) -> Resp
         return disabled();
     }
     // npm answers 4xx by asking for the password in the terminal instead.
-    let Some(base) = &st.npm_logins.base else {
+    // Where browsers reach this server: `server.baseUrl`, not the localhost guess.
+    let Some(base) = st.svc.endpoint.configured_base_url() else {
         return json_error(
             StatusCode::NOT_FOUND,
             "web login needs server.baseUrl; use npm login --auth-type=legacy",

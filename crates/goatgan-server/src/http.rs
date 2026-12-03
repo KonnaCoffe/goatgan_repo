@@ -34,7 +34,7 @@ pub struct AppState {
 impl AppState {
     pub fn new(svc: Arc<Service>, cfg: &Config) -> Self {
         let console = Arc::new(Console::new(svc.clone(), &cfg.server));
-        let npm_logins = Arc::new(crate::npm_api::WebLogins::new(&cfg.server));
+        let npm_logins = Arc::new(crate::npm_api::WebLogins::default());
         // `crate::build` already refused bad packs; this only falls back if
         // the folder changed in between.
         let i18n = crate::i18n::Packs::load(cfg).unwrap_or_else(|e| {
@@ -66,6 +66,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::admin_api::routes())
         .merge(crate::cleanup_api::routes())
         .merge(crate::repo_active_api::routes())
+        .merge(crate::server_api::routes())
         .merge(crate::console::ticket_routes())
         .merge(crate::oci::routes())
         .merge(crate::console::login::routes())
@@ -81,6 +82,10 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::console::assets::routes())
         .merge(crate::i18n::routes())
         .fallback(crate::account::not_found)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::account::setup::gate,
+        ))
         .layer(middleware::from_fn(crate::console::login::browser_guard))
         .layer(middleware::from_fn_with_state(state.clone(), client_scope))
         .with_state(state)

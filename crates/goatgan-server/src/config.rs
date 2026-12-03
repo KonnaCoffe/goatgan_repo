@@ -453,16 +453,6 @@ impl Config {
         }
         Ok(())
     }
-
-    /// `:8081` → `0.0.0.0:8081`, as Go's listener accepts.
-    pub fn listen_addr(&self) -> String {
-        let l = &self.server.listen;
-        if l.starts_with(':') {
-            format!("0.0.0.0{l}")
-        } else {
-            l.clone()
-        }
-    }
 }
 
 /// Joins without leaving `./` segments behind (`/etc/goatgan` + `./data` → `/etc/goatgan/data`).

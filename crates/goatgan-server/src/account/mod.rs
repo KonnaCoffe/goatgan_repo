@@ -37,7 +37,6 @@ pub struct Settings {
     rules: PasswordRules,
     /// While set and no user exists, `POST /api/setup` takes this code.
     setup: Option<setup::SetupCode>,
-    base_url: String,
     reset: Option<reset::ResetMail>,
 }
 
@@ -52,22 +51,12 @@ impl Settings {
             None => None,
             Some(email) => {
                 let mailer = mail::Mailer::new(email)?;
-                // A link must work from the reader's machine, and the request's
-                // own headers are the sender's to choose.
-                if cfg.server.base_url_guessed || cfg.server.base_url.is_empty() {
-                    tracing::warn!(
-                        "email is set but server.baseUrl is not: password reset by mail is off"
-                    );
-                    None
-                } else {
-                    Some(reset::ResetMail::new(mailer, cfg.server.base_url.clone()))
-                }
+                Some(reset::ResetMail::new(mailer))
             }
         };
         Ok(Self {
             rules,
             setup: None,
-            base_url: cfg.server.base_url.clone(),
             reset,
         })
     }
@@ -79,12 +68,23 @@ impl Settings {
     }
 }
 
+/// The mailer and the link base when password reset by mail works: `email`
+/// is configured and `server.baseUrl` is set (in the file or the console).
+/// A link must work from the reader's machine, and the request's own headers
+/// are the sender's to choose, so the localhost guess does not count.
+pub(crate) fn reset_mail(svc: &crate::service::Service) -> Option<(&reset::ResetMail, String)> {
+    let mail = svc.accounts.reset_mail()?;
+    Some((mail, svc.endpoint.configured_base_url()?))
+}
+
 /// Account state of a running server (on [`crate::service::Service`]).
 #[derive(Default)]
 pub struct Accounts {
     settings: OnceLock<Settings>,
     /// Reset mail requests, counted per client and per address.
     pub(crate) reset_requests: reset::RequestLimiter,
+    /// A user exists: setup is over and the setup gate stops counting users.
+    pub(crate) setup_done: std::sync::atomic::AtomicBool,
 }
 
 impl Accounts {
@@ -111,11 +111,7 @@ impl Accounts {
         self.settings().setup.as_ref()
     }
 
-    pub(crate) fn base_url(&self) -> &str {
-        &self.settings().base_url
-    }
-
-    /// `None`: no password reset by mail.
+    /// `None`: no `email` in the configuration. See [`reset_mail`].
     pub(crate) fn reset_mail(&self) -> Option<&reset::ResetMail> {
         self.settings().reset.as_ref()
     }
@@ -146,7 +142,7 @@ pub struct Options {
 async fn options(State(st): State<AppState>) -> Json<Options> {
     Json(Options {
         password_rules: st.svc.accounts.password_rules().clone(),
-        password_reset: st.svc.accounts.reset_mail().is_some(),
+        password_reset: reset_mail(&st.svc).is_some(),
     })
 }
 

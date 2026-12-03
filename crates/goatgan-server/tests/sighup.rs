@@ -9,6 +9,9 @@ use goatgan_server::config::Config;
 use goatgan_server::host::{self, Supervisor};
 use tokio_util::sync::CancellationToken;
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 #[derive(Default)]
 struct Ready(Mutex<Option<String>>);
 impl Supervisor for Ready {
@@ -34,7 +37,7 @@ async fn sighup_reloads_rule_sets() {
     std::fs::write(dir.join("rules/site.yaml"), RULES).unwrap();
     let yaml = format!(
         "server: {{ listen: \"127.0.0.1:0\", shutdownTimeout: 5s }}\n\
-         data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\n\
+         data: {{ dir: '{}' }}\n\
          network: {{ mode: online, probeUrl: \"\" }}\n\
          formats: {{ extraDir: '{}' }}\n\
          repositories:\n  - {{ name: docs, format: site, kind: hosted }}\n",
@@ -46,6 +49,16 @@ async fn sighup_reloads_rule_sets() {
     // `goatgan run` installs this before the server starts.
     let stop = CancellationToken::new();
     host::unix::spawn_signal_handler(stop.clone()).unwrap();
+    {
+        // The administrator these tests sign in as.
+        let seed = goatgan_server::build(&cfg).await.unwrap();
+        if seed.db.count_users().await.unwrap() == 0 {
+            goatgan_server::account::setup::create_admin(&seed, "admin", ADMIN_PASSWORD)
+                .await
+                .unwrap();
+        }
+        seed.db.close().await;
+    }
     let ready = Arc::new(Ready::default());
     let task = {
         let (ready, stop) = (ready.clone(), stop.clone());
@@ -57,7 +70,7 @@ async fn sighup_reloads_rule_sets() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    let password = std::fs::read_to_string(dir.join("data/admin.password")).unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     let put = |path: &str| {
         reqwest::Client::new()
             .put(format!("http://{addr}/repository/docs/{path}"))

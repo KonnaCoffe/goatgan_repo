@@ -38,6 +38,7 @@ static ASSETS: &[Asset] = &[
     asset!("index.html", "text/html; charset=utf-8", false),
     asset!("console.css", "text/css; charset=utf-8", false),
     asset!("console.js", "text/javascript; charset=utf-8", false),
+    asset!("theme.js", "text/javascript; charset=utf-8", false),
     asset!("brand/favicon.png", "image/png", false),
     asset!("brand/mark-white.png", "image/png", false),
     asset!("brand/login-hero.webp", "image/webp", false),

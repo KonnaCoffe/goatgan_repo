@@ -11,6 +11,9 @@ use goatgan_server::events::Outcome;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 const UPSTREAM_META: &str = "<?xml version=\"1.0\"?><metadata><groupId>com.acme</groupId><artifactId>lib</artifactId>\
 <versioning><latest>0.9</latest><release>0.9</release><versions><version>0.8</version><version>0.9</version></versions>\
 <lastUpdated>20240101000000</lastUpdated></versioning></metadata>";
@@ -69,7 +72,6 @@ async fn setup() -> Env {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
-security: {{ firstAdmin: generate }}
 network: {{ mode: online }}
 repositories:
   - {{ name: central, format: maven2, kind: proxy, proxy: {{ url: "{url}" }} }}
@@ -96,7 +98,10 @@ repositories:
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
     let svc = goatgan_server::build(&cfg).await.unwrap();
-    let password = std::fs::read_to_string(dir.path().join("admin.password")).unwrap();
+    goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
+        .await
+        .unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     let admin = basic("admin", password.trim());
     let app = goatgan_server::http::router(goatgan_server::http::AppState::new(svc.clone(), &cfg));
     Env {

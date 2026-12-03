@@ -1,26 +1,23 @@
 #!/bin/sh
-# goatgan postinst: service account, config permissions, data directory.
+# goatgan postinst: config permissions, data directory. The service runs as root
+# so the console can change the firewall rule.
 # cargo-deb puts the systemd snippet (enable, start, restart on upgrade) at the marker
-# below, after the account exists. Do not write the marker anywhere else in this file.
+# below. Do not write the marker anywhere else in this file.
 set -e
 
 if [ "$1" = "configure" ]; then
-    if ! getent passwd goatgan >/dev/null; then
-        useradd --system --user-group --home-dir /var/lib/goatgan --no-create-home \
-            --shell /usr/sbin/nologin --comment "Goatgan Repo" goatgan
-    fi
-    # The config may hold upstream credentials: root writes it, the service reads it.
-    chown root:goatgan /etc/goatgan/goatgan.yaml
-    chmod 0640 /etc/goatgan/goatgan.yaml
+    # The config may hold upstream credentials: only root reads it.
+    chown root:root /etc/goatgan/goatgan.yaml
+    chmod 0600 /etc/goatgan/goatgan.yaml
     if [ ! -d /var/lib/goatgan ]; then
-        install -d -o goatgan -g goatgan -m 0750 /var/lib/goatgan
+        install -d -m 0750 /var/lib/goatgan
     fi
 fi
 
 #DEBHELPER#
 
 if [ "$1" = "configure" ] && [ -z "$2" ]; then
-    echo "goatgan: listening on :8081; open http://localhost:8081/console/ and create the administrator with the code in /var/lib/goatgan/setup.code"
-    echo "goatgan: settings: /etc/goatgan/goatgan.yaml, logs: journalctl -u goatgan"
+    echo "goatgan: listening on :8081; on this machine open http://localhost:8081/console/ or run 'sudo goatgan setup' to create the administrator"
+    echo "goatgan: settings: /etc/goatgan/goatgan.yaml, logs: journalctl -u goatgan; allow other machines in the console (Settings > Firewall)"
 fi
 exit 0

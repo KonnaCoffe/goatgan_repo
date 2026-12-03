@@ -600,7 +600,7 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 * 남의 토큰에는 `admin`만 관리 스코프를 줘요. 지금은 쓸모없어도 그 사용자의 역할이 오르면 살아나기 때문이에요.
 * `system_manager`는 사용자 API로 사용자·권한·남의 토큰을 보지도 바꾸지도 못해요. 감사 기록(`system:read`)에는 사용자
   이름과 권한 변경이 남아 있고, 저장소를 지우면 그 저장소의 권한도 함께 지워져요.
-* 서버의 파일을 읽는 반입(`import`의 `path`, `bundles/import`의 `path`)은 `admin`만 해요. 데이터 폴더(`setup.code`, `admin.password`, DB)를
+* 서버의 파일을 읽는 반입(`import`의 `path`, `bundles/import`의 `path`)은 `admin`만 해요. 데이터 폴더(`setup.code`, DB)를
   저장소로 반입해 읽을 수 있기 때문이에요.
 * 역할을 올리면 그 계정의 기존 비밀번호와 토큰, 이메일로 받는 재설정 링크가 새 권한을 얻어요. `user_manager`가 만든 계정을
   올릴 때는 비밀번호를 바꾸고 이메일과 토큰을 확인해요. 이메일은 콘솔 화면에 보이지 않아서 `GET /api/admin/users`로 봐요.
@@ -770,20 +770,34 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 | `username`, `password` | 비어 있으면 인증하지 않아요 |
 | `from`, `replyTo` | 보내는 사람, 답장 주소 |
 
-### 4.5 첫 관리자 설정 (콘솔 첫 화면)
+### 4.5 첫 관리자 설정 (콘솔 첫 화면, `goatgan setup`)
 
-* 기본(`security.firstAdmin: setup`)은 사용자가 한 명도 없으면 아무도 만들지 않고, 1회용 설정 코드를 데이터 폴더의
-  `setup.code`(유닉스는 0600)와 시작 로그에 남겨요.
-  * 콘솔(`/console/`)은 `GET /api/setup`이 `{ "open": true }`이면 로그인 대신 "첫 관리자 만들기" 화면을 보여요.
-    설정 코드, 아이디, 비밀번호(두 번)를 받고, 만들면 같은 아이디로 바로 로그인해서 개요 화면으로 가요.
-  * 코드가 있어야 만들 수 있어서, 포트가 열려 있어도 서버 파일이나 로그를 못 보는 사람은 관리자가 될 수 없어요.
+* 사용자가 한 명도 없으면 서버는 아무도 만들지 않고, 1회용 설정 코드를 데이터 폴더의 `setup.code`(유닉스는 0600)와
+  시작 로그에 남겨요.
+* 관리자가 생기기 전에는 초기 설정에 필요한 것만 답해요(`account::setup::gate`). 콘솔 화면과 그 정적 파일, `/health`,
+  `/api/setup`, 로그인·계정 옵션 API 말고는 모두 `503`이에요. 저장소, 둘러보기, 관리 API는 관리자를 만든 뒤에 열려요.
+* 콘솔(`/console/`)은 `GET /api/setup`이 `{ "open": true }`이면 로그인 대신 "첫 관리자 만들기" 화면을 보여요.
+  아이디, 비밀번호(두 번)를 받고, 펼치면 서버 주소(`baseUrl`)와 듣는 주소(`listen`)도 함께 정해요(8.2).
+  만들면 같은 아이디로 바로 로그인해서 개요 화면으로 가요. 주소를 바꿨으면 새 주소의 콘솔로 옮겨 가요.
+  * **서버 PC에서 열면 코드가 필요 없어요.** 접속한 주소가 루프백이고, `Host`가 `localhost`나 루프백 IP이고,
+    프록시 헤더(`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`)가 없을 때예요. `GET /api/setup`의
+    `codeRequired`가 `false`이면 화면이 코드 칸을 숨겨요. 리버스 프록시를 거친 요청은 같은 PC에서 왔어도 코드를 받아요.
+  * 다른 PC에서 열면 설정 코드가 있어야 만들 수 있어서, 포트가 열려 있어도 서버 파일이나 로그를 못 보는 사람은 관리자가 될 수 없어요.
     틀린 코드는 로그인 실패처럼 클라이언트 주소마다 세서 늦춰요(`429` + `Retry-After`).
+  * 주소 값이 틀리면 관리자를 만들기 전에 `400`으로 답해요. 관리자를 만든 뒤 새 포트를 열지 못하면 관리자는 그대로 두고
+    응답의 `endpointError`로 알려요.
   * 다시 시작해도 쓰지 않은 코드는 그대로예요. 관리자를 만들면 파일을 지우고, 그 뒤로는 시작할 때 코드를 만들지 않아요.
   * 서버의 `/`는 사용자가 없으면 콘솔로 보내서 첫 화면이 바로 이 단계예요.
-* `security.firstAdmin: generate`이면 첫 시작에 `admin`을 만들고 비밀번호를 데이터 폴더의 `admin.password`에 써요.
-  아무도 지켜보지 않는 설치용이에요.
-* `GOATGAN_ADMIN_PASSWORD`가 있으면 어느 쪽이든 그 값으로 `admin`을 만들고 코드는 만들지 않아요.
+* **터미널에서**: `goatgan setup [--username admin] [--password-stdin] [--listen ADDR] [--base-url URL]`이 같은 일을 해요.
+  비밀번호는 두 번 묻거나 표준 입력에서 읽어요. 사용자가 이미 있으면 거부해요. 서버가 실행 중이어도 되고, 그때 관리자는
+  바로 로그인할 수 있지만 바꾼 주소는 다음 시작부터 써요. 설정 파일을 읽어야 해서 서비스로 설치한 서버에서는 root나 관리자 권한이
+  필요해요.
+* `GOATGAN_ADMIN_PASSWORD`가 있으면 첫 시작에 그 값으로 `admin`을 만들고 코드는 만들지 않아요(무인 설치용).
   이 값도 `security.passwordRules`를 지켜야 하고, 어기면 서버가 시작하지 않아요.
+* 비밀번호는 DB에만 있어요. 파일로 남기지 않아요.
+* **비밀번호를 잊으면**: `goatgan reset-password <아이디> [--password-stdin]`이 새 비밀번호를 정해요. 관리 REST의 비밀번호 변경과 같은
+  코드(`ops::account::change_password`)라 비밀번호 규칙을 지키고, 그 사용자의 콘솔 세션과 재설정 링크를 지우고, 감사 기록
+  `user.password`(사용자 `cli`)를 남겨요. 서버가 실행 중이어도 돼요.
 * 브라우저가 보낸 `POST /api/setup`은 `Origin`이 `server.baseUrl`, `localhost`, IP 주소 중 하나여야 해요(아니면 403).
   바깥 사이트가 DNS rebinding으로 이 서버를 같은 출처처럼 부르지 못하게 해요. 다른 호스트 이름으로 열려면 `server.baseUrl`을
   그 주소로 적어요.
@@ -794,7 +808,6 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 | 키 | 기본 | 설명 |
 |---|---|---|
 | `security.passwordRules.*` | 8자 이상만 | 4.3 |
-| `security.firstAdmin` | `setup` | 4.5 |
 
 ## 5. 프로젝트, 검색, 배지, 둘러보기
 
@@ -1024,6 +1037,7 @@ maven proxy 저장소 하나에 assets 10만 개(패키지 1만 개)를 넣고 r
   인증 없이 열려 있고 `no-cache` + ETag예요.
 * **언어 고르기**: 각 화면의 언어 선택 상자예요. 고른 언어는 `localStorage`(`goatgan.lang`)에 둬서 같은 서버의 화면이 함께 따라요.
   처음에는 브라우저 언어 중 팩이 있는 것, 없으면 영어예요. 바꾸면 다시 불러오지 않고 그 자리에서 다시 그려요.
+* **테마 고르기**: 관리 콘솔과 둘러보기 화면의 테마 선택 상자예요(시스템, 라이트, 다크). 고른 값은 `localStorage`(`goatgan.theme`)에 두고, 없으면 시스템 설정을 따라요. `console/theme.js`가 `<head>`에서 `<html data-theme>`을 정해서 첫 그림부터 고른 테마로 그려요.
 * 계정·npm 로그인 화면은 문장 중간에 `<code>`나 링크가 끼는 곳에 `data-i18n-rich="…{cmd}…"`를 써요.
   속성값이 키이고, `{이름}` 자리에 `data-slot="이름"`인 자식 요소를 넣어요(`common.js`의 `drawRich`, npm 로그인 화면에는 같은
   코드를 따로 둬요). 이 화면들은 팩을 받기 전(최대 2초) 본문을 숨겨서, 영어 사용자에게 한국어가 잠깐 비치지 않아요.
@@ -1086,6 +1100,12 @@ DB는 `data.dir`의 SQLite 파일 하나이고 sqlx로 열어요. 스키마는 `
 |---|---|---|
 | `audit_log` | `id`, `at`, `username`, `action`, `target`, `detail_json` | 감사 기록(11장 감사 기록 이름 표). `(username, id)` 색인 |
 
+**서버 설정**
+
+| 테이블 | 열 | 설명 |
+|---|---|---|
+| `server_settings` | `key`(키), `value`, `updated_at`, `updated_by` | 콘솔에서 바꾼 `listen`, `baseUrl`(8.2). 있으면 설정 파일 값보다 앞서요. 없는 키는 설정 파일 값을 써요 |
+
 * 저장소·사용자를 지우면 딸린 행(`assets`, `negative_cache`, 프로젝트 색인, Cargo·OCI 정보, 토큰, 권한, 세션, 재설정 링크)은
   외래 키(`ON DELETE CASCADE`)로 함께 지워져요. `assets`가 가리키는 `blobs` 행은 참조 수로 관리하고 GC가 지워요(10.3).
 * 색인: `assets(blob_sha256)`, `assets(repo_id, path)`, `project_versions(updated_at)`, `project_assets(project_id)`,
@@ -1094,8 +1114,8 @@ DB는 `data.dir`의 SQLite 파일 하나이고 sqlx로 열어요. 스키마는 `
 
 ### 7.2 스키마 파일
 
-스키마는 `migrations/0001_init.sql` 하나이고, DB를 열 때 `src/db/migrate.rs`가 적용해요. 스키마를 바꿀 때는 새 파일을 더하고
-있는 파일은 고치지 않아요.
+스키마는 `migrations/0001_init.sql`과 그 뒤에 더한 파일(`0002_server_settings.sql`)이고, DB를 열 때 `src/db/migrate.rs`가
+번호 순서로 적용해요. 스키마를 바꿀 때는 새 파일을 더하고 있는 파일은 고치지 않아요.
 
 * sqlx는 마이그레이션 파일의 바이트로 체크섬을 만들고, DB에 남은 값과 다르면 열지 않아요(`tests/migrations.rs`).
 * `.gitattributes`가 마이그레이션 파일을 LF로 고정해서 어느 체크아웃에서 빌드해도 체크섬이 같아요.
@@ -1109,10 +1129,12 @@ DB는 `data.dir`의 SQLite 파일 하나이고 sqlx로 열어요. 스키마는 `
 
 ```
 goatgan [run] [--config PATH]                포그라운드 실행 (개발, Docker, 직접 실행)
-goatgan service install [--config PATH] [--user NAME] [--data-dir PATH] [--start]
-goatgan service uninstall [--purge] [--yes]  서비스 등록 해제 (--purge: 설정·데이터까지 삭제, 확인 프롬프트)
+goatgan service install [--config PATH] [--data-dir PATH] [--start] [--open-firewall]
+goatgan service uninstall [--purge] [--yes]  서비스 등록 해제와 방화벽 규칙 삭제 (--purge: 설정·데이터까지 삭제, 확인 프롬프트)
 goatgan service start | stop | restart | status
 goatgan service run --config PATH            OS가 호출하는 진입점 (사람이 직접 쓰지 않음)
+goatgan setup [--username NAME] [--password-stdin] [--listen ADDR] [--base-url URL]   첫 관리자 (4.5)
+goatgan reset-password NAME [--password-stdin]                                       잊은 비밀번호 (4.5)
 ```
 
 * `install`과 `uninstall`은 root 또는 관리자 권한이 필요해요. 권한이 없으면 스스로 권한을 올리지 않고,
@@ -1120,6 +1142,8 @@ goatgan service run --config PATH            OS가 호출하는 진입점 (사�
 * `install`은 같은 이름의 서비스가 이미 있으면 덮어쓰지 않고 실패해요. 갱신은 `uninstall` 후 `install`,
   또는 패키지 업그레이드로 해요.
 * `status`는 OS의 서비스 상태와 `/health` 응답을 함께 보여줘요.
+* `install --open-firewall`은 다른 PC가 접속하도록 방화벽 규칙을 더해요(8.2 "방화벽"). 없으면 방화벽이 막고 있는지만 알려 주고,
+  나중에 콘솔에서 허용할 수 있어요.
 
 ### 8.2 공통 런타임
 
@@ -1129,6 +1153,7 @@ goatgan-server/src/host/
 ├─ unix.rs      #[cfg(unix)]    SIGTERM/SIGINT/SIGHUP, sd_notify(READY, STOPPING, WATCHDOG)
 ├─ systemd.rs   unit 파일 생성(어디서나 컴파일, 테스트) + #[cfg(linux)] install/uninstall/start/stop/status
 ├─ windows.rs   #[cfg(windows)] SCM 디스패처, 제어 핸들러, 상태 보고, 서비스 등록·해제
+├─ firewall.rs  방화벽 규칙 확인·추가·삭제 (#[cfg(windows)] netsh, #[cfg(linux)] firewalld·ufw)
 └─ eventlog.rs  이벤트 ID(어디서나 컴파일, 메시지 테이블 테스트) + #[cfg(windows)] 소스 등록·해제, ReportEventW
 ```
 
@@ -1142,6 +1167,31 @@ goatgan-server/src/host/
   (`tests/lifecycle.rs`의 `stop_right_after_start_is_a_clean_exit`).
 * **준비 완료 시점**: 마이그레이션 → 관리자 생성 → 리스너 바인드까지 끝난 뒤에 OS에 "실행 중"을 알려요.
   포트를 잡지 못하면 실패로 보고하고 0이 아닌 코드로 종료해서 OS의 재시작 정책이 동작하게 해요.
+* **주소 바꾸기**: 듣는 주소(`server.listen`)와 서버 주소(`server.baseUrl`)는 콘솔 설정 화면(명령 `server.setEndpoint`)이나
+  `PUT /api/admin/server/endpoint`로 실행 중에 바꿔요(`src/endpoint.rs`, `src/ops/server.rs`).
+  * 바꾼 값은 DB의 `server_settings`에 두고, 다음 시작부터도 설정 파일 값보다 앞서요. `null`이나 설정 파일과 같은 값을 보내면
+    그 키를 지워 설정 파일 값으로 돌아가요.
+  * 새 `listen`은 먼저 열어 보고, 열리면 저장해요. 열지 못하면 아무것도 바뀌지 않고 `400`이에요. 새 리스너로 바로 받기 시작하고,
+    이전 리스너는 10초 뒤에 닫아서 콘솔이 새 주소로 옮겨 갈 시간을 줘요.
+  * 주소가 필요한 곳(콘솔 WebSocket의 허용 `Origin`, 보안 쿠키, npm 웹 로그인, OCI 토큰 realm, 재설정 메일 링크, 번들 출처,
+    둘러보기의 클라이언트 예시)은 쓸 때마다 지금 값을 읽어요. `baseUrl`이 없으면 `http://localhost:<포트>`로 추정해요.
+  * 콘솔 WebSocket은 `Origin`이 `baseUrl`의 출처이거나, 요청의 `Host`와 같은 호스트일 때 받아요. 그래서 `baseUrl`을 정하기 전에도
+    다른 주소로 연 콘솔이 붙어요. 로그인 쿠키나 1회용 티켓이 따로 있어서 DNS rebinding으로는 붙지 못해요.
+  * 감사 기록 `server.endpoint`를 남기고 `service` 토픽으로 새 값을 알려요.
+* **방화벽**: 다른 PC가 서버에 닿도록 OS 방화벽 규칙을 확인하고 더하거나 지워요(`host/firewall.rs`). 콘솔 설정 화면(명령
+  `server.firewall`, `server.setFirewall`), `GET`·`PUT /api/admin/server/firewall`, `service install --open-firewall`이 같은 코드예요.
+
+  | OS | 방화벽 | 규칙 |
+  |---|---|---|
+  | Windows | Windows Defender 방화벽 (`netsh advfirewall`) | 이름 `Goatgan`, 들어오는 연결, `program=<goatgan.exe>`. 프로그램 규칙이라 포트를 바꿔도 그대로예요 |
+  | Linux | firewalld가 실행 중이면 firewalld, 아니면 켜진 ufw | 듣는 포트의 `<포트>/tcp`. firewalld는 실행 중 규칙과 영구 규칙을 함께 바꿔요 |
+
+  * 규칙을 바꾸려면 관리자 권한이 있어야 해요. 설치한 서비스는 그래서 Linux에서 root, Windows에서 LocalSystem으로 실행해요
+    (8.3, 8.4). `goatgan run`처럼 일반 사용자로 실행하면 상태만 보여 주고 버튼은 꺼져요.
+  * 포트 규칙(Linux)은 듣는 포트를 바꾸면 따라가요. 이전 포트가 열려 있었으면 새 포트를 열고 이전 포트를 닫아요.
+  * firewalld와 ufw가 모두 꺼져 있거나 다른 OS면 다루지 않고 그렇다고 알려요. 그 밖의 방화벽(nftables 직접 설정, 클라우드 보안 그룹)은
+    직접 열어요.
+  * 바꿀 때 감사 기록 `server.firewall`을 남겨요. `service uninstall`과 msi 제거는 규칙을 지워요.
 * **설정 경로 해석**: `--config` → `GOATGAN_CONFIG` → OS 기본 경로 → 내장 기본값 순서예요.
   서비스는 작업 디렉터리가 `/`나 `C:\Windows\System32`이므로, 설정 파일 안의 **상대 경로
   (`data.dir`, `formats.extraDir`, `i18n.extraDir`)는 설정 파일이 있는 폴더 기준**으로 해석해요.
@@ -1150,8 +1200,8 @@ goatgan-server/src/host/
 |---|---|---|
 | 기본 설정 | `/etc/goatgan/goatgan.yaml` | `%ProgramData%\Goatgan Repo\goatgan.yaml` |
 | 기본 데이터 | `/var/lib/goatgan` | `%ProgramData%\Goatgan Repo\data` |
-| 로그 | stdout → journald (터미널이 아니면 색상 코드 없음) | 설정 폴더의 `logs\goatgan.log.YYYY-MM-DD` (일 단위 회전, 14개 보관) + 시작·중지·치명적 오류는 이벤트 로그 "응용 프로그램"(원본 `Goatgan`) |
-| 실행 계정 | 전용 시스템 사용자 `goatgan` (`install`이 생성) | 가상 계정 `NT SERVICE\Goatgan` |
+| 로그 | stderr → journald (터미널이 아니면 색상 코드 없음. stdout은 명령 결과용) | 설정 폴더의 `logs\goatgan.log.YYYY-MM-DD` (일 단위 회전, 14개 보관) + 시작·중지·치명적 오류는 이벤트 로그 "응용 프로그램"(원본 `Goatgan`) |
+| 실행 계정 | `root` (권한은 아래 capability로 제한) | `LocalSystem` |
 | 재시작 | `Restart=on-failure`, `RestartSec=5s` | SCM 복구 동작: 5초 후 재시작 2회, 이후 1분 후 재시작 |
 
 ### 8.3 Linux (systemd)
@@ -1173,30 +1223,30 @@ Wants=network-online.target
 Type=notify
 ExecStart=/usr/bin/goatgan service run --config /etc/goatgan/goatgan.yaml
 ExecReload=/bin/kill -HUP $MAINPID
-User=goatgan
-Group=goatgan
 StateDirectory=goatgan
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=45s
 LimitNOFILE=65536
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_NET_RAW
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/goatgan
+ReadWritePaths=/var/lib/goatgan -/etc/ufw -/lib/ufw -/run
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-* 1024 미만 포트를 쓰면 `AmbientCapabilities=CAP_NET_BIND_SERVICE`만 추가하고, root로 실행하지 않아요.
+* root로 실행하지만 capability는 낮은 포트 열기(`CAP_NET_BIND_SERVICE`)와 방화벽 바꾸기(`CAP_NET_ADMIN`, `CAP_NET_RAW`)만 남겨요.
+  파일 시스템은 `ProtectSystem=strict`로 읽기 전용이고, 데이터 폴더와 ufw가 쓰는 곳(`/etc/ufw`, `/lib/ufw`, `/run`의 잠금 파일)만
+  쓸 수 있어요. firewalld는 D-Bus로 바꿔서 따로 쓸 곳이 없어요.
 * **설치 안전장치**:
   * 바이너리가 `/home`, `/root`, `/tmp`(그리고 `/var/tmp`, `/run/user`) 아래에 있으면 설치를 거부해요.
     `ProtectHome`, `PrivateTmp` 때문에 서비스가 그 파일을 실행할 수 없기 때문이에요.
-  * 데이터 폴더에 다른 사용자 소유의 파일이 있으면 `chown -R`을 하지 않고 설치를 멈춰요.
-  * 설정 파일은 `root:goatgan 0640`이에요(원격 저장소 비밀번호가 들어갈 수 있어서). 데이터 폴더는 `goatgan:goatgan 0750`이에요.
-* rootless 컨테이너에서는 systemd 샌드박스 옵션(`PrivateDevices` 등)이 마운트 네임스페이스를 만들지 못해 `status=217/USER`로
+  * 설정 파일은 `root:root 0600`이에요(원격 저장소 비밀번호가 들어갈 수 있어서). 데이터 폴더는 `0750`이에요.
+* rootless 컨테이너에서는 systemd 샌드박스 옵션(`PrivateDevices` 등)이 마운트 네임스페이스를 만들지 못해
   실패해요. 실제 서버나 `--privileged` 컨테이너에서는 정상이에요.
 * **SIGHUP**(`systemctl reload goatgan`)은 `formats.extraDir`의 사용자 룰셋을 다시 읽어요. 콘솔 명령 `rules.reload`,
   관리 REST `POST /api/admin/rules/reload`와 같은 코드(`src/ops/rules.rs`)예요. Windows에는 신호가 없어서 명령과 REST만 있어요.
@@ -1221,8 +1271,9 @@ WantedBy=multi-user.target
 * `goatgan service install`은 서비스 이름 `Goatgan`, 표시 이름 "Goatgan Repo", 시작 유형 **자동(지연 시작)**으로 등록하고,
   복구 동작(실패 시 재시작)과 설명을 함께 설정해요. 실행 경로는 따옴표로 감싼 절대 경로를 써요
   (공백이 있는 경로의 unquoted service path 문제 방지).
-* **설정·데이터 폴더**: `%ProgramData%\Goatgan Repo`를 만들고, 서비스 계정에는 수정 권한, Users 그룹에는 권한 없음으로 ACL을
-  설정해요. `setup.code`, `admin.password`, `session.key`가 이 폴더에 있기 때문이에요.
+* 실행 계정은 `LocalSystem`이에요. 콘솔이 방화벽 규칙을 바꿀 수 있게 하려는 것이에요(8.2 "방화벽").
+* **설정·데이터 폴더**: `%ProgramData%\Goatgan Repo`를 만들고, SYSTEM·Administrators만 모든 권한, Users 그룹에는 권한 없음으로 ACL을
+  설정해요. `setup.code`, `session.key`가 이 폴더에 있기 때문이에요.
   * 폴더 이름은 서비스 이름이 아니라 표시 이름 `Goatgan Repo`를 써요(`host::WINDOWS_DIR_NAME`). msi는 이미 있는 폴더에도
     ACL을 덮어쓰니(8.5), 다른 제품의 폴더와 겹치면 그 제품을 망가뜨려요. 겹치지 않게 표시 이름 폴더를 써요.
     서비스 이름 `Goatgan`과 이벤트 원본 `Goatgan`은 폴더가 아니라 그대로 써요.
@@ -1232,7 +1283,7 @@ WantedBy=multi-user.target
     읽지 못해요(`os error 5`).
 * 콘솔에서 `goatgan service run`을 직접 실행하면 SCM 연결이 실패해요. 이때는
   "서비스 관리자가 실행해야 하는 명령이에요. 직접 실행은 `goatgan run`을 쓰세요"라고 안내하고 종료해요.
-* 방화벽 규칙은 자동으로 추가하지 않고, `install`이 끝날 때 필요한 `netsh` 명령을 안내해요.
+* 방화벽 규칙은 `install --open-firewall`일 때만 더해요. 없으면 규칙이 없다고 알려 주고, 콘솔에서 더할 수 있어요.
 * **이벤트 로그**: `install`이 "응용 프로그램" 로그의 원본 `Goatgan`을 등록하고(레지스트리
   `HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Application\Goatgan`, `EventMessageFile`은 goatgan.exe,
   `TypesSupported` 7), `uninstall`이 지워요.
@@ -1255,9 +1306,9 @@ WantedBy=multi-user.target
 
 | 대상 | 형식 | 도구 | 하는 일 |
 |---|---|---|---|
-| Debian/Ubuntu | `.deb` | `cargo-deb` | 바이너리, unit 파일, `goatgan` 사용자 생성, 기본 설정 설치. 설치 시 활성화·시작, 업그레이드 시 재시작 |
+| Debian/Ubuntu | `.deb` | `cargo-deb` | 바이너리, unit 파일, 기본 설정 설치. 설치 시 활성화·시작, 업그레이드 시 재시작 |
 | RHEL/Rocky | `.rpm` | `cargo-generate-rpm` | 위와 같음 |
-| Windows | `.msi` | `cargo-wix` (WiX v3) | Program Files 설치, 서비스 등록·시작, 제거 시 서비스 해제(설정·데이터는 유지) |
+| Windows | `.msi` | `cargo-wix` (WiX v3) | Program Files 설치, 서비스 등록·시작, 제거 시 서비스와 방화벽 규칙 해제(설정·데이터는 유지) |
 | 공통 | `tar.gz` / `zip` | CI | 바이너리와 예시 설정. Linux·Windows는 `goatgan service install`로 직접 등록 |
 | macOS | `tar.gz` | CI | Apple silicon·Intel 유니버설 바이너리. 서비스 등록 없이 터미널에서 직접 실행해요. 서명하지 않아요 |
 
@@ -1268,9 +1319,9 @@ WantedBy=multi-user.target
 packaging/
 ├─ linux/goatgan.service   패키지용 unit (/usr/lib/systemd/system/goatgan.service)
 ├─ linux/goatgan.yaml      기본 설정 (/etc/goatgan/goatgan.yaml)
-├─ debian/postinst       goatgan 사용자, 설정 권한, 데이터 폴더. systemd 처리는 cargo-deb가 끼워 넣어요
+├─ debian/postinst       설정 권한, 데이터 폴더. systemd 처리는 cargo-deb가 끼워 넣어요
 ├─ debian/postrm         purge 때도 데이터를 남긴다는 안내
-├─ rpm/*.sh              %pre(사용자), %post(활성화·시작), %preun(중지·해제), %postun(업그레이드 재시작)
+├─ rpm/*.sh              %post(데이터 폴더, 활성화·시작), %preun(중지·해제), %postun(업그레이드 재시작)
 └─ windows/*.ps1         서비스·msi 통합 시험 (관리자 PowerShell, 아래 "Windows 통합 시험")
 crates/goatgan-server/windows/
 └─ eventlog.mc           이벤트 로그 메시지 (+ mc.exe 출력 eventlog.rc, MSG00001.bin, 8.4)
@@ -1327,13 +1378,14 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
 
 | 시점 | deb | rpm |
 |---|---|---|
-| 설치 | `goatgan` 시스템 사용자(nologin, 홈 `/var/lib/goatgan`) 생성 → 설정 `root:goatgan 0640` → `/var/lib/goatgan` `goatgan:goatgan 0750` → 활성화·시작 | 같음 (`%pre`에서 사용자를 먼저 만들어 rpm이 설정 파일 그룹을 바로 `goatgan`로 설정) |
+| 설치 | 설정 `root:root 0600` → `/var/lib/goatgan` `0750` → 활성화·시작 | 같음 (설정 파일 권한은 rpm이 바로 정해요) |
 | 업그레이드 | 수정한 설정은 유지(conffile, 바뀌었으면 dpkg가 물어봄) → `restart` | 수정한 설정은 유지(`%config(noreplace)`, 새 파일은 `.rpmnew`) → `try-restart` |
 | 제거 | 중지·비활성화, 설정 파일은 남음(`remove`) | 중지·비활성화, 수정한 설정은 `.rpmsave`로 남음 |
-| purge | 설정 삭제. **데이터와 `goatgan` 사용자는 남김** | 해당 없음 |
+| purge | 설정 삭제. **데이터는 남김** | 해당 없음 |
 
 * rpm도 설치 때 활성화·시작해요(RHEL 계열은 보통 패키지 설치로 서비스를 켜지 않아요). 두 배포판에서 같은 절차로 운영하려는 것이고,
   실행 중인 systemd가 없으면(이미지 빌드, chroot) 활성화만 해요.
+* 패키지는 방화벽을 건드리지 않아요. 다른 PC에서 접속하려면 콘솔 설정 화면의 방화벽에서 허용해요.
 * 패키지로 설치하면 unit이 `/usr/lib/systemd/system`에 있어요. 이때 `goatgan service install`과
   `service uninstall`은 거부하고 패키지 관리자를 쓰라고 안내해요. `service status`는 패키지 unit도 읽어요.
   unit을 바꾸려면 `systemctl edit goatgan`(drop-in)을 써요.
@@ -1359,7 +1411,7 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
 **Windows MSI 동작**
 
 * `Program Files\Goatgan Repo\bin\goatgan.exe`를 설치하고 시스템 PATH에 추가해요.
-* 서비스 `Goatgan`("Goatgan Repo")를 자동(지연 시작), `NT SERVICE\Goatgan` 계정으로 등록하고, 인자는
+* 서비스 `Goatgan`("Goatgan Repo")를 자동(지연 시작), `LocalSystem` 계정으로 등록하고, 인자는
   `service run --config "%ProgramData%\Goatgan Repo\goatgan.yaml"`이에요. 설치와 업그레이드가 끝나면 시작해요.
   시작에 실패해도(예: 포트 사용 중) 설치는 실패시키지 않아요.
 * 지연 시작, 비정상 종료 코드에도 복구 적용, preshutdown은 `ServiceConfig`(MsiServiceConfig)로 설정해요.
@@ -1369,21 +1421,23 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
   (MsiServiceConfigFailureActions 표는 숫자를 원해요).
 * 이벤트 원본 `Goatgan`을 `service install`과 같은 레지스트리 키로 등록하고(`EventMessageFile`은 설치된 exe),
   제거할 때 지워요.
-* `%ProgramData%\Goatgan Repo`의 권한은 상속을 끊고 SYSTEM·Administrators 모든 권한, 서비스 계정 수정 권한만 줘요
-  (`MsiLockPermissionsEx`, SDDL). 서비스 SID(`S-1-5-80-…`, 서비스 이름의 SHA-1)를 직접 적어서 서비스가
-  만들어지기 전에도 권한을 설정할 수 있어요. `service install`과 달리 이미 있던 폴더에도 이 권한을 적용해요.
+* `%ProgramData%\Goatgan Repo`의 권한은 상속을 끊고 SYSTEM·Administrators에만 모든 권한을 줘요
+  (`MsiLockPermissionsEx`, SDDL `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`). `service install`과 달리 이미 있던 폴더에도 이 권한을 적용해요.
+* 방화벽 규칙은 설치 때 더하지 않아요. 제거할 때(업그레이드는 빼고) 지연 커스텀 액션
+  `"[SystemFolder]netsh.exe" advfirewall firewall delete rule name=Goatgan`으로 콘솔이나 `service install`이 더한 규칙을 지워요.
+  규칙이 없어도 제거는 계속해요.
 * 이 폴더와 `goatgan.yaml`은 영구 컴포넌트예요. 제거해도 설정, `data\`, `logs\`가 남고, 업그레이드는
   `goatgan.yaml`을 덮어쓰지 않아요(`NeverOverwrite`). 업그레이드는 major upgrade(이전 버전 제거 후 설치)예요.
 * Windows Installer 5(Windows 7 / Server 2008 R2 이상)가 필요해요.
 
 **Windows 통합 시험** (`packaging/windows/`): 관리자 PowerShell에서 실행하고 결과를 `target\windows-check\*.txt`에 남겨요.
 
-* `service-check.ps1`: `service install --start` → `sc query` RUNNING → `/health` → `sc qc`(지연 자동 시작,
-  `NT SERVICE\Goatgan`, 따옴표 경로) → 이벤트 ID 1 → 폴더 ACL(상속 끊김, SYSTEM·Administrators·서비스 계정 셋뿐이고
-  `goatgan.yaml`, `data`, `admin.password`까지 전파) → 복구 설정(레지스트리 `FailureActions`의 리셋 86400, 재시작
+* `service-check.ps1`: `service install --start --open-firewall` → `sc query` RUNNING → `/health` → `sc qc`(지연 자동 시작,
+  `LocalSystem`, 따옴표 경로) → 방화벽 규칙 `Goatgan`이 설치한 exe를 가리킴 → 이벤트 ID 1 → 폴더 ACL(상속 끊김, SYSTEM·Administrators
+  둘뿐이고 `goatgan.yaml`, `data`, `setup.code`까지 전파) → 복구 설정(레지스트리 `FailureActions`의 리셋 86400, 재시작
   5000·5000·60000, 비정상 종료 플래그, preshutdown 45000) → 느린 업로드 중 `service stop`(STOP_PENDING 동안 새 요청 거부,
   업로드는 201로 끝남) → 이벤트 ID 2 → 다시 시작해 올린 파일 해시 확인 → 프로세스 강제 종료 후 자동 재시작 →
-  포트를 다른 소켓이 잡은 채 시작하면 이벤트 ID 3 후 포트를 풀면 복구 동작으로 다시 실행 → `uninstall`(서비스·이벤트 원본 삭제,
+  포트를 다른 소켓이 잡은 채 시작하면 이벤트 ID 3 후 포트를 풀면 복구 동작으로 다시 실행 → `uninstall`(서비스·이벤트 원본·방화벽 규칙 삭제,
   설정·데이터 유지).
 * `msi-check.ps1`: 새 설치(`Program Files\Goatgan Repo\bin`, 시스템 PATH, 서비스 Running, `/health`, 지연 시작·복구·preshutdown,
   ACL, 이벤트 원본, 이벤트 ID 1) → `goatgan.yaml`의 `listen`을 고침 → 버전을 올린 msi 설치(major upgrade, 제품 항목 1개,
@@ -1823,6 +1877,8 @@ maintenance:
 | `job.cancel` | 작업을 취소할 때 |
 | `network.mode` | 네트워크 모드를 바꿀 때 |
 | `rules.reload` | 룰셋을 다시 읽을 때 |
+| `server.endpoint` | 듣는 주소나 서버 주소를 바꿀 때(초기 설정 포함) |
+| `server.firewall` | 방화벽 규칙을 더하거나 지울 때. 듣는 포트를 바꿔 포트 규칙이 따라갈 때도 남겨요 |
 | `console.login`, `console.logout` | 콘솔에 로그인·로그아웃할 때 |
 
 ## 12. 범위 밖과 앞으로 할 일

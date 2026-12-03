@@ -26,6 +26,30 @@ enum Command {
     /// Export or import an air-gap transfer bundle with the server stopped.
     #[command(subcommand)]
     Bundle(BundleCommand),
+    /// Create the first administrator from a terminal, and optionally set the
+    /// listen address and base URL. Works with the server stopped or running.
+    Setup {
+        /// The administrator's user name.
+        #[arg(long, default_value = "admin")]
+        username: String,
+        /// Read the password from the first line of standard input instead of asking.
+        #[arg(long)]
+        password_stdin: bool,
+        /// Listen address, e.g. :8081 or 127.0.0.1:8081. Default: keep server.listen.
+        #[arg(long)]
+        listen: Option<String>,
+        /// The address clients use, e.g. https://repo.example.com. Default: keep server.baseUrl.
+        #[arg(long)]
+        base_url: Option<String>,
+    },
+    /// Set a new password for a user who lost theirs. The user's console
+    /// sessions end. Works with the server stopped or running.
+    ResetPassword {
+        username: String,
+        /// Read the password from the first line of standard input instead of asking.
+        #[arg(long)]
+        password_stdin: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -70,15 +94,16 @@ enum BundleCommand {
 enum ServiceCommand {
     /// Register the service, start it at boot, and write a default config if none exists.
     Install {
-        /// Account the service runs as (Linux; created if missing).
-        #[arg(long, default_value = "goatgan")]
-        user: String,
         /// Data directory for a newly written config.
         #[arg(long)]
         data_dir: Option<PathBuf>,
         /// Start the service right away.
         #[arg(long)]
         start: bool,
+        /// Let other machines connect: a firewall rule for goatgan.exe (Windows)
+        /// or the listen port in firewalld or ufw (Linux).
+        #[arg(long)]
+        open_firewall: bool,
     },
     /// Stop and unregister the service. Configuration and data are kept unless --purge.
     Uninstall {
@@ -134,7 +159,99 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             let cfg = load(cli.config)?;
             runtime()?.block_on(bundle(cmd, cfg))
         }
+        Command::Setup {
+            username,
+            password_stdin,
+            listen,
+            base_url,
+        } => {
+            let cfg = load(cli.config)?;
+            runtime()?.block_on(setup(cfg, username, password_stdin, listen, base_url))
+        }
+        Command::ResetPassword {
+            username,
+            password_stdin,
+        } => {
+            let cfg = load(cli.config)?;
+            runtime()?.block_on(reset_password(cfg, username, password_stdin))
+        }
     }
+}
+
+/// A new password: one line of standard input, or asked twice without echo.
+fn new_password(stdin: bool) -> anyhow::Result<String> {
+    if stdin {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        let p = line.trim_end_matches(['\r', '\n']).to_string();
+        anyhow::ensure!(!p.is_empty(), "no password on standard input");
+        return Ok(p);
+    }
+    let p = rpassword::prompt_password("New password: ")?;
+    anyhow::ensure!(!p.is_empty(), "the password is empty");
+    let again = rpassword::prompt_password("Repeat it: ")?;
+    anyhow::ensure!(p == again, "the two passwords differ");
+    Ok(p)
+}
+
+/// Whether a server holds the data directory: what is stored here then
+/// reaches it at once (users), or at its next start (listen address, base URL).
+fn server_running(cfg: &Config) -> bool {
+    goatgan_server::bundle::DataLock::acquire(&cfg.data.dir).is_err()
+}
+
+async fn setup(
+    cfg: Config,
+    username: String,
+    password_stdin: bool,
+    listen: Option<String>,
+    base_url: Option<String>,
+) -> anyhow::Result<()> {
+    let running = server_running(&cfg);
+    let svc = goatgan_server::build(&cfg).await?;
+    anyhow::ensure!(
+        svc.db.count_users().await? == 0,
+        "the administrator already exists; for a lost password run: goatgan reset-password <user>"
+    );
+    svc.endpoint
+        .check(listen.as_deref(), base_url.as_deref())
+        .map_err(|e| anyhow::anyhow!(e))?;
+    let password = new_password(password_stdin)?;
+    goatgan_server::account::setup::create_admin(&svc, &username, &password).await?;
+    let username = username.trim().to_string();
+    let ep = if listen.is_some() || base_url.is_some() {
+        svc.endpoint
+            .store(&svc.db, &username, listen, base_url)
+            .await
+            .map_err(|e| anyhow::anyhow!(e))?
+    } else {
+        svc.endpoint.get()
+    };
+    svc.db.close().await;
+    println!("created the administrator {username}");
+    println!("listen {}, base URL {}", ep.listen, ep.base_url);
+    if running {
+        println!(
+            "the running server lets {username} sign in now; restart it to use a changed address"
+        );
+    }
+    println!("console: {}/console/", ep.base_url);
+    Ok(())
+}
+
+async fn reset_password(cfg: Config, username: String, password_stdin: bool) -> anyhow::Result<()> {
+    let svc = goatgan_server::build(&cfg).await?;
+    let name = username.trim();
+    let Some(user) = svc.db.user_by_name(name).await? else {
+        anyhow::bail!("no user named {name}");
+    };
+    let password = new_password(password_stdin)?;
+    goatgan_server::ops::account::change_password(&svc, "cli", user.id, &user.username, password)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.message))?;
+    svc.db.close().await;
+    println!("set a new password for {} ({})", user.username, user.role);
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -158,14 +275,14 @@ fn service(cmd: ServiceCommand, config: Option<PathBuf>) -> anyhow::Result<()> {
     use host::systemd;
     match cmd {
         ServiceCommand::Install {
-            user,
             data_dir,
             start,
+            open_firewall,
         } => systemd::install(systemd::InstallOptions {
             config,
-            user,
             data_dir,
             start,
+            open_firewall,
         }),
         ServiceCommand::Uninstall { purge, yes } => systemd::uninstall(purge, yes),
         ServiceCommand::Start => systemd::control("start"),
@@ -185,11 +302,14 @@ fn service(cmd: ServiceCommand, config: Option<PathBuf>) -> anyhow::Result<()> {
     use host::windows;
     match cmd {
         ServiceCommand::Install {
-            data_dir, start, ..
+            data_dir,
+            start,
+            open_firewall,
         } => windows::install(windows::InstallOptions {
             config,
             data_dir,
             start,
+            open_firewall,
         }),
         ServiceCommand::Uninstall { purge, yes } => windows::uninstall(purge, yes),
         ServiceCommand::Start => windows::control("start"),
@@ -264,7 +384,7 @@ async fn bundle(cmd: BundleCommand, cfg: Config) -> anyhow::Result<()> {
             let plan = export::plan(
                 &svc,
                 args.options(now).map_err(op)?,
-                &cfg.server.base_url,
+                &svc.endpoint.base_url(),
                 &out,
                 now,
             )

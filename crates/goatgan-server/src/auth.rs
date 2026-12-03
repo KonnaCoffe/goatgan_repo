@@ -316,29 +316,15 @@ pub async fn check_password(
     Ok(user.filter(|_| ok))
 }
 
-/// Creates the `admin` user while there is none. The password comes from
-/// `GOATGAN_ADMIN_PASSWORD` or is generated and written to `<data>/admin.password`.
-pub async fn bootstrap_admin(db: &Db, data_dir: &std::path::Path) -> anyhow::Result<()> {
+/// Creates the `admin` user with the password from `GOATGAN_ADMIN_PASSWORD`
+/// while there is no user. Nothing is written outside the database.
+pub async fn bootstrap_admin(db: &Db, password: &str) -> anyhow::Result<()> {
     if db.count_users().await? > 0 {
         return Ok(());
     }
-    let password = match std::env::var("GOATGAN_ADMIN_PASSWORD") {
-        Ok(p) if !p.is_empty() => p,
-        _ => {
-            let p = new_password();
-            let file = data_dir.join("admin.password");
-            std::fs::write(&file, format!("{p}\n"))?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
-            }
-            tracing::info!(file = %file.display(), "created admin user; password written to file");
-            p
-        }
-    };
-    db.create_user("admin", &hash_password(&password)?, "admin")
+    db.create_user("admin", &hash_password(password)?, "admin")
         .await?;
+    tracing::info!("created admin from GOATGAN_ADMIN_PASSWORD");
     Ok(())
 }
 

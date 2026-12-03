@@ -14,6 +14,7 @@ pub mod client_addr;
 pub mod config;
 pub mod console;
 pub mod db;
+pub mod endpoint;
 pub mod events;
 pub mod host;
 pub mod http;
@@ -30,6 +31,7 @@ pub mod ops;
 pub mod permissions;
 pub mod repo_active_api;
 pub mod search;
+pub mod server_api;
 pub mod service;
 pub mod throttle;
 pub mod token_vault;
@@ -201,9 +203,9 @@ pub async fn build(cfg: &Config) -> anyhow::Result<Arc<Service>> {
     svc.events.metrics.set_anonymous(cfg.metrics.anonymous);
     svc.set_repos(load_repos(&db, &formats).await?);
     svc.set_formats(formats);
+    svc.endpoint.configure(&cfg.server, &db).await?;
     svc.set_site(Site {
         data_dir: cfg.data.dir.clone(),
-        base_url: cfg.server.base_url.clone(),
         formats_dir: cfg.formats.extra_dir.clone(),
     });
     Ok(svc)

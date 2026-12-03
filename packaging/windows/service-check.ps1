@@ -4,14 +4,16 @@
 
       powershell -ExecutionPolicy Bypass -File packaging\windows\service-check.ps1
 
-  Steps: service install --start -> Running -> /health -> event log (start) ->
+  Steps: service install --start --open-firewall -> Running -> /health ->
+  firewall rule for goatgan.exe -> event log (start) ->
   %ProgramData%\Goatgan Repo ACL -> recovery settings -> stop while an upload is in
   flight (the upload completes) -> event log (stop) -> recovery after a crash
   -> recovery after a failed start (port in use, event log error) ->
-  uninstall (configuration and data kept, event source removed) -> cleanup.
+  uninstall (configuration and data kept, event source and firewall rule
+  removed) -> cleanup.
 
   The binary is copied to %ProgramFiles%\Goatgan Repo Check so the service
-  account can run it. Results go to the console and to -Report.
+  runs it from a protected folder. Results go to the console and to -Report.
 #>
 param(
     [string]$Exe = '',
@@ -84,7 +86,7 @@ Log "binary: $bin ($((Get-Item $bin).Length) bytes)"
 $since = (Get-Date).AddSeconds(-2)
 
 # ---- install and start ----
-$out = & $bin service install --start 2>&1 | Out-String
+$out = & $bin service install --start --open-firewall 2>&1 | Out-String
 Log $out.TrimEnd()
 Check 'install exit code' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
 Check 'sc query RUNNING' (Wait-Until { (sc.exe query Goatgan | Out-String) -match 'RUNNING' } 60) (Service-State)
@@ -93,8 +95,10 @@ Check '/health' (Wait-Until { (Health) -eq 'ok' } 30) (Health)
 $qc = sc.exe qc Goatgan | Out-String
 Log $qc.TrimEnd()
 Check 'start type delayed auto' ($qc -match 'AUTO_START\s+\(DELAYED\)')
-Check 'service account' ($qc -match 'NT SERVICE\\Goatgan')
+Check 'service account LocalSystem' ($qc -match 'SERVICE_START_NAME\s*:\s*LocalSystem')
 Check 'quoted binary path' ($qc -match ('"' + [regex]::Escape($bin) + '"'))
+$rule = netsh advfirewall firewall show rule name=Goatgan verbose | Out-String
+Check 'firewall rule for goatgan.exe' ($rule -match [regex]::Escape($bin)) $rule.Trim()
 
 $started = @(Goatgan-Events $since | Where-Object Id -eq 1)
 Check 'event log: started' ($started.Count -ge 1 -and $started[0].Message -match '^Goatgan Repo started, listening on .*:8081 \(configuration ') "$($started[0].Message)"
@@ -109,11 +113,9 @@ foreach ($dir in @($base, (Join-Path $base 'goatgan.yaml'), (Join-Path $base 'da
     $ids = @($acl.Access | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique)
     Log ("icacls " + (icacls $dir | Out-String).TrimEnd())
     $sids = @($acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)
-    $allowed = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-2895655817-2569637246-3997756895-2969527587-1852112680')
+    $allowed = @('S-1-5-18', 'S-1-5-32-544')
     $extra = @($sids | Where-Object { $allowed -notcontains $_ })
-    Check "ACL only SYSTEM, Administrators, NT SERVICE\Goatgan: $dir" ($extra.Count -eq 0 -and $sids.Count -eq 3) ($ids -join ', ')
-    $svc = $acl.Access | Where-Object { $_.IdentityReference.Value -eq 'NT SERVICE\Goatgan' }
-    Check "service account can modify: $dir" ($null -ne $svc -and ($svc.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Modify) -eq [Security.AccessControl.FileSystemRights]::Modify) "$($svc.FileSystemRights)"
+    Check "ACL only SYSTEM, Administrators: $dir" ($extra.Count -eq 0 -and $sids.Count -eq 2) ($ids -join ', ')
 }
 Check 'setup.code written' (Test-Path $pwFile)
 Check 'log file written' (@(Get-ChildItem (Join-Path $base 'logs') -Filter 'goatgan.log*').Count -ge 1)
@@ -203,6 +205,8 @@ Check 'uninstall exit code' ($LASTEXITCODE -eq 0) "exit=$LASTEXITCODE"
 Check 'service removed' ((Service-State) -eq 'Missing')
 Check 'sc query reports 1060' ((sc.exe query Goatgan | Out-String) -match '1060')
 Check 'event source removed' (-not (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\Goatgan'))
+netsh advfirewall firewall show rule name=Goatgan | Out-Null
+Check 'firewall rule removed' ($LASTEXITCODE -ne 0)
 Check 'configuration kept' (Test-Path (Join-Path $base 'goatgan.yaml'))
 Check 'data kept' ((Test-Path (Join-Path $base 'data\goatgan.db')) -or @(Get-ChildItem (Join-Path $base 'data')).Count -gt 0)
 

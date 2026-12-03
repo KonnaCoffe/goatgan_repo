@@ -9,6 +9,9 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 struct Env {
     app: axum::Router,
     admin: String,
@@ -24,12 +27,15 @@ fn basic(user: &str, pass: &str) -> String {
 async fn setup() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let yaml = format!(
-        "data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\nnetwork: {{ mode: online }}\nrepositories: []\n",
+        "data: {{ dir: '{}' }}\nnetwork: {{ mode: online }}\nrepositories: []\n",
         dir.path().display()
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
     let svc = goatgan_server::build(&cfg).await.unwrap();
-    let password = std::fs::read_to_string(dir.path().join("admin.password")).unwrap();
+    goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
+        .await
+        .unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     let app = goatgan_server::http::router(goatgan_server::http::AppState::new(svc.clone(), &cfg));
     Env {
         app,
@@ -159,6 +165,8 @@ async fn audit_log_lists_admin_actions_newest_first() {
             pair("user.create", "bob: reader"),
             pair("repo.create", "files: raw hosted"),
             pair("network.mode", "offline"),
+            // The first administrator, made by `account::setup::create_admin`.
+            pair("user.create", "admin: admin"),
         ]
     );
 

@@ -34,7 +34,7 @@ fn check_role(role: &str) -> OpResult<()> {
 }
 
 /// The trimmed name of a user being created.
-pub(super) fn username(n: &str) -> OpResult<String> {
+pub(crate) fn username(n: &str) -> OpResult<String> {
     let n = n.trim();
     if !valid_username(n) {
         return Err(bad(
