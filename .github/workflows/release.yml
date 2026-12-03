@@ -41,7 +41,7 @@ jobs:
             workflow_dispatch) echo "ref=$INPUT_TAG"        >> "$GITHUB_OUTPUT"; echo publish=true  >> "$GITHUB_OUTPUT" ;;
             *)                 echo "ref=$GITHUB_SHA"       >> "$GITHUB_OUTPUT"; echo publish=false >> "$GITHUB_OUTPUT" ;;
           esac
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.v.outputs.ref }}
       - name: Read the version and match it to the tag
@@ -63,11 +63,15 @@ jobs:
     env:
       V: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.ref }}
       - uses: dtolnay/rust-toolchain@stable
-      - uses: mlugg/setup-zig@v2
+      - name: Zig (cargo-zigbuild's C toolchain), from the ziglang package on PyPI
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet ziglang==0.17.1
+          "$RUNNER_TEMP/zig/bin/python" -c 'import ziglang, os; print(os.path.dirname(ziglang.__file__))' >> "$GITHUB_PATH"
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild,cargo-deb,cargo-generate-rpm
@@ -101,7 +105,7 @@ jobs:
           cp configs/goatgan.example.yaml "$dir/goatgan.yaml"
           tar -czf "dist/$dir.tar.gz" "$dir"
           ls -l dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: dist/*
@@ -112,7 +116,7 @@ jobs:
     env:
       V: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.ref }}
       - uses: dtolnay/rust-toolchain@stable
@@ -141,7 +145,7 @@ jobs:
           Copy-Item configs\goatgan.example.yaml "$dir\goatgan.yaml"
           Compress-Archive $dir "dist\$dir.zip"
           Get-ChildItem dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/*
@@ -152,7 +156,7 @@ jobs:
     env:
       V: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.ref }}
       - uses: dtolnay/rust-toolchain@stable
@@ -179,7 +183,7 @@ jobs:
           cp configs/goatgan.example.yaml "$dir/goatgan.yaml"
           tar -czf "dist/$dir.tar.gz" "$dir"
           ls -l dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: dist/*
@@ -195,7 +199,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.version.outputs.ref }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
