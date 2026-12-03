@@ -5,6 +5,7 @@
 <link rel="icon" type="image/png" href="/console/brand/favicon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="둘러보기 - Goatgan Repo">둘러보기 - Goatgan Repo</title>
+<script src="theme.js"></script>
 <link rel="stylesheet" href="browse.css">
 <script src="../i18n/i18n.js" defer></script>
 <script src="browse.js" defer></script>
@@ -16,6 +17,11 @@
     <input id="searchInput" type="search" placeholder="검색: 이름이나 설명, 또는 group == com.acme and type == stable" aria-label="검색" data-i18n-attr="placeholder,aria-label" spellcheck="false" autocomplete="off">
   </form>
   <div class="who">
+    <select id="themeSelect" class="lang" aria-label="테마" data-i18n-attr="aria-label">
+      <option value="system" data-i18n>시스템</option>
+      <option value="light" data-i18n>라이트</option>
+      <option value="dark" data-i18n>다크</option>
+    </select>
     <span id="langSlot"></span>
     <span id="whoName" hidden></span>
     <button type="button" id="signInBtn" class="link" data-i18n>로그인</button>

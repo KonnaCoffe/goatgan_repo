@@ -15,12 +15,11 @@
   --accent: #2f5bd3; --code: #eef0f4; --err: #b3261e; --pre: #b35a00; --ok: #1b7a3a;
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14161b; --panel: #1c1f26; --text: #e4e7ee; --muted: #9aa1b2; --line: #2c313b;
-    --accent: #7aa2ff; --code: #262a33; --err: #ff8a80; --pre: #ffb066; --ok: #7bd88f;
-    color-scheme: dark;
-  }
+/* 다크 테마는 theme.js가 <html data-theme="dark">로 켜요. */
+:root[data-theme="dark"] {
+  --bg: #14161b; --panel: #1c1f26; --text: #e4e7ee; --muted: #9aa1b2; --line: #2c313b;
+  --accent: #7aa2ff; --code: #262a33; --err: #ff8a80; --pre: #ffb066; --ok: #7bd88f;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);
@@ -111,7 +110,10 @@ dialog input { width: 100%; padding: 7px 10px; border: 1px solid var(--line); bo
 .row-end { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 .empty { color: var(--muted); padding: 12px 0; }
 .art { text-align: center; padding: 24px 0 8px; }
-.art img { width: 200px; max-width: 60%; display: block; margin: 0 auto 4px; mix-blend-mode: multiply; }
+.art-pic { display: block; width: 200px; max-width: 60%; margin: 0 auto 4px; isolation: isolate; }
+.art img { display: block; width: 100%; mix-blend-mode: multiply; }
+/* 일러스트는 흰 바탕용이에요. 다크 테마에서는 밝은 카드 위에 올려 색이 묻히지 않게 해요. */
+[data-theme="dark"] .art-pic { width: 224px; padding: 12px; border-radius: 16px; background: #DCE0E8; }
 .qerr { font-size: 14px; }
 .qerr mark { background: none; color: var(--err); text-decoration: underline wavy; }
 
@@ -145,12 +147,10 @@ body.home main { max-width: none; padding: 0 0 64px; }
 .k-group { background: #FDEBDD; color: #A44C12; }
 .addr { background: none; padding: 0; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .rproj { text-align: right; font-variant-numeric: tabular-nums; }
-@media (prefers-color-scheme: dark) {
-  .hero { border-bottom: 1px solid var(--line); }
-  .k-hosted { background: #2A2C55; color: #B5B7FF; }
-  .k-proxy { background: #12393D; color: #7FD9E0; }
-  .k-group { background: #43291A; color: #F5B485; }
-}
+[data-theme="dark"] .hero { border-bottom: 1px solid var(--line); }
+[data-theme="dark"] .k-hosted { background: #2A2C55; color: #B5B7FF; }
+[data-theme="dark"] .k-proxy { background: #12393D; color: #7FD9E0; }
+[data-theme="dark"] .k-group { background: #43291A; color: #F5B485; }
 @media (max-width: 760px) {
   .hero { padding: 28px 20px 24px; }
   .repos li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
