@@ -88,6 +88,7 @@ use crate::visibility::Visibility;
         crate::account::reset::request,
         crate::account::reset::check,
         crate::account::reset::confirm,
+        crate::account::setup::status,
         crate::account::setup::create,
         crate::browse::list_repos,
         crate::browse::show_repo,

@@ -1002,6 +1002,65 @@
       "other": "Too many failed sign-ins. Try again in {count} seconds."
     },
     "서버에 닿지 않아요. 서버가 켜져 있는지 확인해 주세요.": "Can't reach the server. Check that it is running.",
-    "로그인하지 못했어요. 서버 로그를 확인해 주세요.": "Sign-in failed. Check the server log."
+    "로그인하지 못했어요. 서버 로그를 확인해 주세요.": "Sign-in failed. Check the server log.",
+    "{n}초 전부터 30초": "30 s from {n} s ago",
+    "지금까지 30초": "Last 30 s",
+    "요청 {count}건": {
+      "one": "{count} request",
+      "other": "{count} requests"
+    },
+    "30초마다 들어온 요청 수: {list}": "Requests per 30 seconds: {list}",
+    "5분 전": "5 min ago",
+    "지금": "Now",
+    "아직 없어요": "None yet",
+    "저장한 파일": "Stored files",
+    "캐시에서 바로 낸 비율 {pct}": "{pct} served from cache",
+    "받은 요청이 없어요": "No requests",
+    "토큰 {count}개, 30일 안에 만료 {soon}개": {
+      "one": "{count} token, {soon} expiring within 30 days",
+      "other": "{count} tokens, {soon} expiring within 30 days"
+    },
+    "토큰 {count}개": {
+      "one": "{count} token",
+      "other": "{count} tokens"
+    },
+    "실시간 요청 보기": "Open live requests",
+    "최근 5분 동안 들어온 요청이 없어요. 빌드가 이 서버를 쓰기 시작하면 30초마다 채워져요.": "No requests in the last 5 minutes. Once builds use this server, this fills in every 30 seconds.",
+    "외부망을 아직 확인하지 않았어요.": "The outside network has not been checked yet.",
+    "외부망이 끊겼어요. 캐시에 있는 파일만 내보내요.": "The outside network is down. Only cached files are served.",
+    "원격이 응답하지 않아요.": "Remotes are not responding.",
+    "외부망에 닿아요.": "The outside network is reachable.",
+    "{count}개 진행 중": "{count} running",
+    "진행 중인 작업이 없어요": "No jobs running",
+    "처음 할 일": "Getting started",
+    "Maven, npm, Docker 같은 형식을 고르고 hosted, proxy, group 중 하나로 만들어요.": "Pick a format such as Maven, npm or Docker, and make it hosted, proxy or group.",
+    "개발자와 CI가 쓸 계정을 역할과 함께 만들어요.": "Create accounts with roles for developers and CI.",
+    "빌드 서버에는 비밀번호 대신 범위를 좁힌 토큰을 넣어요.": "Give build servers a narrowly scoped token instead of a password.",
+    "용량이 큰 저장소": "Largest repositories",
+    "아직 저장한 파일이 없어요.": "Nothing stored yet.",
+    "요청이 많은 저장소": "Busiest repositories",
+    "최근 5분 동안 요청이 없어요.": "No requests in the last 5 minutes.",
+    "개요": "Overview",
+    "관리자를 만들었어요. 방금 정한 비밀번호로 로그인해 주세요.": "Administrator created. Sign in with the password you just chose.",
+    "이미 관리자가 있어서 첫 설정은 닫혔어요. 로그인해 주세요.": "An administrator already exists, so first-time setup is closed. Please sign in.",
+    "비밀번호: {rules}": "Password: {rules}",
+    "설정 코드, 아이디, 비밀번호를 모두 적어 주세요.": "Enter the setup code, a username and a password.",
+    "비밀번호 두 칸이 서로 달라요.": "The two passwords do not match.",
+    "설정 코드가 맞지 않아요. setup.code 파일의 값을 그대로 붙여 넣어 주세요.": "The setup code is not right. Paste the value from the setup.code file as it is.",
+    "이 주소로는 만들 수 없어요. server.baseUrl, localhost, IP 주소 중 하나로 콘솔을 열어 주세요.": "Setup does not work at this address. Open the console at server.baseUrl, localhost or an IP address.",
+    "설정 코드가 여러 번 틀려서 잠시 막았어요. {count}초 뒤에 다시 해 주세요.": {
+      "one": "Too many wrong setup codes. Try again in {count} second.",
+      "other": "Too many wrong setup codes. Try again in {count} seconds."
+    },
+    "비밀번호가 규칙에 맞지 않아요. {rules}": "The password does not meet the rules: {rules}",
+    "아이디는 영문 소문자, 숫자, -, _, . 로 적어 주세요.": "Use lowercase letters, digits, -, _ and . in the username.",
+    "입력을 확인해 주세요: {error}": "Check what you entered: {error}",
+    "관리자를 만들지 못했어요. 서버 로그를 확인해 주세요.": "Could not create the administrator. Check the server log.",
+    "첫 관리자 만들기": "Create the first administrator",
+    "아직 사용자가 없어요. 여기서 만드는 계정이 이 서버의 관리자가 돼요.": "There are no users yet. The account you create here becomes this server's administrator.",
+    "설정 코드": "Setup code",
+    "서버가 처음 켜질 때 데이터 폴더의 setup.code 파일과 시작 로그에 남긴 코드예요.": "The code the server wrote to setup.code in its data folder and to its start log on first start.",
+    "비밀번호 확인": "Confirm password",
+    "관리자 만들고 시작하기": "Create administrator and start"
   }
 }

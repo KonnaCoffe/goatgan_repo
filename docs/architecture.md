@@ -600,7 +600,7 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 * 남의 토큰에는 `admin`만 관리 스코프를 줘요. 지금은 쓸모없어도 그 사용자의 역할이 오르면 살아나기 때문이에요.
 * `system_manager`는 사용자 API로 사용자·권한·남의 토큰을 보지도 바꾸지도 못해요. 감사 기록(`system:read`)에는 사용자
   이름과 권한 변경이 남아 있고, 저장소를 지우면 그 저장소의 권한도 함께 지워져요.
-* 서버의 파일을 읽는 반입(`import`의 `path`, `bundles/import`의 `path`)은 `admin`만 해요. 데이터 폴더(`admin.password`, DB)를
+* 서버의 파일을 읽는 반입(`import`의 `path`, `bundles/import`의 `path`)은 `admin`만 해요. 데이터 폴더(`setup.code`, `admin.password`, DB)를
   저장소로 반입해 읽을 수 있기 때문이에요.
 * 역할을 올리면 그 계정의 기존 비밀번호와 토큰, 이메일로 받는 재설정 링크가 새 권한을 얻어요. `user_manager`가 만든 계정을
   올릴 때는 비밀번호를 바꾸고 이메일과 토큰을 확인해요. 이메일은 콘솔 화면에 보이지 않아서 `GET /api/admin/users`로 봐요.
@@ -660,7 +660,7 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 | `POST /api/console/ticket`, `GET /api/console/ws` | `admin` | A | 콘솔 |
 | `GET /api/account` | 없음 | 로그인한 누구나 | 자기 계정, 토큰도 |
 | `PUT /api/account`, `POST /api/account/password`, `DELETE /api/account/tokens` | 토큰 불가 | 로그인한 누구나 | 비밀번호·콘솔 세션만 |
-| `GET /api/account/options`, `POST /api/account/password-reset/{request,check,confirm}`, `POST /api/setup` | 없음 | 로그인 없이 | 4장 |
+| `GET /api/account/options`, `POST /api/account/password-reset/{request,check,confirm}`, `GET`·`POST /api/setup` | 없음 | 로그인 없이 | 4장 |
 
 관리 API 밖: `GET /metrics`(익명 허용이 꺼진 경우)는 `admin` 소유자의 아무 토큰이나 비밀번호, 또는 `system:read`를 가진
 `system_manager`가 읽어요. Cargo의 publish·yank·owner에서 크레이트 소유자 규칙을 건너뛰는 것은 `admin` 역할뿐이에요.
@@ -688,7 +688,7 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 
 | 경로 | 인증 | 하는 일 |
 |---|---|---|
-| `GET /account`, `/password-reset`, `/setup` | 없음 | 화면. `/setup`은 열려 있을 때만(아니면 404) |
+| `GET /account`, `/password-reset` | 없음 | 화면. `/setup`은 콘솔(`/console/`)로 보내요 |
 | `GET /api/account/options` | 없음 | `{ passwordRules, passwordReset }` |
 | `GET /api/account` | 아무 인증(토큰도) | `{ username, role, displayName, email }` |
 | `PUT /api/account` | 비밀번호·세션 | `{ displayName?, email?, currentPassword? }`. 빠진 칸은 그대로, `""`는 지움. 이메일을 바꾸려면 `currentPassword`가 필요해요 |
@@ -697,7 +697,8 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 | `POST /api/account/password-reset/request` | 없음 | `{ email }` → 202 |
 | `POST /api/account/password-reset/check` | 없음 | `{ token }` → 204 또는 404 |
 | `POST /api/account/password-reset/confirm` | 없음 | `{ token, password }` → 204, 400(규칙), 404 |
-| `POST /api/setup` | 없음 | `{ username, password, displayName?, email? }` → 201 또는 404 |
+| `GET /api/setup` | 없음 | `{ open }`: 첫 관리자를 아직 만들어야 하는지 |
+| `POST /api/setup` | 없음 | `{ setupCode, username, password, displayName?, email? }` → 201, 틀린 코드 403, 닫혔으면 404 |
 
 * 로그인 없이 받는 POST 네 개는 `X-Requested-With: goatgan`이 있어야 해요(없으면 403). 다른 출처의 페이지가 방문자의 브라우저로
   관리자를 만들거나 메일을 보내게 하지 못해요. npm 로그인 화면도 같은 방법을 써요.
@@ -735,7 +736,7 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 | `requireNumber` | `false` | 숫자 필요 |
 | `requireSymbol` | `false` | 기호(ASCII 문장 부호) 필요 |
 
-* 관리자의 사용자 만들기·비밀번호 바꾸기, 내 비밀번호 바꾸기, 재설정, `/setup`이 모두 `ops::account::check_password`로 확인해요.
+* 관리자의 사용자 만들기·비밀번호 바꾸기, 내 비밀번호 바꾸기, 재설정, 첫 관리자 만들기가 모두 `ops::account::check_password`로 확인해요.
 * 규칙은 화면이 아니라 서버에서 확인해요. 화면은 `GET /api/account/options`의 `passwordRules`로 안내만 해요.
 * 이미 있는 비밀번호는 로그인할 때 확인하지 않아요. 규칙은 비밀번호를 정할 때만 적용돼요.
 
@@ -769,25 +770,31 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 | `username`, `password` | 비어 있으면 인증하지 않아요 |
 | `from`, `replyTo` | 보내는 사람, 답장 주소 |
 
-### 4.5 첫 관리자 설정 (`/setup`)
+### 4.5 첫 관리자 설정 (콘솔 첫 화면)
 
-* 기본은 첫 시작에 `admin`을 만들고, 비밀번호는 `GOATGAN_ADMIN_PASSWORD`나 데이터 폴더의 `admin.password`예요.
-  `GOATGAN_ADMIN_PASSWORD`도 `security.passwordRules`를 지켜야 하고, 어기면 서버가 시작하지 않아요.
-* `security.webSetup: true`이고 사용자가 한 명도 없으면 `admin`을 만들지 않고 `/setup`을 열어요. 시작 로그에 주소와 경고가 남아요.
-  * **먼저 연 사람이 관리자가 되니** 만들기 전까지는 포트를 닫아 두거나 믿는 망에서만 켜요. 그래서 기본은 꺼져 있어요.
-  * `GOATGAN_ADMIN_PASSWORD`가 있으면 그 값으로 `admin`을 만들고 화면은 열지 않아요.
+* 기본(`security.firstAdmin: setup`)은 사용자가 한 명도 없으면 아무도 만들지 않고, 1회용 설정 코드를 데이터 폴더의
+  `setup.code`(유닉스는 0600)와 시작 로그에 남겨요.
+  * 콘솔(`/console/`)은 `GET /api/setup`이 `{ "open": true }`이면 로그인 대신 "첫 관리자 만들기" 화면을 보여요.
+    설정 코드, 아이디, 비밀번호(두 번)를 받고, 만들면 같은 아이디로 바로 로그인해서 개요 화면으로 가요.
+  * 코드가 있어야 만들 수 있어서, 포트가 열려 있어도 서버 파일이나 로그를 못 보는 사람은 관리자가 될 수 없어요.
+    틀린 코드는 로그인 실패처럼 클라이언트 주소마다 세서 늦춰요(`429` + `Retry-After`).
+  * 다시 시작해도 쓰지 않은 코드는 그대로예요. 관리자를 만들면 파일을 지우고, 그 뒤로는 시작할 때 코드를 만들지 않아요.
+  * 서버의 `/`는 사용자가 없으면 콘솔로 보내서 첫 화면이 바로 이 단계예요.
+* `security.firstAdmin: generate`이면 첫 시작에 `admin`을 만들고 비밀번호를 데이터 폴더의 `admin.password`에 써요.
+  아무도 지켜보지 않는 설치용이에요.
+* `GOATGAN_ADMIN_PASSWORD`가 있으면 어느 쪽이든 그 값으로 `admin`을 만들고 코드는 만들지 않아요.
+  이 값도 `security.passwordRules`를 지켜야 하고, 어기면 서버가 시작하지 않아요.
 * 브라우저가 보낸 `POST /api/setup`은 `Origin`이 `server.baseUrl`, `localhost`, IP 주소 중 하나여야 해요(아니면 403).
   바깥 사이트가 DNS rebinding으로 이 서버를 같은 출처처럼 부르지 못하게 해요. 다른 호스트 이름으로 열려면 `server.baseUrl`을
   그 주소로 적어요.
-* "사용자가 없을 때만 넣기"가 SQL 문장 하나라, 동시에 여러 요청이 와도 한 명만 만들어져요. 그 뒤로 화면과 API는 404예요.
-  사용자가 있는 설치에서 `webSetup`을 켜도 아무 일도 없어요.
+* "사용자가 없을 때만 넣기"가 SQL 문장 하나라, 같은 코드로 동시에 여러 요청이 와도 한 명만 만들어져요. 그 뒤로 API는 404예요.
 
 ### 4.6 `security.*` 설정 요약
 
 | 키 | 기본 | 설명 |
 |---|---|---|
 | `security.passwordRules.*` | 8자 이상만 | 4.3 |
-| `security.webSetup` | `false` | 4.5 |
+| `security.firstAdmin` | `setup` | 4.5 |
 
 ## 5. 프로젝트, 검색, 배지, 둘러보기
 
@@ -918,6 +925,8 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 ### 5.5 둘러보기 화면과 REST
 
 `/browse/`(한 페이지, `#/...` 주소)예요. 바꾸는 동작은 없어요.
+서버의 `/`는 콘솔에 로그인한 관리자와 첫 관리자를 만들기 전에는 `/console/`로, 그 밖에는 이 화면으로 보내요.
+그래서 로그인하지 않은 사람이 서버 주소를 열면 공개 저장소를 봐요.
 
 | 경로 | 하는 일 |
 |---|---|
@@ -938,7 +947,7 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 
   | 화면 | 내용 |
   |---|---|
-  | 저장소 목록 | |
+  | 첫 화면 | 남색 띠에 프로젝트 검색 칸과 저장소·프로젝트 수. 그 아래 형식별(Maven, npm, NuGet, Docker, Cargo, Raw)로 묶은 저장소 줄에 종류, 빌드에 붙일 주소와 복사 단추, 프로젝트 수. 익명에게는 공개 저장소만 보이고, 없으면 로그인 단추를 보여요 |
   | 저장소 | 소개, 프로젝트 찾기·쪽 나누기, 클라이언트 설정 복사 |
   | 파일 | 폴더 따라가기, 파일 받기 링크 |
   | 프로젝트 | 정보, 버전 표와 종류, 고른 버전의 파일, 그 버전을 쓰는 설정 조각, 배지와 Markdown |
@@ -975,7 +984,7 @@ maven proxy 저장소 하나에 assets 10만 개(패키지 1만 개)를 넣고 r
 
 ## 6. 화면 언어
 
-콘솔(`/console/`), 둘러보기(`/browse/`), 계정 화면(`/account`, `/password-reset`, `/setup`), npm 웹 로그인 화면을
+콘솔(`/console/`), 둘러보기(`/browse/`), 계정 화면(`/account`, `/password-reset`), npm 웹 로그인 화면을
 실행 중에 한국어와 영어로 바꿔요. 애드온 팩으로 언어를 더할 수 있어요. API의 오류 메시지는 영어예요.
 
 ### 6.1 원문 키와 팩
@@ -1213,7 +1222,7 @@ WantedBy=multi-user.target
   복구 동작(실패 시 재시작)과 설명을 함께 설정해요. 실행 경로는 따옴표로 감싼 절대 경로를 써요
   (공백이 있는 경로의 unquoted service path 문제 방지).
 * **설정·데이터 폴더**: `%ProgramData%\Goatgan Repo`를 만들고, 서비스 계정에는 수정 권한, Users 그룹에는 권한 없음으로 ACL을
-  설정해요. `admin.password`와 `session.key`가 이 폴더에 있기 때문이에요.
+  설정해요. `setup.code`, `admin.password`, `session.key`가 이 폴더에 있기 때문이에요.
   * 폴더 이름은 서비스 이름이 아니라 표시 이름 `Goatgan Repo`를 써요(`host::WINDOWS_DIR_NAME`). msi는 이미 있는 폴더에도
     ACL을 덮어쓰니(8.5), 다른 제품의 폴더와 겹치면 그 제품을 망가뜨려요. 겹치지 않게 표시 이름 폴더를 써요.
     서비스 이름 `Goatgan`과 이벤트 원본 `Goatgan`은 폴더가 아니라 그대로 써요.

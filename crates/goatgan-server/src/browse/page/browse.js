@@ -116,20 +116,59 @@ function projectSnippets(r, p, v) {
 
 /* ---- 화면 ---- */
 
+/* 첫 화면. 로그인하지 않은 사람에게는 공개 저장소의 안내판이에요. 저장소를 형식별로 묶고, 각 줄에 빌드에
+ * 붙일 주소와 복사 단추를 둬요. 프로젝트를 찾는 검색 칸이 맨 위에 있어요. */
+const FORMATS = {
+  maven2: ["Maven", "pom.xml이나 Gradle 설정의 저장소 주소로 써요."],
+  npm: ["npm", ".npmrc의 registry로 써요."],
+  nuget: ["NuGet", "dotnet nuget add source로 더해요."],
+  docker: ["Docker", "docker pull 이미지 이름 앞에 붙여요."],
+  cargo: ["Cargo", ".cargo/config.toml의 레지스트리로 써요."],
+  raw: ["Raw", "curl이나 브라우저로 파일을 바로 받아요."],
+};
+const KINDS = { hosted: "올린 파일", proxy: "원격 캐시", group: "묶음" };
+const FORMAT_ORDER = Object.keys(FORMATS);
+function address(x) {
+  return x.format === "docker" ? `${location.host}/${x.name}` : repoUrl(`/repository/${x.name}/`);
+}
+
 async function repoList() {
   const r = await api("../api/browse/repos");
   if (!r.ok) return problem(failure(r, "저장소 목록"), r);
   const repos = r.body.repos;
-  show(
-    el("div", { class: "head" }, el("h1", {}, tr("저장소")), el("span", { class: "muted" }, who ? tr("{who} 계정으로 볼 수 있는 저장소예요.", { who }) : tr("공개 저장소예요. 로그인하면 권한이 있는 저장소도 보여요."))),
-    el("div", { class: "panel" }, repos.length ? el("table", {},
-      el("thead", {}, el("tr", {}, el("th", {}, tr("이름")), el("th", {}, tr("형식")), el("th", {}, tr("종류")), el("th", {}, tr("공개 범위")), el("th", { class: "num" }, tr("프로젝트")))),
-      el("tbody", {}, repos.map((x) => el("tr", {},
-        el("td", {}, el("a", { href: `#/r/${enc(x.name)}` }, x.name)),
-        el("td", {}, x.format), el("td", {}, x.kind),
-        el("td", {}, el("span", { class: "chip" }, visText(x.visibility))),
-        el("td", { class: "num" }, x.kind === "group" ? "" : x.projects)))))
-      : art("empty", el("p", { class: "empty" }, tr("볼 수 있는 저장소가 없어요.")))));
+  const projects = repos.reduce((a, x) => a + (x.kind === "group" ? 0 : x.projects), 0);
+  const search = el("input", { type: "search", class: "hero-q", placeholder: tr("프로젝트 이름이나 설명으로 찾기"), "aria-label": tr("프로젝트 찾기"), spellcheck: "false", autocomplete: "off" });
+  const hero = el("section", { class: "hero" },
+    el("h1", {}, tr("필요한 패키지를 찾고, 저장소 주소를 빌드에 붙여요.")),
+    el("p", { class: "hero-sub" }, who
+      ? tr("{who} 계정으로 볼 수 있는 저장소예요.", { who })
+      : tr("로그인 없이 볼 수 있는 공개 저장소예요. 권한이 있는 저장소는 로그인하면 함께 보여요.")),
+    el("form", { class: "hero-search", role: "search", onsubmit: (e) => { e.preventDefault(); location.hash = `#/search?q=${enc(search.value.trim())}`; } },
+      search, el("button", { type: "submit", class: "btn primary" }, tr("찾기"))),
+    repos.length ? el("p", { class: "hero-count" }, tr("저장소 {n}개", { n: repos.length }), ", ", tr("프로젝트 {count}개", { n: projects, count: projects.toLocaleString(I18N.lang) })) : null);
+  if (!repos.length) {
+    return show(hero, el("div", { class: "sheet" }, art("empty",
+      el("p", { class: "empty" }, who ? tr("볼 수 있는 저장소가 없어요.") : tr("아직 공개한 저장소가 없어요. 계정이 있으면 로그인해서 권한이 있는 저장소를 봐요.")),
+      who ? null : el("button", { type: "button", class: "btn primary", onclick: () => $("signInBtn").click() }, tr("로그인")))));
+  }
+  const groups = new Map();
+  for (const x of repos) (groups.get(x.format) || groups.set(x.format, []).get(x.format)).push(x);
+  const order = [...groups.keys()].sort((a, b) => (FORMAT_ORDER.indexOf(a) + 1 || 99) - (FORMAT_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b));
+  const dir = el("div", { class: "sheet" }, order.map((f) => {
+    const [label, how] = FORMATS[f] || [f, ""];
+    return el("section", { class: "fmt" },
+      el("header", {}, el("h2", {}, label), how ? el("span", { class: "muted small" }, tr(how)) : null),
+      el("ul", { class: "repos" }, groups.get(f).sort((a, b) => a.name.localeCompare(b.name)).map((x) => {
+        const url = address(x);
+        return el("li", {},
+          el("a", { class: "rname", href: `#/r/${enc(x.name)}` }, el("span", { class: `kmark k-${x.kind}`, title: tr(KINDS[x.kind] || x.kind) }, x.kind[0].toUpperCase()), el("span", {}, x.name)),
+          el("span", { class: "rmeta small muted" }, tr(KINDS[x.kind] || x.kind), x.visibility !== "public" ? [", ", visText(x.visibility)] : null),
+          el("code", { class: "addr", title: url }, url),
+          copyButton(url),
+          el("span", { class: "rproj small muted" }, x.kind === "group" ? "" : tr("프로젝트 {count}개", { n: x.projects, count: x.projects.toLocaleString(I18N.lang) })));
+      })));
+  }));
+  show(hero, dir);
 }
 
 function repoHead(r, tab) {
@@ -345,6 +384,7 @@ async function route() {
   const params = new URLSearchParams(query || "");
   const seg = path.split("/").slice(1);
   if (seg[0] !== "search") $("searchInput").value = "";
+  document.body.classList.toggle("home", !seg[0]);
   try {
     if (seg[0] === "r" && seg[1]) {
       const name = decodeURIComponent(seg[1]);

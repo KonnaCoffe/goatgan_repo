@@ -6,9 +6,9 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
-use http_body_util::BodyExt;
 use goatgan_server::config::Config;
 use goatgan_server::events::Outcome;
+use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use sha1::Digest;
 use tower::ServiceExt;
@@ -90,6 +90,7 @@ async fn setup_with(extra: &str) -> Env {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
+security: {{ firstAdmin: generate }}
 network: {{ mode: online }}
 repositories:
   - {{ name: npmjs, format: npm, kind: proxy, proxy: {{ url: "{url}" }} }}

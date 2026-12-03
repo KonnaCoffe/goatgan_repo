@@ -4,8 +4,8 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
-use http_body_util::BodyExt;
 use goatgan_server::config::Config;
+use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -24,7 +24,7 @@ fn basic(user: &str, pass: &str) -> String {
 async fn setup() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let yaml = format!(
-        "data: {{ dir: '{}' }}\nnetwork: {{ mode: online }}\nrepositories: []\n",
+        "data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\nnetwork: {{ mode: online }}\nrepositories: []\n",
         dir.path().display()
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();

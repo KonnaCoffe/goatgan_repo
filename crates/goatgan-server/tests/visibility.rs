@@ -104,6 +104,7 @@ async fn setup() -> Env {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
+security: {{ firstAdmin: generate }}
 server: {{ baseUrl: "http://goatgan.test" }}
 network: {{ mode: online }}
 repositories:
@@ -1049,7 +1050,10 @@ async fn scheduled_cleanup_waits_for_the_repository_to_be_enabled() {
     // A skipped run must not count as a run: it is due as soon as the
     // repository is enabled, not an interval later.
     let stop = tokio_util::sync::CancellationToken::new();
-    let runner = tokio::spawn(goatgan_server::maintenance::run(e.svc.clone(), stop.clone()));
+    let runner = tokio::spawn(goatgan_server::maintenance::run(
+        e.svc.clone(),
+        stop.clone(),
+    ));
     let runs = || {
         e.svc
             .jobs

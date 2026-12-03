@@ -26,11 +26,8 @@
     "저장소 목록": "repository list",
     "저장소": "Repositories",
     "{who} 계정으로 볼 수 있는 저장소예요.": "Repositories {who} can see.",
-    "공개 저장소예요. 로그인하면 권한이 있는 저장소도 보여요.": "Public repositories. Sign in to see the ones you have access to.",
     "이름": "Name",
-    "형식": "Format",
     "종류": "Kind",
-    "공개 범위": "Visibility",
     "프로젝트": "Projects",
     "볼 수 있는 저장소가 없어요.": "No repositories to show.",
     "파일": "Files",
@@ -91,6 +88,29 @@
     "프로젝트 목록": "project list",
     "폴더 내용": "folder",
     "프로젝트 정보": "project",
-    "파일 목록": "file list"
+    "파일 목록": "file list",
+    "pom.xml이나 Gradle 설정의 저장소 주소로 써요.": "Use as the repository URL in pom.xml or your Gradle settings.",
+    ".npmrc의 registry로 써요.": "Use as the registry in .npmrc.",
+    "dotnet nuget add source로 더해요.": "Add with dotnet nuget add source.",
+    "docker pull 이미지 이름 앞에 붙여요.": "Put in front of the image name in docker pull.",
+    ".cargo/config.toml의 레지스트리로 써요.": "Use as a registry in .cargo/config.toml.",
+    "curl이나 브라우저로 파일을 바로 받아요.": "Download files directly with curl or a browser.",
+    "올린 파일": "Uploaded files",
+    "원격 캐시": "Remote cache",
+    "묶음": "Group",
+    "프로젝트 이름이나 설명으로 찾기": "Search by project name or description",
+    "프로젝트 찾기": "Search projects",
+    "필요한 패키지를 찾고, 저장소 주소를 빌드에 붙여요.": "Find the package you need, then paste the repository address into your build.",
+    "로그인 없이 볼 수 있는 공개 저장소예요. 권한이 있는 저장소는 로그인하면 함께 보여요.": "These public repositories need no sign-in. Sign in to see the ones you have access to as well.",
+    "찾기": "Search",
+    "저장소 {n}개": {
+      "one": "{n} repository",
+      "other": "{n} repositories"
+    },
+    "프로젝트 {count}개": {
+      "one": "{count} project",
+      "other": "{count} projects"
+    },
+    "아직 공개한 저장소가 없어요. 계정이 있으면 로그인해서 권한이 있는 저장소를 봐요.": "No repositories are public yet. If you have an account, sign in to see the ones you have access to."
   }
 }

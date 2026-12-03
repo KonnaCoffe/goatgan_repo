@@ -36,7 +36,7 @@ struct Server {
 fn write_config(dir: &Path, network: &str, repos: &str) -> std::path::PathBuf {
     let yaml = format!(
         "server: {{ listen: \"127.0.0.1:0\", baseUrl: \"{BASE}\", shutdownTimeout: 5s }}\n\
-         data: {{ dir: '{}' }}\n\
+         data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\n\
          network: {{ mode: {network}, probeUrl: \"\" }}\n\
          repositories:\n{repos}",
         dir.join("data").display()

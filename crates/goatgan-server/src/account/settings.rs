@@ -11,9 +11,21 @@ use serde::{Deserialize, Serialize};
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct SecurityConfig {
     pub password_rules: PasswordRules,
-    /// Open `/setup` for creating the first administrator while there is no
-    /// user. Off: the first start creates `admin` itself.
-    pub web_setup: bool,
+    /// How the server makes the first administrator.
+    pub first_admin: FirstAdminMode,
+}
+
+/// `security.firstAdmin`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FirstAdminMode {
+    /// The console's first screen asks for the administrator's name and
+    /// password, with the one-time setup code from `<data>/setup.code`.
+    #[default]
+    Setup,
+    /// The first start creates `admin` and writes a generated password to
+    /// `<data>/admin.password`. Meant for unattended installs.
+    Generate,
 }
 
 /// What a new password must satisfy, wherever it is set. By default only the

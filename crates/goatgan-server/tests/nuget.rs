@@ -74,6 +74,7 @@ async fn setup() -> Env {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
+security: {{ firstAdmin: generate }}
 network: {{ mode: online }}
 repositories:
   - {{ name: nuget-org, format: nuget, kind: proxy, proxy: {{ url: "{up}" }} }}
@@ -268,7 +269,8 @@ async fn push_restore_delete() {
     // no key, a bad key, a read-only token
     assert_eq!(e.push("nuget-hosted", &p2, None, false).await, 401);
     assert_eq!(
-        e.push("nuget-hosted", &p2, Some("goatgan_nope"), false).await,
+        e.push("nuget-hosted", &p2, Some("goatgan_nope"), false)
+            .await,
         401
     );
     let read = e.token(&["read"]).await;

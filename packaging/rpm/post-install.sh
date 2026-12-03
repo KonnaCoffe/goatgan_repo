@@ -4,7 +4,7 @@ if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || :
     if [ "$1" -eq 1 ]; then
         systemctl enable --now goatgan.service >/dev/null 2>&1 || :
-        echo "goatgan: listening on :8081; the admin password is in /var/lib/goatgan/admin.password"
+        echo "goatgan: listening on :8081; open http://localhost:8081/console/ and create the administrator with the code in /var/lib/goatgan/setup.code"
         echo "goatgan: settings: /etc/goatgan/goatgan.yaml, logs: journalctl -u goatgan"
     fi
 elif [ "$1" -eq 1 ]; then

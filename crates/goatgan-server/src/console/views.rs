@@ -20,7 +20,10 @@ pub(super) async fn snapshot(console: &Console, topic: Topic) -> anyhow::Result<
         Topic::Service => serde_json::to_value(console.service_status())?,
         Topic::Network => serde_json::to_value(svc.net.status())?,
         Topic::Repos => repos(svc).await?,
-        Topic::Requests => json!({ "recent": svc.events.recent_requests() }),
+        Topic::Requests => json!({
+            "recent": svc.events.recent_requests(),
+            "total": svc.events.total_stats(),
+        }),
         Topic::Jobs => serde_json::to_value(svc.jobs.list())?,
         Topic::Users => users(svc).await?,
         Topic::Tokens => tokens(svc).await?,
@@ -90,7 +93,8 @@ async fn repos(svc: &Service) -> anyhow::Result<Value> {
     Ok(Value::Array(out))
 }
 
-/// The two-second `repos` update: counts and storage only.
+/// The two-second `repos` update: counts and storage only. `total` counts
+/// each request once; a request to a group is also in its member's counts.
 pub(super) async fn repo_stats(svc: &Service) -> anyhow::Result<Value> {
     let mut out = Vec::new();
     for r in svc.repos() {

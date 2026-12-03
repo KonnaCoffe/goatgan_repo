@@ -107,6 +107,8 @@ pub struct RequestEvent {
 }
 
 const SLOT_SECS: i64 = 30;
+/// The window key that counts every request; no repository has an empty name.
+const ALL: &str = "";
 const SLOTS: usize = 10;
 const RECENT: usize = 200;
 
@@ -222,6 +224,7 @@ impl Events {
             let mut w = self.window.lock().unwrap();
             let slot = ev.at / 1000 / SLOT_SECS;
             w.count(&ev.repo, slot, ev.outcome);
+            w.count(ALL, slot, ev.outcome);
             if let Some(via) = &ev.via {
                 w.count(via, slot, ev.outcome);
             }
@@ -235,6 +238,11 @@ impl Events {
 
     pub fn recent_requests(&self) -> Vec<RequestEvent> {
         self.window.lock().unwrap().recent.iter().cloned().collect()
+    }
+
+    /// Every request once, however many repositories it went through.
+    pub fn total_stats(&self) -> RepoStats {
+        self.stats(ALL)
     }
 
     pub fn stats(&self, repo: &str) -> RepoStats {
@@ -335,6 +343,12 @@ mod tests {
         assert_eq!(c.series[SLOTS - 1], 2);
         assert_eq!(e.stats("public").fetch, 1);
         assert_eq!(e.stats("nothing").series.len(), SLOTS);
+        let all = e.total_stats();
+        assert_eq!(
+            (all.hit, all.fetch, all.miss),
+            (1, 1, 1),
+            "the group's request once"
+        );
         assert_eq!(e.recent_requests().len(), 4);
     }
 }

@@ -61,8 +61,11 @@ cd goatgan_repo
 cargo run --release -p goatgan-server -- --config configs/goatgan.example.yaml
 ```
 
-Open <http://localhost:8081/>. On first start an `admin` user is created and its password is written to
-`configs/data/admin.password` (set `GOATGAN_ADMIN_PASSWORD` before the first start to choose it yourself).
+Open <http://localhost:8081/>. On first start the console asks for the administrator's username and password,
+plus the one-time setup code in `configs/data/setup.code` (the start log shows it too). After you sign in, the
+console opens on the **Overview** page. Visitors who are not signed in see the public repositories.
+For unattended installs, set `GOATGAN_ADMIN_PASSWORD` before the first start and the server creates `admin` with
+that password. With `security.firstAdmin: generate`, the server writes a generated password to `configs/data/admin.password`.
 Relative paths in the config file, such as `data.dir`, are resolved from the folder the config file is in.
 
 <p align="center">
@@ -87,7 +90,7 @@ The default config lives in `/etc/goatgan/goatgan.yaml` (Linux) or `%ProgramData
 Create a token (or use the **Tokens** page in the console):
 
 ```bash
-curl -u admin:$(cat configs/data/admin.password) -H 'content-type: application/json' \
+curl -u admin:<password> -H 'content-type: application/json' \
   -d '{"name":"ci","scopes":["read","write"]}' http://localhost:8081/api/admin/tokens
 ```
 

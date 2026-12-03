@@ -210,7 +210,7 @@ pub async fn create_first_admin(svc: &Service, a: FirstAdmin) -> OpResult<bool> 
     {
         return Ok(false);
     }
-    tracing::info!(user = %username, "first administrator created on the setup page");
+    tracing::info!(user = %username, "first administrator created with the setup code");
     svc.audit(&username, "user.create", &format!("{username}: admin"))
         .await;
     publish_user(svc, &username).await;

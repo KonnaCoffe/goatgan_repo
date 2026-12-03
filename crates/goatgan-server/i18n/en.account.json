@@ -25,7 +25,6 @@
       "one": "Passwords need at least {n} character.",
       "other": "Passwords need at least {n} characters."
     },
-
     "내 계정 - Goatgan Repo": "My account - Goatgan Repo",
     "내 계정": "My account",
     "사용자 이름": "Username",
@@ -55,7 +54,6 @@
       "one": "Revoked {n} token.",
       "other": "Revoked {n} tokens."
     },
-
     "비밀번호 재설정 - Goatgan Repo": "Reset password - Goatgan Repo",
     "비밀번호 재설정": "Reset password",
     "계정에 적어 둔 이메일을 넣으면 새 비밀번호를 정하는 링크를 보내요.": "Enter the email on your account and we'll send a link to set a new password.",
@@ -66,21 +64,6 @@
     "재설정 메일 다시 받기": "Get a new reset email",
     "이 서버는 재설정 메일을 보내지 않아요. 관리자에게 비밀번호를 바꿔 달라고 하세요.": "This server doesn't send reset emails. Ask an administrator to change your password.",
     "이 주소를 쓰는 계정이 있으면 메일을 보냈어요. 링크는 30분 동안 쓸 수 있어요.": "If an account uses this address, an email is on its way. The link works for 30 minutes.",
-
-    "첫 설정 - Goatgan Repo": "First-time setup - Goatgan Repo",
-    "첫 관리자 만들기": "Create the first administrator",
-    "아직 사용자가 없어요. 여기서 만드는 계정이 관리자가 돼요. 이 화면은 한 번만 쓸 수 있어요.": "There are no users yet. The account you create here becomes an administrator. This page works only once.",
-    "표시 이름 (선택)": "Display name (optional)",
-    "이메일 (선택)": "Email (optional)",
-    "비밀번호 확인": "Repeat password",
-    "관리자 만들기": "Create administrator",
-    "준비됐어요": "All set",
-    "관리자를 만들었어요. {console}에서 로그인하세요.": "The administrator was created. Sign in at the {console}.",
-    "관리 콘솔": "admin console",
-    "첫 설정": "First-time setup",
-    "이미 사용자가 있어서 이 화면은 닫혔어요. {console}로 가세요.": "Users already exist, so this page is closed. Go to the {console}.",
-    "비밀번호 두 칸이 서로 달라요.": "The two passwords don't match.",
-
     "npm 로그인 - Goatgan Repo": "npm login - Goatgan Repo",
     "npm 로그인": "npm login",
     "저장소 {repo}에서 {client}가 {n}분 전에 시작한 {cmd}이에요. 직접 시작한 게 아니면 이 창을 닫으세요.": {

@@ -124,14 +124,17 @@ impl Console {
                 continue;
             }
             match views::repo_stats(&self.svc).await {
-                Ok(items) if items != last => {
-                    self.svc.events.publish(
-                        Topic::Repos,
-                        serde_json::json!({ "op": "stats", "items": &items }),
-                    );
-                    last = items;
+                Ok(items) => {
+                    let update = serde_json::json!({
+                        "op": "stats",
+                        "items": items,
+                        "total": self.svc.events.total_stats(),
+                    });
+                    if update != last {
+                        self.svc.events.publish(Topic::Repos, update.clone());
+                        last = update;
+                    }
                 }
-                Ok(_) => {}
                 Err(e) => tracing::warn!(err = %e, "console repository stats"),
             }
         }

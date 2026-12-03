@@ -156,8 +156,8 @@ pub async fn build(cfg: &Config) -> anyhow::Result<Arc<Service>> {
     let spool_dir = cfg.data.dir.join("tmp");
     std::fs::create_dir_all(&spool_dir)?;
     // A bad `email` or password rule stops the start before anything is made.
-    let accounts = account::Settings::from_config(cfg)?;
-    account::setup::bootstrap(&db, cfg).await?;
+    let accounts = account::Settings::from_config(cfg)?
+        .with_setup_code(account::setup::bootstrap(&db, cfg).await?);
 
     // A bad language pack stops the start, like a bad rule set.
     i18n::Packs::load(cfg)?;

@@ -7,9 +7,9 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use base64::Engine;
-use http_body_util::BodyExt;
 use goatgan_server::config::Config;
 use goatgan_server::service::Service;
+use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tower::ServiceExt;
@@ -193,7 +193,15 @@ impl Reply {
     }
 }
 
+/// `top` without `firstAdmin` gets `generate`: most tests start with `admin`.
 fn config(dir: &std::path::Path, top: &str) -> Config {
+    let top = if top.contains("firstAdmin") {
+        top.to_string()
+    } else if top.contains("security: {") {
+        top.replace("security: {", "security: { firstAdmin: generate,")
+    } else {
+        format!("{top}\nsecurity: {{ firstAdmin: generate }}")
+    };
     let yaml = format!(
         "data: {{ dir: '{}' }}\n\
          network: {{ mode: offline, probeUrl: \"\" }}\n\
@@ -342,7 +350,15 @@ impl Env {
         r.status == StatusCode::OK
     }
 
-    /// The setup page's request as a browser at `origin` sends it.
+    /// The one-time code the first start wrote.
+    fn setup_code(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("setup.code"))
+            .unwrap()
+            .trim()
+            .to_string()
+    }
+
+    /// The console's setup request as a browser at `origin` sends it.
     async fn setup_from(&self, origin: &str, body: &Value) -> Reply {
         let headers = [("x-requested-with", "goatgan"), ("origin", origin)];
         self.send("POST", "/api/setup", &headers, Some(body.clone()))
@@ -1033,7 +1049,7 @@ async fn smtp_credentials_are_used() {
 #[tokio::test]
 async fn public_account_posts_need_the_page_header() {
     let smtp = Smtp::start().await;
-    let top = format!("{}\nsecurity: {{ webSetup: true }}", with_mail(&smtp));
+    let top = format!("{}\nsecurity: {{ firstAdmin: setup }}", with_mail(&smtp));
     let e = setup(&top).await;
     for uri in [
         "/api/setup",
@@ -1059,9 +1075,10 @@ async fn public_account_posts_need_the_page_header() {
 /// A page on a name rebound to this server could send the header too.
 #[tokio::test]
 async fn setup_refuses_a_browser_on_another_name() {
-    let top = format!("server: {{ baseUrl: \"{BASE_URL}\" }}\nsecurity: {{ webSetup: true }}");
+    let top = format!("server: {{ baseUrl: \"{BASE_URL}\" }}\nsecurity: {{ firstAdmin: setup }}");
     let e = setup(&top).await;
-    let body = json!({ "username": "root", "password": "long-enough" });
+    let body =
+        json!({ "setupCode": e.setup_code(), "username": "root", "password": "long-enough" });
     for origin in ["http://rebound.example:8081", "null"] {
         let r = e.setup_from(origin, &body).await.want(403);
         assert!(r.text().contains("server.baseUrl"), "{}", r.text());
@@ -1112,14 +1129,16 @@ async fn the_pages_are_served_closed_to_framing_and_scripts_from_elsewhere() {
 // ---- the first administrator ----
 
 #[tokio::test]
-async fn by_default_the_first_start_makes_the_admin_and_setup_stays_shut() {
+async fn generate_makes_the_admin_and_setup_stays_shut() {
     let e = setup("").await;
     assert!(!e.password.is_empty(), "admin.password");
     assert!(e.logs_in("admin", &e.password).await);
-    e.send("GET", "/setup", &[], None).await.want(404);
+    assert!(!e.dir.path().join("setup.code").exists());
+    let r = e.send("GET", "/api/setup", &[], None).await.want(200);
+    assert_eq!(r.json()["open"], false);
     e.page_post(
         "/api/setup",
-        json!({ "username": "eve", "password": "eve-password" }),
+        json!({ "setupCode": "guess", "username": "eve", "password": "eve-password" }),
     )
     .await
     .want(404);
@@ -1127,19 +1146,39 @@ async fn by_default_the_first_start_makes_the_admin_and_setup_stays_shut() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn web_setup_makes_exactly_one_admin() {
-    const TOP: &str = "security: { webSetup: true }";
+async fn the_setup_code_makes_exactly_one_admin() {
+    let default: Config = serde_yaml::from_str("data: { dir: ./data }").unwrap();
+    assert_eq!(
+        default.security.first_admin,
+        goatgan_server::account::settings::FirstAdminMode::Setup
+    );
+    const TOP: &str = "security: { firstAdmin: setup }";
     let e = Arc::new(setup(TOP).await);
     assert!(e.password.is_empty(), "no admin.password");
     assert_eq!(e.svc.db.count_users().await.unwrap(), 0);
-    let r = e.send("GET", "/setup", &[], None).await.want(200);
-    assert!(r.text().contains("api/setup"));
+    let r = e.send("GET", "/api/setup", &[], None).await.want(200);
+    assert_eq!(r.json()["open"], true);
+    let code = e.setup_code();
+    assert!(code.len() >= 20, "{code}");
 
+    // A wrong or missing code creates nothing.
+    e.page_post(
+        "/api/setup",
+        json!({ "setupCode": "guess", "username": "eve", "password": "long-enough" }),
+    )
+    .await
+    .want(403);
+    e.page_post(
+        "/api/setup",
+        json!({ "username": "eve", "password": "long-enough" }),
+    )
+    .await
+    .want(400);
     // Refused input leaves setup open.
     for bad in [
-        json!({ "username": "root", "password": "short" }),
-        json!({ "username": "-root", "password": "long-enough" }),
-        json!({ "username": "root", "password": "long-enough", "email": "nope" }),
+        json!({ "setupCode": code, "username": "root", "password": "short" }),
+        json!({ "setupCode": code, "username": "-root", "password": "long-enough" }),
+        json!({ "setupCode": code, "username": "root", "password": "long-enough", "email": "nope" }),
     ] {
         e.page_post("/api/setup", bad).await.want(400);
     }
@@ -1147,13 +1186,13 @@ async fn web_setup_makes_exactly_one_admin() {
 
     let tasks: Vec<_> = (0..8)
         .map(|i| {
-            let e = e.clone();
+            let (e, code) = (e.clone(), code.clone());
             tokio::spawn(async move {
                 let name = format!("root{i}");
                 let r = e
                     .page_post(
                         "/api/setup",
-                        json!({ "username": name, "password": "long-enough", "displayName": "Root", "email": "root@example.com" }),
+                        json!({ "setupCode": code, "username": name, "password": "long-enough", "displayName": "Root", "email": "root@example.com" }),
                     )
                     .await;
                 (name, r.status.as_u16())
@@ -1171,6 +1210,10 @@ async fn web_setup_makes_exactly_one_admin() {
     }
     assert_eq!(won.len(), 1, "{won:?}");
     assert_eq!(e.svc.db.count_users().await.unwrap(), 1);
+    assert!(
+        !e.dir.path().join("setup.code").exists(),
+        "the code is spent"
+    );
 
     let admin = basic(&won[0], "long-enough");
     let me = e
@@ -1184,10 +1227,11 @@ async fn web_setup_makes_exactly_one_admin() {
     e.auth("GET", "/api/admin/users", &admin, None)
         .await
         .want(200);
-    e.send("GET", "/setup", &[], None).await.want(404);
+    let r = e.send("GET", "/api/setup", &[], None).await.want(200);
+    assert_eq!(r.json()["open"], false);
     e.page_post(
         "/api/setup",
-        json!({ "username": "late", "password": "long-enough" }),
+        json!({ "setupCode": code, "username": "late", "password": "long-enough" }),
     )
     .await
     .want(404);
@@ -1197,15 +1241,31 @@ async fn web_setup_makes_exactly_one_admin() {
         format!("{}: admin", won[0])
     )));
 
-    // Still shut after a restart, and no admin is added.
+    // Still shut after a restart: no new code, and no admin is added.
     let Env { app, svc, dir, .. } = Arc::into_inner(e).unwrap();
     drop(app);
     svc.db.close().await;
     drop(svc);
     let e = open(dir, TOP).await;
     assert!(e.password.is_empty());
+    assert!(!e.dir.path().join("setup.code").exists());
     assert_eq!(e.svc.db.count_users().await.unwrap(), 1);
-    e.send("GET", "/setup", &[], None).await.want(404);
+    let r = e.send("GET", "/api/setup", &[], None).await.want(200);
+    assert_eq!(r.json()["open"], false);
+}
+
+/// A restart before anyone used the code keeps the one the operator has.
+#[tokio::test]
+async fn the_setup_code_survives_a_restart() {
+    const TOP: &str = "security: { firstAdmin: setup }";
+    let e = setup(TOP).await;
+    let code = e.setup_code();
+    let Env { app, svc, dir, .. } = e;
+    drop(app);
+    svc.db.close().await;
+    drop(svc);
+    let e = open(dir, TOP).await;
+    assert_eq!(e.setup_code(), code);
 }
 
 /// An operator who chose a password left nothing to claim on the web. The
@@ -1224,7 +1284,7 @@ async fn an_admin_password_in_the_environment_wins_over_web_setup() {
         &format!("server: {{ listen: \"127.0.0.1:{port}\" }}"),
         "data: { dir: ./data }",
         "network: { mode: offline, probeUrl: \"\" }",
-        "security: { webSetup: true }",
+        "security: { firstAdmin: setup }",
     ]
     .join("\n");
     std::fs::write(&file, yaml).unwrap();
@@ -1257,8 +1317,16 @@ async fn an_admin_password_in_the_environment_wins_over_web_setup() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let setup = client.get(format!("{base}/setup")).send().await.unwrap();
-    assert_eq!(setup.status().as_u16(), 404);
+    let setup = client
+        .get(format!("{base}/api/setup"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let setup: Value = serde_json::from_str(&setup).unwrap();
+    assert_eq!(setup["open"], false);
     let me = client
         .get(format!("{base}/api/account"))
         .header("authorization", basic("admin", "from-the-environment"))
@@ -1267,6 +1335,7 @@ async fn an_admin_password_in_the_environment_wins_over_web_setup() {
         .unwrap();
     assert_eq!(me.status().as_u16(), 200);
     assert!(!dir.path().join("data/admin.password").exists());
+    assert!(!dir.path().join("data/setup.code").exists());
 }
 
 /// `GOATGAN_ADMIN_PASSWORD` follows `security.passwordRules` like any other

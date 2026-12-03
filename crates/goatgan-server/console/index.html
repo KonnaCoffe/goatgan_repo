@@ -27,6 +27,7 @@
   <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4z M9 2v3h3"/></symbol>
   <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
   <symbol id="i-menu" viewBox="0 0 16 16"><path d="M2.5 4h11 M2.5 8h11 M2.5 12h11"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></symbol>
   <symbol id="i-swap" viewBox="0 0 16 16"><path d="M2.5 5.5h10 M10 3l2.5 2.5L10 8 M13.5 10.5h-10 M6 8l-2.5 2.5L6 13"/></symbol>
 </svg>
 
@@ -46,6 +47,19 @@
     <label class="f"><span data-i18n>비밀번호</span><input class="in" id="loginPw" name="password" type="password" autocomplete="current-password" required></label>
     <button type="submit" class="btn primary" id="loginBtn" data-i18n>로그인</button>
   </form>
+  <form class="login setup" id="setupForm" novalidate hidden>
+    <div class="ws"><img class="logo" src="brand/mark-white.png" alt=""><span class="ws-name">Goatgan Repo</span><span id="setupLang"></span></div>
+    <h1 data-i18n>첫 관리자 만들기</h1>
+    <p class="lead" data-i18n>아직 사용자가 없어요. 여기서 만드는 계정이 이 서버의 관리자가 돼요.</p>
+    <div class="msg" id="setupMsg" role="alert" hidden></div>
+    <label class="f"><span data-i18n>설정 코드</span><input class="in mono" id="setupCode" name="setupCode" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required>
+      <small class="hint" data-i18n>서버가 처음 켜질 때 데이터 폴더의 setup.code 파일과 시작 로그에 남긴 코드예요.</small></label>
+    <label class="f"><span data-i18n>아이디</span><input class="in" id="setupUser" name="username" value="admin" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+    <label class="f"><span data-i18n>비밀번호</span><input class="in" id="setupPw" name="password" type="password" autocomplete="new-password" required>
+      <small class="hint" id="setupRules"></small></label>
+    <label class="f"><span data-i18n>비밀번호 확인</span><input class="in" id="setupPw2" name="repeat" type="password" autocomplete="new-password" required></label>
+    <button type="submit" class="btn primary" id="setupBtn" data-i18n>관리자 만들고 시작하기</button>
+  </form>
  </div>
 </div>
 
@@ -53,6 +67,7 @@
   <aside class="nav" aria-label="메뉴" data-i18n-attr="aria-label">
     <div class="ws"><img class="logo" src="brand/mark-white.png" alt=""><span id="srvName">Goatgan Repo</span><small id="srvVer"></small></div>
     <button type="button" class="find" id="openPalette"><svg class="i"><use href="#i-search"/></svg><span data-i18n>찾기</span><kbd id="kbdHint">⌘K</kbd></button>
+    <a href="#/overview" data-nav="overview"><svg class="i"><use href="#i-grid"/></svg><span data-i18n>개요</span></a>
     <a href="#/live" data-nav="live"><svg class="i"><use href="#i-pulse"/></svg><span data-i18n>실시간 요청</span></a>
     <a href="#/repos" data-nav="repos"><svg class="i"><use href="#i-box"/></svg><span data-i18n>저장소</span><em id="nRepos"></em></a>
     <a href="#/imports" data-nav="imports"><svg class="i"><use href="#i-in"/></svg><span data-i18n>반입</span><em id="nJobs"></em></a>
