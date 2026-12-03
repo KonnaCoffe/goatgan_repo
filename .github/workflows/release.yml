@@ -6,6 +6,9 @@ name: Release
 # Update packages and SHA256SUMS are signed with the RELEASE_SIGNING_KEY secret (an Ed25519
 # private key in PEM; its public key is crates/goatgan-server/update/release-keys.pem).
 # Pull requests sign with a throwaway key.
+# The release is published when Linux and Windows build; a macOS build that fails (hosted
+# macOS runners are sometimes unavailable) leaves the macOS files out. "Run workflow" with the
+# same tag later rebuilds everything and replaces the files and SHA256SUMS.
 on:
   push:
     tags: ["v*"]
@@ -194,6 +197,7 @@ jobs:
 
   updates:
     needs: [version, linux, windows, macos]
+    if: always() && needs.version.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success'
     runs-on: ubuntu-latest
     env:
       V: ${{ needs.version.outputs.version }}
@@ -227,8 +231,12 @@ jobs:
             "dist/goatgan-$V-linux-x86_64.tar.gz" dist/*.deb dist/*.rpm
           packaging/update-package.sh "$KEY" updates "$V" windows x86_64 \
             "dist/goatgan-$V-windows-x86_64.zip" "dist/goatgan-$V-windows-x86_64.msi"
-          packaging/update-package.sh "$KEY" updates "$V" macos universal \
-            "dist/goatgan-$V-macos-universal.tar.gz"
+          if [ -f "dist/goatgan-$V-macos-universal.tar.gz" ]; then
+            packaging/update-package.sh "$KEY" updates "$V" macos universal \
+              "dist/goatgan-$V-macos-universal.tar.gz"
+          else
+            echo "::warning::no macOS build; the release has no macOS files"
+          fi
           for f in updates/*.update; do tar -tvf "$f"; done
       - uses: actions/upload-artifact@v7
         with:
@@ -237,7 +245,7 @@ jobs:
 
   publish:
     needs: [version, linux, windows, macos, updates]
-    if: needs.version.outputs.publish == 'true'
+    if: always() && needs.version.outputs.publish == 'true' && needs.updates.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
