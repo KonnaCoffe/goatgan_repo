@@ -25,6 +25,11 @@ const FILES: &[(&str, &str, &str)] = &[
         include_str!("page/browse.js"),
     ),
     (
+        "theme.js",
+        "text/javascript; charset=utf-8",
+        include_str!("page/theme.js"),
+    ),
+    (
         "browse.css",
         "text/css; charset=utf-8",
         include_str!("page/browse.css"),

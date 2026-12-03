@@ -61,7 +61,7 @@ function failure(r, what) {
 }
 
 function show(...nodes) { $("main").replaceChildren(...nodes); }
-const art = (name, ...text) => el("div", { class: "art" }, el("img", { src: `/console/brand/${name}.webp`, alt: "" }), ...text);
+const art = (name, ...text) => el("div", { class: "art" }, el("span", { class: "art-pic" }, el("img", { src: `/console/brand/${name}.webp`, alt: "" })), ...text);
 function problem(msg, r) { show(r?.status === 404 ? art("not-found", el("p", { class: "err" }, msg)) : el("p", { class: "err" }, msg)); }
 
 function copyButton(text) {
@@ -433,6 +433,8 @@ async function signIn(e) {
 async function init() {
   await I18N.ready;
   $("langSlot").replaceWith(I18N.switcher());
+  $("themeSelect").value = Theme.get();
+  $("themeSelect").addEventListener("change", (e) => Theme.set(e.target.value));
   I18N.onChange(() => { renderWho(); route(); });
   $("signInBtn").addEventListener("click", () => { $("siMsg").textContent = ""; $("signInDlg").showModal(); $("siUser").focus(); });
   $("siCancel").addEventListener("click", () => $("signInDlg").close());
