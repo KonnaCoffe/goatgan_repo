@@ -2,8 +2,9 @@
 //! administrator (docs/architecture.md chapter 4).
 //!
 //! Everyone with a user name can use these, unlike the admin-only console. The
-//! pages (`/account`, `/password-reset`, `/setup`) are small stand-alone ones,
-//! like the npm login page. The operations behind them are in
+//! pages (`/account`, `/password-reset`) are small stand-alone ones, like the
+//! npm login page. The first administrator is made on the console's first
+//! screen ([`setup`]). The operations behind them are in
 //! [`crate::ops::account`].
 
 pub mod mail;
@@ -34,7 +35,8 @@ const MAX_BODY: usize = 64 * 1024;
 #[derive(Default)]
 pub struct Settings {
     rules: PasswordRules,
-    web_setup: bool,
+    /// While set and no user exists, `POST /api/setup` takes this code.
+    setup: Option<setup::SetupCode>,
     base_url: String,
     reset: Option<reset::ResetMail>,
 }
@@ -64,10 +66,16 @@ impl Settings {
         };
         Ok(Self {
             rules,
-            web_setup: cfg.security.web_setup,
+            setup: None,
             base_url: cfg.server.base_url.clone(),
             reset,
         })
+    }
+
+    /// The one-time code [`setup::bootstrap`] made.
+    pub fn with_setup_code(mut self, code: Option<setup::SetupCode>) -> Self {
+        self.setup = code;
+        self
     }
 }
 
@@ -99,8 +107,8 @@ impl Accounts {
         &self.settings().rules
     }
 
-    pub(crate) fn web_setup(&self) -> bool {
-        self.settings().web_setup
+    pub(crate) fn setup_code(&self) -> Option<&setup::SetupCode> {
+        self.settings().setup.as_ref()
     }
 
     pub(crate) fn base_url(&self) -> &str {

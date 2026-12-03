@@ -58,8 +58,10 @@ cd goatgan_repo
 cargo run --release -p goatgan-server -- --config configs/goatgan.example.yaml
 ```
 
-<http://localhost:8081/>을 열어요. 첫 실행 때 `admin` 사용자가 만들어지고 비밀번호는 `configs/data/admin.password`에
-저장돼요(첫 실행 전에 `GOATGAN_ADMIN_PASSWORD`로 정해도 돼요). 설정 파일 안의 상대 경로(`data.dir` 등)는
+<http://localhost:8081/>을 열어요. 첫 실행이면 콘솔이 관리자를 만드는 화면을 보여줘요. `configs/data/setup.code`에 있는
+1회용 설정 코드(시작 로그에도 남아요)와 아이디, 비밀번호를 적으면 돼요. 로그인하면 **개요** 화면으로 들어가요.
+로그인하지 않은 사람은 공개 저장소 화면을 봐요. 무인 설치라면 첫 실행 전에 `GOATGAN_ADMIN_PASSWORD`로 `admin`의 비밀번호를
+정하거나, `security.firstAdmin: generate`로 비밀번호를 `configs/data/admin.password`에 만들게 해요. 설정 파일 안의 상대 경로(`data.dir` 등)는
 설정 파일이 있는 폴더 기준이에요.
 
 <p align="center">
@@ -84,7 +86,7 @@ Windows에서는 MSI로 설치하거나 관리자 터미널에서 `goatgan.exe s
 토큰을 만들어요(콘솔의 **토큰** 화면에서도 돼요).
 
 ```bash
-curl -u admin:$(cat configs/data/admin.password) -H 'content-type: application/json' \
+curl -u admin:<비밀번호> -H 'content-type: application/json' \
   -d '{"name":"ci","scopes":["read","write"]}' http://localhost:8081/api/admin/tokens
 ```
 

@@ -41,7 +41,7 @@ async fn start_with(server_extra: &str) -> Server {
     let dir = tempfile::tempdir().unwrap();
     let yaml = format!(
         "server: {{ listen: \"127.0.0.1:0\", baseUrl: \"{BASE_URL}\", shutdownTimeout: 5s, {server_extra} }}\n\
-         data: {{ dir: '{}' }}\n\
+         data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\n\
          network: {{ mode: online, probeUrl: \"\" }}\n\
          repositories:\n  - {{ name: files, format: raw, kind: hosted }}\n",
         dir.path().display()
@@ -1816,9 +1816,10 @@ async fn console_page_and_login() {
     let url = |p: &str| format!("http://{}{p}", s.addr);
 
     // The page is built in and revalidated on every load; fonts are cached.
+    // The root shows visitors the public repositories.
     let r = c.get(url("/")).send().await.unwrap();
     assert_eq!(r.status(), 303);
-    assert_eq!(r.headers()["location"], "/console/");
+    assert_eq!(r.headers()["location"], "/browse/");
     let r = c.get(url("/console/")).send().await.unwrap();
     assert_eq!(r.status(), 200);
     assert_eq!(r.headers()["cache-control"], "no-cache");
@@ -1879,6 +1880,14 @@ async fn console_page_and_login() {
         .unwrap()
         .contains(&json!("maven2")));
     let cookie = format!("goatgan_session={session}");
+    // A signed-in administrator goes from the root to the console.
+    let r = c
+        .get(url("/"))
+        .header("Cookie", &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.headers()["location"], "/console/");
     let evil = [("Cookie", cookie.as_str()), ("Origin", "http://evil.test")];
     assert_eq!(
         status_of(s.connect("goatgan.console.v1", &evil).await.unwrap_err()),

@@ -7,7 +7,7 @@
 
 use std::sync::OnceLock;
 
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
@@ -74,7 +74,7 @@ fn etags() -> &'static [String] {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/", get(|| async { Redirect::to("/console/") }))
+        .route("/", get(home))
         .route("/console", get(|| async { Redirect::to("/console/") }))
         .route(
             "/console/",
@@ -84,6 +84,25 @@ pub fn routes() -> Router<AppState> {
             "/console/{*path}",
             get(|Path(p): Path<String>, h: HeaderMap| async move { serve(&p, &h) }),
         )
+}
+
+/// Where the server's root leads: the console for a signed-in administrator
+/// and while the first administrator is still to be made, otherwise the
+/// public repository page.
+async fn home(State(st): State<AppState>, headers: HeaderMap) -> Redirect {
+    let admin = match super::login::session_cookie(&headers) {
+        Some(id) => crate::auth::session_principal(&st.svc.db, id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|p| p.is_admin()),
+        None => false,
+    };
+    if admin || crate::account::setup::is_open(&st).await {
+        Redirect::to("/console/")
+    } else {
+        Redirect::to("/browse/")
+    }
 }
 
 fn serve(path: &str, headers: &HeaderMap) -> Response {

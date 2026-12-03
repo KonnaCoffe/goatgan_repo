@@ -26,7 +26,7 @@ impl Supervisor for Recorder {
 fn config(dir: &std::path::Path, shutdown: &str) -> Config {
     let yaml = format!(
         "server: {{ listen: \"127.0.0.1:0\", shutdownTimeout: {shutdown} }}\n\
-         data: {{ dir: '{}' }}\n\
+         data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\n\
          network: {{ mode: offline }}\n\
          repositories:\n  - {{ name: files, format: raw, kind: hosted }}\n",
         dir.display()

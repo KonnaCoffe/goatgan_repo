@@ -5,9 +5,9 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
-use http_body_util::BodyExt;
 use goatgan_server::config::{Config, StorageType};
 use goatgan_storage::{sha256_hex, BlobStore, S3Store};
+use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 const POM: &str = "<project><groupId>com.acme</groupId><artifactId>lib</artifactId><version>1.0</version></project>";
@@ -27,6 +27,7 @@ async fn maven_on_s3() {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
+security: {{ firstAdmin: generate }}
 network: {{ mode: offline }}
 storage:
   type: s3

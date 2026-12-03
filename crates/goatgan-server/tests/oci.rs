@@ -185,6 +185,7 @@ async fn setup() -> Env {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
+security: {{ firstAdmin: generate }}
 network: {{ mode: online }}
 repositories:
   - {{ name: docker-hosted, format: docker, kind: hosted }}

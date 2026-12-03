@@ -100,7 +100,7 @@ $started = @(Goatgan-Events $since | Where-Object Id -eq 1)
 Check 'event log: started' ($started.Count -ge 1 -and $started[0].Message -match '^Goatgan Repo started, listening on .*:8081 \(configuration ') "$($started[0].Message)"
 
 # ---- folder permissions ----
-$pwFile = Join-Path $base 'data\admin.password'
+$pwFile = Join-Path $base 'data\setup.code'
 Wait-Until { Test-Path $pwFile } 10 | Out-Null
 Check "ACL protected (no inherited Users access): $base" (Get-Acl $base).AreAccessRulesProtected
 # The folder's entries must reach what is inside, files included.
@@ -115,7 +115,7 @@ foreach ($dir in @($base, (Join-Path $base 'goatgan.yaml'), (Join-Path $base 'da
     $svc = $acl.Access | Where-Object { $_.IdentityReference.Value -eq 'NT SERVICE\Goatgan' }
     Check "service account can modify: $dir" ($null -ne $svc -and ($svc.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Modify) -eq [Security.AccessControl.FileSystemRights]::Modify) "$($svc.FileSystemRights)"
 }
-Check 'admin.password written' (Test-Path $pwFile)
+Check 'setup.code written' (Test-Path $pwFile)
 Check 'log file written' (@(Get-ChildItem (Join-Path $base 'logs') -Filter 'goatgan.log*').Count -ge 1)
 
 # ---- recovery settings ----
@@ -132,7 +132,12 @@ $pre = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Goatgan' -Erro
 Check 'preshutdown timeout 45000 ms' ($pre -eq 45000) "$pre"
 
 # ---- stop while an upload is in flight ----
-$password = (Get-Content $pwFile -Raw).Trim()
+# The first administrator, made the way the console makes it: with the one-time setup code.
+$password = 'check-' + [guid]::NewGuid().ToString('N')
+$setupBody = @{ setupCode = (Get-Content $pwFile -Raw).Trim(); username = 'admin'; password = $password } | ConvertTo-Json
+$setup = Invoke-WebRequest -UseBasicParsing -Method Post -Uri 'http://127.0.0.1:8081/api/setup' -ContentType 'application/json' -Headers @{ 'X-Requested-With' = 'goatgan' } -Body $setupBody
+Check 'first administrator created with setup.code' ($setup.StatusCode -eq 201) "$($setup.StatusCode)"
+Check 'setup.code removed once used' (-not (Test-Path $pwFile))
 $work = Join-Path $env:TEMP "goatgan-check-$PID"
 New-Item -ItemType Directory -Force $work | Out-Null
 $payload = Join-Path $work 'payload.bin'

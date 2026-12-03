@@ -13,7 +13,7 @@
     restart after 5 s, 5 s, then 60 s on failure; started after install and upgrade.
   - Event log source Goatgan (Application log), message file goatgan.exe.
   - %ProgramData%\Goatgan Repo: SYSTEM and Administrators full control, NT SERVICE\Goatgan
-    modify, nothing for Users (admin.password and session.key live there).
+    modify, nothing for Users (setup.code, admin.password and session.key live there).
     The folder and goatgan.yaml are permanent: uninstall removes the program and
     the service but keeps configuration, data (data\) and logs (logs\).
   - Upgrades never overwrite goatgan.yaml (NeverOverwrite + Permanent).

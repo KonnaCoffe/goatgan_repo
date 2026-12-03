@@ -37,8 +37,10 @@ i18n:
 #     requireLowercase: false
 #     requireNumber: false
 #     requireSymbol: false   # ASCII punctuation
-#   webSetup: false     # true: no admin.password; whoever first opens /setup while there is no
-#                       # user becomes the administrator (GOATGAN_ADMIN_PASSWORD, if set, wins)
+#   firstAdmin: setup   # setup: the console's first screen creates the administrator with the
+#                       #   one-time code in <data.dir>/setup.code (also in the start log)
+#                       # generate: create `admin` with a password in <data.dir>/admin.password
+#                       # GOATGAN_ADMIN_PASSWORD, if set, creates `admin` with that password either way
 # Password reset mail needs `email` and server.baseUrl. Leave `email` out without an SMTP
 # server: admins then reset passwords themselves.
 # email:

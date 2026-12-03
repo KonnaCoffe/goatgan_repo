@@ -42,6 +42,7 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 
 | 메뉴 | 가운데 목록 | 오른쪽 패널 |
 |---|---|---|
+| 개요 | 로그인하면 처음 보는 화면. 한 칸이고 오른쪽 패널이 없어요. 아래 표 | |
 | 실시간 요청 | 최근 요청 200개. 원격, 오류, 업로드로 거를 수 있고 멈춰 둘 수 있어요 | 외부망 모드 스위치와 지금 확인, 최근 5분 결과 비율, 서버 상태 |
 | 저장소 | 형식별로 묶은 저장소. 5분 요청 수와 30초 단위 추이. 위쪽 칸에서 찾고, 형식 머리글을 눌러 묶음을 접어요 | 탭: 속성, 파일(proxy는 캐시 파일), 올리기(maven2·raw hosted), 캐시 관리(proxy), 정리(proxy, maven2 hosted), 권한, 설정, 클라이언트 설정 |
 | 반입 | 반입, 캐시 만료, 정리, 블롭 GC, 번들 작업과 진행률. 정리는 그 저장소의 정리 탭, GC는 네트워크와 설정, 번들은 번들 메뉴로 가요 | 새 반입: 저장소 고르기, zip 파일이나 서버 폴더, 앞에서 뺄 폴더 수 |
@@ -51,6 +52,20 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | 감사 기록 | 실시간으로 쌓이는 기록. 분류와 검색 | 고른 기록의 자세한 내용과 원본 |
 | 네트워크와 설정 | 외부망 모드, 블롭 GC(미리보기와 회수), 원격 확인 설정, 서버 정보. 오른쪽 패널 없이 한 칸 | |
 
+* 개요(`#/overview`, 주소에 화면이 없을 때의 기본)는 콘솔이 이미 구독하는 주제만으로 그려요. 서버에 따로 묻지 않아요.
+
+  | 부분 | 내용 |
+  |---|---|
+  | 머리 숫자 | 저장소 수(hosted, proxy, group별), 저장한 파일 수와 용량, 최근 5분 요청 수와 캐시에서 바로 낸 비율, 사용자 수와 토큰 수(30일 안에 만료되는 수) |
+  | 최근 5분 요청 | 30초 칸 10개의 막대와 결과별(캐시, 원격, 업로드, 오래된 캐시, 없음, 오류) 비율 막대. 범례에 수와 비율을 함께 적어요 |
+  | 서버 | 외부망 상태, 켜진 지, 버전, 진행 중인 작업 |
+  | 처음 할 일 | 저장소가 하나도 없을 때만. 저장소, 사용자, 토큰 만들기로 가는 링크 |
+  | 용량이 큰 저장소, 요청이 많은 저장소 | 각 6개까지 가로 막대. 줄을 누르면 그 저장소로 가요 |
+  | 최근 활동 | 감사 기록 6개 |
+
+  * 합계와 막대는 서버가 요청마다 한 번 센 `total`이에요. `requests` 스냅숏과 `repos`의 2초 `stats` 갱신에 실려 와요.
+    저장소 순위는 저장소마다 센 수라, group으로 온 요청은 group과 멤버 둘 다에 들어가요.
+  * 결과 색은 위 "요청 결과 분류"와 같고, 비율 막대에서는 이웃한 색이 구분되도록 캐시, 원격, 업로드, 오래된 캐시, 없음, 오류 순서로 놓아요.
 * 새 저장소와 새 사용자는 대화상자로 만들어요. 만들고 나면 그 항목을 고른 상태로 옮겨 가요.
 * 저장소 찾기 칸은 띄어쓰기로 나눈 낱말이 모두 들어 있는 저장소만 남겨요. 이름, 형식, 종류, proxy 주소, group 멤버에서 찾아요.
   Esc로 비워요. 형식 묶음은 머리글을 눌러 접고, 접은 묶음은 이 브라우저(`localStorage`)에 기억해요.
@@ -91,6 +106,10 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 ### 3.1 콘솔 로그인
 
 브라우저는 로그인해서 받은 세션 쿠키로 붙어요.
+
+* 사용자가 한 명도 없으면 로그인 대신 "첫 관리자 만들기" 화면이 나와요. `GET /api/admin/me`가 401이고 `GET /api/setup`이
+  `{ "open": true }`일 때예요. 설정 코드(데이터 폴더의 `setup.code`), 아이디, 비밀번호를 받아 `POST /api/setup`으로 만들고,
+  같은 값으로 `POST /api/admin/login`을 불러 바로 개요 화면으로 들어가요([architecture.md](architecture.md) 4.5).
 
 | 경로 | 하는 일 |
 |---|---|
@@ -161,7 +180,7 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 
 ### 3.4 화면 파일
 
-* `/`는 `/console/`로 보내고(303), `/console/`에서 `index.html`, `console.css`, `console.js`, 글꼴을 내보내요.
+* `/`는 콘솔에 로그인한 관리자와 첫 관리자를 만들기 전에는 `/console/`로, 그 밖에는 공개 저장소를 보여 주는 `/browse/`로 보내요(303). `/console/`에서 `index.html`, `console.css`, `console.js`, 글꼴을 내보내요.
   모두 `include_bytes!`로 바이너리에 들어 있어요(`src/console/assets.rs`). Node 빌드 도구 없이 바닐라 JS와 CSS예요.
 * 캐시: 페이지, 스크립트, 스타일은 `Cache-Control: no-cache`와 ETag라서 매번 확인하고 안 바뀌었으면 304예요.
   업그레이드하면 바로 새 화면이 떠요. 글꼴은 파일 이름에 버전이 있어서 `public, max-age=31536000, immutable`이에요.
@@ -214,8 +233,8 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 |---|---|---|---|
 | `service` | 상태, 최신값만 의미 | `{ state, startedAt, inflight }` (`running`/`draining`) | 같은 모양 |
 | `network` | 상태 | `network::Status` 그대로 (`mode`, `offline`, `lastProbe`, `lastError`) | 같은 모양 |
-| `repos` | 상태 | `[{ name, format, kind, createdAt, active, settings, stats, cache }]` | `{ op: "stats", items: [{ name, stats, cache }] }` 2초마다, `{ op: "upsert", repo }`(만들기, 바꾸기, 비활성화와 활성화, 파일 삭제, 네거티브 캐시 비우기, 반입이 끝날 때), `{ op: "delete", name }` |
-| `requests` | 흐름, 손실 허용 | `{ recent: [...최근 200개] }` | `{ at, repo, via?, method, path, outcome, status, ms, bytes }` 또는 `{ dropped: n }` |
+| `repos` | 상태 | `[{ name, format, kind, createdAt, active, settings, stats, cache }]` | `{ op: "stats", items: [{ name, stats, cache }], total }` 2초마다(`total`은 요청마다 한 번 센 합계), `{ op: "upsert", repo }`(만들기, 바꾸기, 비활성화와 활성화, 파일 삭제, 네거티브 캐시 비우기, 반입이 끝날 때), `{ op: "delete", name }` |
+| `requests` | 흐름, 손실 허용 | `{ recent: [...최근 200개], total }` | `{ at, repo, via?, method, path, outcome, status, ms, bytes }` 또는 `{ dropped: n }` |
 | `jobs` | 상태 | `[{ id, name, repo, detail, state, done, total, by, startedAt, finishedAt?, result?, error? }]` (끝난 작업 포함 최근 100개) | 같은 모양 하나 |
 | `users` | 상태 | `[{ username, role, createdAt, displayName, email, perms: [{ repo, perm }] }]` (`displayName`, `email`은 없으면 `""`) | `{ op: "upsert", user }`, `{ op: "delete", username }` |
 | `tokens` | 상태 | `[{ id, username, name, scopes, createdAt, expiresAt, lastUsedAt, kept }]` | `{ op: "upsert", token }`, `{ op: "delete", id }` (사용자를 지우면 그 사용자의 토큰마다 하나씩) |
@@ -317,7 +336,7 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | `bundle.export`, `bundle.import`, `bundle.delete` | 명령 이름 그대로. REST 올리기는 `bundle.upload` | `이름: 저장소들`, `파일 from 원본 서버 → 대상 저장소들`, 파일 이름 |
 | `users.create`, `users.delete` | `user.create`, `user.delete` | `사용자: 역할`, 사용자 이름 |
 | `users.update` | 역할은 `user.role`, 비밀번호는 `user.password`, 표시 이름·이메일은 `user.profile` | `사용자: 역할`, 사용자 이름, `사용자: 바뀐 칸` |
-| 계정 화면과 `/api/account` (HTTP, [architecture.md](architecture.md) 4장) | `user.profile`, `user.password`, `user.password.reset`, `token.revokeAll`, `/setup`은 `user.create` | `token.revokeAll`은 `사용자: 개수` |
+| 계정 화면과 `/api/account` (HTTP, [architecture.md](architecture.md) 4장) | `user.profile`, `user.password`, `user.password.reset`, `token.revokeAll`, 첫 관리자(`POST /api/setup`)는 `user.create` | `token.revokeAll`은 `사용자: 개수` |
 | `perms.set`, `perms.revoke` | `perm.set`, `perm.revoke` | `사용자 / 저장소: 권한` 또는 `사용자 / 저장소` |
 | `tokens.create`, `tokens.revoke`, `tokens.reveal` | `token.create`, `token.revoke`, `token.reveal` | `사용자 / 토큰 이름` (값은 남기지 않아요) |
 | 콘솔 로그인, 로그아웃(HTTP) | `console.login`, `console.logout` | 클라이언트 주소, 빈 값 |

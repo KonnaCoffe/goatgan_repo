@@ -24,7 +24,6 @@ const SURFACES: &[(&str, &[&str])] = &[
             "src/account/pages/common.js",
             "src/account/pages/account.html",
             "src/account/pages/password_reset.html",
-            "src/account/pages/setup.html",
             "src/account/pages/not_found.html",
             "src/npm_login.html",
         ],

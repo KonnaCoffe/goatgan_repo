@@ -6,9 +6,9 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
-use http_body_util::BodyExt;
 use goatgan_server::config::{Config, NetworkMode};
 use goatgan_server::events::Outcome;
+use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 const UPSTREAM_META: &str = "<?xml version=\"1.0\"?><metadata><groupId>com.acme</groupId><artifactId>lib</artifactId>\
@@ -69,6 +69,7 @@ async fn setup() -> Env {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
+security: {{ firstAdmin: generate }}
 network: {{ mode: online }}
 repositories:
   - {{ name: central, format: maven2, kind: proxy, proxy: {{ url: "{url}" }} }}

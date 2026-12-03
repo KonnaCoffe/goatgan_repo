@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
-use http_body_util::BodyExt;
 use goatgan_server::config::Config;
+use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -58,7 +58,7 @@ fn login(user: &str) -> String {
 async fn setup() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let yaml = format!(
-        "data: {{ dir: '{}' }}\nnetwork: {{ mode: offline }}\nrepositories: []\n",
+        "data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\nnetwork: {{ mode: offline }}\nrepositories: []\n",
         dir.path().display()
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
@@ -583,6 +583,7 @@ const OTHER: &[(&str, &str)] = &[
     ("POST", "/api/account/password-reset/request"),
     ("POST", "/api/account/password-reset/check"),
     ("POST", "/api/account/password-reset/confirm"),
+    ("GET", "/api/setup"),
     ("POST", "/api/setup"),
     // Browsing and search: read access per repository, like downloads
     // (tests/projects.rs).

@@ -32,7 +32,7 @@ const S = {
   hello: null, service: null, network: null,
   repos: new Map(), users: new Map(), tokens: new Map(), jobs: new Map(), audit: [], auditReady: false, auditPast: null, log: [],
   seq: {}, cmdSeq: 0, pending: new Map(),
-  route: { page: "repos" },
+  route: { page: "overview" },
   draft: {}, ui: {}, listing: new Map(), fresh: null,
   livePaused: false, liveMissed: 0, liveFilter: "all", repoFilter: "all", auditFilter: "all", foldedFormats: loadFolded(),
   me: null, signedIn: false, ended: null,
@@ -263,12 +263,13 @@ function onMessage(m) {
   const snap = m.type === "snapshot", d = m.data;
   switch (m.topic) {
     case "service": S.service = d; renderChrome(); break;
-    case "network": S.network = d; renderChrome(); if (["live", "settings"].includes(S.route.page)) render(); break;
+    case "network": S.network = d; renderChrome(); if (["live", "settings", "overview"].includes(S.route.page)) render(); break;
     case "repos":
       if (snap) { S.repos = new Map(d.map((r) => [r.name, r])); S.listing.clear(); render(); break; }
       if (d.op === "stats") {
+        if (d.total) S.total = d.total;
         for (const it of d.items) { const r = S.repos.get(it.name); if (r) Object.assign(r, it); }
-        if (S.route.page === "repos") renderMain();
+        if (S.route.page === "repos" || S.route.page === "overview") renderMain();
         if (S.route.page === "repos" && (S.route.tab || "props") === "props") renderSide();
         if (S.route.page === "live") renderSide();
         break;
@@ -298,10 +299,10 @@ function onMessage(m) {
     case "audit":
       if (snap) { S.audit = d.recent.slice(); S.auditReady = true; S.auditPast = null; } // 실시간 창이 바뀌었으니 지난 기록도 다시 받아요.
       else { S.audit.push(d); if (S.audit.length > 2000) auditSpill(S.audit.shift()); }
-      if (["audit", "repos", "users"].includes(S.route.page)) render();
+      if (["audit", "repos", "users", "overview"].includes(S.route.page)) render();
       break;
     case "requests":
-      if (snap) { S.log = d.recent.slice(); if (S.route.page === "live") render(); }
+      if (snap) { S.log = d.recent.slice(); S.total = d.total || null; if (S.route.page === "live" || S.route.page === "overview") render(); }
       else onRequest(d);
       break;
   }
@@ -327,7 +328,7 @@ const pct = (done, total) => (total ? Math.min(100, done / total * 100) : 0).toF
 function parseRoute(hash = location.hash) {
   const parts = hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   /* #/repos/<저장소>/files/<폴더> 는 그 폴더를 연 파일 탭이에요(둘러보기 화면의 관리자 링크). */
-  return { page: parts[0] || "repos", id: parts[1] || null, tab: parts[2] || null, folder: parts.slice(3).filter(Boolean).join("/") };
+  return { page: parts[0] || "overview", id: parts[1] || null, tab: parts[2] || null, folder: parts.slice(3).filter(Boolean).join("/") };
 }
 /* 화면 이동. 주소의 # 뒤만 바꿔요. 파일로 열었을 때도 움직이게 hashchange에만 기대지 않아요. */
 function go(hash, push = true) {
@@ -341,8 +342,8 @@ function go(hash, push = true) {
   render();
   if (!samePage) $("side").scrollTop = 0;
 }
-addEventListener("popstate", () => go(location.hash || "#/repos", false));
-addEventListener("hashchange", () => go(location.hash || "#/repos", false));
+addEventListener("popstate", () => go(location.hash || "#/overview", false));
+addEventListener("hashchange", () => go(location.hash || "#/overview", false));
 document.addEventListener("click", (e) => {
   const a = e.target.closest('a[href^="#/"]');
   if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
@@ -398,7 +399,7 @@ function keep(fn) {
 }
 function render() { renderChrome(); keep(() => { renderMain(true); renderSide(true); }); }
 function renderMain(inner) {
-  const P = PAGES[S.route.page] || PAGES.repos;
+  const P = PAGES[S.route.page] || PAGES.overview;
   const go2 = () => {
     const main = $("main");
     const banner = el("div", { class: "banner", id: "banner", role: "status" }, el("span", { id: "bannerText" }), el("button", { type: "button", class: "btn", id: "bannerBtn", onclick: connect }, tr("지금 다시 연결")));
@@ -413,7 +414,7 @@ function closeSide() { go(`#/${S.route.page}`); }
 /* 좁은 화면(720px 이하)에서는 메뉴가 숨어 있다가 버튼으로 서랍처럼 열려요. */
 function setNav(open) { $("shell").classList.toggle("nav-open", open); document.querySelectorAll(".nav-btn").forEach((b) => b.setAttribute("aria-expanded", String(open))); }
 function renderSide(inner) {
-  const P = PAGES[S.route.page] || PAGES.repos;
+  const P = PAGES[S.route.page] || PAGES.overview;
   const f = () => {
     const s = P.side ? P.side() : null;
     const close = S.route.id ? el("button", { type: "button", class: "btn ghost side-close", "aria-label": tr("닫기"), title: tr("닫기"), onclick: closeSide }, icon("x")) : null;
@@ -1232,6 +1233,133 @@ async function createRepo(btn) {
 }
 
 /* ---------- 실시간 요청 ---------- */
+/* ---------- 개요 ----------
+ * 로그인하고 처음 보는 화면이에요. 콘솔이 이미 받는 주제(repos, users, tokens, jobs, audit, network,
+ * service)만으로 그려서 서버에 따로 묻지 않아요. 요청 수는 최근 5분(30초 칸 10개)이에요. 합계는 서버가
+ * 요청마다 한 번 센 total(requests 스냅숏, repos의 stats)이고, 저장소 순위는 저장소마다 센 수예요.
+ * group으로 온 요청은 group과 멤버 둘 다에 세요. */
+const OV_ORDER = ["hit", "fetch", "upload", "stale", "miss", "error"]; // 붙은 색끼리 구분되는 순서예요.
+function ovTraffic() {
+  const all = S.total || {};
+  const t = { series: (all.series || []).slice(), by: [] };
+  if (t.series.length !== 10) t.series = Array(10).fill(0);
+  for (const k of ORDER) t[k] = all[k] || 0;
+  for (const r of S.repos.values()) {
+    const n = r.stats ? ORDER.reduce((a, k) => a + (r.stats[k] || 0), 0) : 0;
+    if (n) t.by.push([r, n]);
+  }
+  t.total = ORDER.reduce((a, k) => a + t[k], 0);
+  t.by.sort((a, b) => b[1] - a[1]);
+  return t;
+}
+const pctText = (n, of) => of ? `${Math.round(n / of * 100)}%` : "-";
+function ovKpi(label, value, sub, href) {
+  return el(href ? "a" : "div", { class: "kpi", href }, el("span", { class: "kpi-l" }, label), el("b", { class: "kpi-v" }, value), el("span", { class: "kpi-s" }, sub));
+}
+/* 30초 칸 10개의 막대. 칸마다 마우스를 올리면 수와 때를 보여요(title). */
+function ovColumns(series) {
+  const W = 520, H = 120, gap = 2, n = series.length, bw = Math.min(24, (W - gap * (n - 1)) / n);
+  const step = (W - bw) / Math.max(1, n - 1), max = Math.max(1, ...series);
+  const nice = max <= 5 ? 5 : Math.ceil(max / 5) * 5;
+  const y = (v) => H - v / nice * (H - 8);
+  const parts = [`<line x1="0" x2="${W}" y1="${H}" y2="${H}" class="ax"/>`, `<line x1="0" x2="${W}" y1="${y(nice)}" y2="${y(nice)}" class="grid"/>`];
+  series.forEach((v, i) => {
+    const x = i * step, top = y(v), h = H - top;
+    const ago = (n - 1 - i) * 30;
+    const when = ago ? tr("{n}초 전부터 30초", { n: ago + 30 }) : tr("지금까지 30초");
+    const tip = `${when}: ${tr("요청 {count}건", cnt(v))}`;
+    parts.push(`<g><title>${tip.replace(/[<&]/g, (c) => c === "<" ? "&lt;" : "&amp;")}</title><rect class="hitbox" x="${(x - gap / 2).toFixed(1)}" y="0" width="${(bw + gap).toFixed(1)}" height="${H}"/>` +
+      (v ? `<path class="col" d="M${x.toFixed(1)},${H}V${(top + Math.min(4, h)).toFixed(1)}q0,-${Math.min(4, h).toFixed(1)} ${Math.min(4, h).toFixed(1)},-${Math.min(4, h).toFixed(1)}h${(bw - 2 * Math.min(4, h)).toFixed(1)}q${Math.min(4, h).toFixed(1)},0 ${Math.min(4, h).toFixed(1)},${Math.min(4, h).toFixed(1)}V${H}z"/>` : "") + "</g>");
+  });
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 -2 ${W} ${H + 4}`); svg.setAttribute("class", "ov-cols"); svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", tr("30초마다 들어온 요청 수: {list}", { list: series.join(", ") }));
+  svg.innerHTML = parts.join("");
+  return el("div", { class: "ov-chart" },
+    el("div", { class: "ov-yax" }, el("span", {}, fmtN(nice)), el("span", {}, "0")),
+    svg,
+    el("div", { class: "ov-xax" }, el("span", {}, tr("5분 전")), el("span", {}, tr("지금"))));
+}
+/* 결과별 비율 막대와 범례. 색만으로 읽지 않게 범례에 이름, 수, 비율을 함께 적어요. */
+function ovOutcomes(t) {
+  const shown = OV_ORDER.filter((k) => t[k]);
+  return [
+    el("div", { class: "ov-stack", role: "img", "aria-label": shown.map((k) => `${tr(OUT[k].label)} ${t[k]}`).join(", ") },
+      shown.map((k) => el("i", { style: `flex:${t[k]} 1 0;background:${OUT[k].c}`, title: `${tr(OUT[k].label)}: ${fmtN(t[k])} (${pctText(t[k], t.total)})` }))),
+    el("ul", { class: "ov-legend" }, OV_ORDER.map((k) => el("li", { class: t[k] ? null : "zero" },
+      el("span", { class: "sw", style: `background:${OUT[k].c}` }), el("span", {}, tr(OUT[k].label)),
+      el("b", {}, fmtN(t[k])), el("span", { class: "muted" }, pctText(t[k], t.total))))),
+  ];
+}
+/* 가로 막대 순위. 값은 막대 끝에 글자색으로 적어요. */
+function ovRank(rows, fmt, hrefOf) {
+  const max = Math.max(1, ...rows.map((x) => x[1]));
+  return el("ol", { class: "ov-rank" }, rows.map(([r, v]) => el("li", {},
+    el("a", { href: hrefOf(r) }, el("span", { class: `kind k-${r.kind}` }, r.kind[0].toUpperCase()), el("span", { class: "nm" }, r.name), el("span", { class: "fmt" }, r.format)),
+    el("span", { class: "track" }, el("i", { style: `width:${Math.max(1.5, v / max * 100).toFixed(1)}%` })),
+    el("span", { class: "v" }, fmt(v)))));
+}
+const ovPanel = (title, link, ...kids) => el("section", { class: "ov-p" }, el("h2", {}, title, link ? el("a", { href: link[0] }, link[1]) : null), ...kids);
+PAGES.overview = {
+  main() {
+    const repos = [...S.repos.values()];
+    const kinds = ["hosted", "proxy", "group"].map((k) => [k, repos.filter((r) => r.kind === k).length]).filter(([, n]) => n);
+    const files = repos.reduce((a, r) => a + (r.cache?.assets || 0), 0);
+    const bytes = repos.reduce((a, r) => a + (r.cache?.bytes || 0), 0);
+    const t = ovTraffic();
+    const served = t.hit + t.fetch + t.stale + t.miss;
+    const toks = [...S.tokens.values()];
+    const soon = toks.filter((x) => x.expiresAt && x.expiresAt > nowSec() && x.expiresAt < nowSec() + 30 * DAY).length;
+    const running = [...S.jobs.values()].filter((j) => j.state === "running");
+    const h = S.hello, n = S.network;
+
+    const kpis = el("div", { class: "kpis" },
+      ovKpi(tr("저장소"), fmtN(repos.length), kinds.length ? kinds.map(([k, c]) => `${k} ${c}`).join(", ") : tr("아직 없어요"), "#/repos"),
+      ovKpi(tr("저장한 파일"), fmtN(files), fmtBytes(bytes), null),
+      ovKpi(tr("최근 5분 요청"), fmtN(t.total), served ? tr("캐시에서 바로 낸 비율 {pct}", { pct: pctText(t.hit, served) }) : tr("받은 요청이 없어요"), "#/live"),
+      ovKpi(tr("사용자"), fmtN(S.users.size), soon ? tr("토큰 {count}개, 30일 안에 만료 {soon}개", { ...cnt(toks.length), soon: fmtN(soon) }) : tr("토큰 {count}개", cnt(toks.length)), "#/users"));
+
+    const traffic = ovPanel(tr("최근 5분 요청"), ["#/live", tr("실시간 요청 보기")],
+      t.total ? [ovColumns(t.series), ...ovOutcomes(t)] : el("p", { class: "note" }, tr("최근 5분 동안 들어온 요청이 없어요. 빌드가 이 서버를 쓰기 시작하면 30초마다 채워져요.")));
+
+    const netLine = !n ? [tr("외부망을 아직 확인하지 않았어요."), "var(--idle)"]
+      : n.mode === "offline" ? [tr("오프라인으로 고정했어요. 캐시에 있는 파일만 내보내요."), "var(--warn)"]
+      : n.offline ? [tr("외부망이 끊겼어요. 캐시에 있는 파일만 내보내요."), "var(--warn)"]
+      : n.lastError ? [tr("원격이 응답하지 않아요."), "var(--warn)"]
+      : [tr("외부망에 닿아요."), "var(--ok)"];
+    const server = ovPanel(tr("서버"), ["#/settings", tr("설정")],
+      el("dl", { class: "props" },
+        el("dt", {}, tr("외부망")), el("dd", {}, el("span", { class: "st", style: `--c:${netLine[1]}` }, netLine[0])),
+        el("dt", {}, tr("실행")), el("dd", {}, S.service ? fmtUptime(S.service.startedAt) : "-"),
+        el("dt", {}, tr("버전")), el("dd", {}, h ? h.server.version : "-"),
+        el("dt", {}, tr("작업")), el("dd", {}, running.length
+          ? el("a", { href: "#/imports", class: "st", style: "--c:var(--fetch)" }, tr("{count}개 진행 중", cnt(running.length)))
+          : tr("진행 중인 작업이 없어요"))));
+
+    const start = repos.length ? null : ovPanel(tr("처음 할 일"), null,
+      el("ol", { class: "ov-steps" },
+        el("li", {}, el("a", { href: "#/repos", onclick: (e) => { e.preventDefault(); go("#/repos"); openNewRepo(); } }, tr("저장소 만들기")), el("span", {}, tr("Maven, npm, Docker 같은 형식을 고르고 hosted, proxy, group 중 하나로 만들어요."))),
+        el("li", {}, el("a", { href: "#/users" }, tr("사용자 만들기")), el("span", {}, tr("개발자와 CI가 쓸 계정을 역할과 함께 만들어요."))),
+        el("li", {}, el("a", { href: "#/tokens/new" }, tr("토큰 만들기")), el("span", {}, tr("빌드 서버에는 비밀번호 대신 범위를 좁힌 토큰을 넣어요.")))));
+
+    const big = repos.filter((r) => r.cache?.bytes).map((r) => [r, r.cache.bytes]).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const repoHref = (r) => `#/repos/${encodeURIComponent(r.name)}/props`;
+    const storage = repos.length ? ovPanel(tr("용량이 큰 저장소"), ["#/repos", tr("저장소 전체")],
+      big.length ? ovRank(big, fmtBytes, repoHref) : el("p", { class: "note" }, tr("아직 저장한 파일이 없어요."))) : null;
+    const busy = repos.length ? ovPanel(tr("요청이 많은 저장소"), null,
+      t.by.length ? ovRank(t.by.slice(0, 6), (v) => tr("{count}건", cnt(v)), repoHref) : el("p", { class: "note" }, tr("최근 5분 동안 요청이 없어요."))) : null;
+
+    const acts = S.audit.slice(-6).reverse();
+    const activity = ovPanel(tr("최근 활동"), ["#/audit", tr("감사 기록")],
+      acts.length ? acts.map(auditEv) : el("p", { class: "note" }, tr("아직 기록된 활동이 없어요.")));
+
+    return [bar(tr("개요"), el("span", { class: "m muted", style: "font-size:12.5px" }, h ? `${h.server.name}, ${h.server.version}` : "")),
+      scroll(el("div", { class: "ov" }, kpis,
+        el("div", { class: "ov-grid" }, traffic, server, start, storage, busy, activity)))];
+  },
+  side: null,
+};
+
 PAGES.live = {
   main() {
     const f = S.liveFilter;
@@ -2054,7 +2182,7 @@ function verifySection() {
 /* =======================================================================
  * 5. 찾기 창 (⌘K)
  * ======================================================================= */
-const MENUS = [["live", "실시간 요청"], ["repos", "저장소"], ["imports", "반입"], ["bundles", "망분리 번들"], ["users", "사용자"], ["tokens", "토큰"], ["audit", "감사 기록"], ["settings", "네트워크와 설정"]];
+const MENUS = [["overview", "개요"], ["live", "실시간 요청"], ["repos", "저장소"], ["imports", "반입"], ["bundles", "망분리 번들"], ["users", "사용자"], ["tokens", "토큰"], ["audit", "감사 기록"], ["settings", "네트워크와 설정"]];
 let palSel = 0;
 function palItems() {
   const q = $("palInput").value.trim().toLowerCase();
@@ -2118,6 +2246,8 @@ const SIGNED_OUT = {
   expired: ["로그인이 만료됐어요. 다시 로그인해 주세요.", false],
   password: ["비밀번호를 바꿨어요. 새 비밀번호로 다시 로그인해 주세요.", true],
   logout: ["로그아웃했어요.", true],
+  created: ["관리자를 만들었어요. 방금 정한 비밀번호로 로그인해 주세요.", true],
+  taken: ["이미 관리자가 있어서 첫 설정은 닫혔어요. 로그인해 주세요.", true],
   forbidden: ["이 계정은 admin 역할이 아니라서 콘솔을 쓸 수 없어요. 저장소에서 받고 올리는 데는 그대로 쓸 수 있어요.", false],
 };
 /* 로그인 화면의 알림은 문구를 만드는 함수로 둬요. 언어를 바꾸면 다시 불러요. */
@@ -2180,23 +2310,71 @@ $("loginForm").addEventListener("submit", async (e) => {
   say(() => tr("로그인하지 못했어요. 서버 로그를 확인해 주세요."));
 });
 
+/* 첫 관리자. 사용자가 아무도 없으면 로그인 대신 이 폼을 보여요(architecture.md 4.5).
+ * 설정 코드는 서버가 첫 시작에 데이터 폴더의 setup.code와 시작 로그에 남겨요. 만들고 나면 같은 아이디로 바로 로그인해요. */
+function setupMsg(text) {
+  S.setupMsg = text;
+  const m = $("setupMsg");
+  m.hidden = !text; m.textContent = text ? text() : "";
+}
+function showSetup() {
+  document.body.classList.remove("loading");
+  document.body.classList.add("signed-out");
+  $("loginForm").hidden = true; $("setupForm").hidden = false;
+  api("GET", "/api/account/options").then((r) => { if (r.status === 200) { S.passwordRules = r.data.passwordRules; drawSetupRules(); } });
+  drawSetupRules();
+  setTimeout(() => $("setupCode").focus(), 0);
+}
+function drawSetupRules() { $("setupRules").textContent = tr("비밀번호: {rules}", { rules: passwordRules() }); }
+function leaveSetup(reason) {
+  $("setupForm").hidden = true; $("loginForm").hidden = false;
+  showLogin(reason);
+}
+$("setupForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("setupBtn");
+  const setupCode = $("setupCode").value.trim(), username = $("setupUser").value.trim(), password = $("setupPw").value;
+  if (!setupCode || !username || !password) return setupMsg(() => tr("설정 코드, 아이디, 비밀번호를 모두 적어 주세요."));
+  if (password !== $("setupPw2").value) { $("setupPw2").focus(); return setupMsg(() => tr("비밀번호 두 칸이 서로 달라요.")); }
+  btn.disabled = true;
+  const r = await api("POST", "/api/setup", { setupCode, username, password });
+  if (r.status === 201) {
+    const li = await api("POST", "/api/admin/login", { username, password });
+    btn.disabled = false;
+    $("setupPw").value = ""; $("setupPw2").value = ""; setupMsg(null);
+    if (li.status === 200) { $("setupForm").hidden = true; $("loginForm").hidden = false; history.replaceState(null, "", "#/overview"); S.route = parseRoute("#/overview"); return signedIn(li.data); }
+    $("loginUser").value = username;
+    return leaveSetup("created");
+  }
+  btn.disabled = false;
+  if (r.status === 404) { $("loginUser").value = ""; return leaveSetup("taken"); }
+  if (r.status === 403) { $("setupCode").focus(); return setupMsg(() => tr(r.data?.error?.includes("setup code") ? "설정 코드가 맞지 않아요. setup.code 파일의 값을 그대로 붙여 넣어 주세요." : "이 주소로는 만들 수 없어요. server.baseUrl, localhost, IP 주소 중 하나로 콘솔을 열어 주세요.")); }
+  if (r.status === 429) { const wait = r.retryAfter || r.data?.retryAfter || 1; return setupMsg(() => tr("설정 코드가 여러 번 틀려서 잠시 막았어요. {count}초 뒤에 다시 해 주세요.", cnt(wait))); }
+  if (r.status === 400) { const err = r.data?.error || ""; return setupMsg(() => /password/.test(err) ? tr("비밀번호가 규칙에 맞지 않아요. {rules}", { rules: passwordRules() }) : /user ?name|username/i.test(err) ? tr("아이디는 영문 소문자, 숫자, -, _, . 로 적어 주세요.") : tr("입력을 확인해 주세요: {error}", { error: err })); }
+  if (r.status === 0) return setupMsg(() => tr("서버에 닿지 않아요. 서버가 켜져 있는지 확인해 주세요."));
+  setupMsg(() => tr("관리자를 만들지 못했어요. 서버 로그를 확인해 주세요."));
+});
+
 /* 언어를 바꾸면 지금 보이는 것을 모두 다시 그려요. 고정 글자는 I18N이 data-i18n으로 바꿔요. */
 function relabel() {
   drawLoginMsg();
+  if (!$("setupForm").hidden) { drawSetupRules(); setupMsg(S.setupMsg); }
   if (S.signedIn) render();
   if ($("dlg").open && S.dlgDraw) S.dlgDraw();
   if ($("palette").open) drawPalette();
 }
 
 /* 시작 */
-S.route = parseRoute(location.hash || "#/repos");
+S.route = parseRoute(location.hash || "#/overview");
 if (S.route.folder) S.ui.prefix = S.route.folder + "/";
 (async () => {
   await I18N.ready;
   $("loginLang").replaceWith(I18N.switcher("lang"));
+  $("setupLang").replaceWith(I18N.switcher("lang"));
   $("navLang").replaceWith(I18N.switcher("lang"));
   I18N.onChange(relabel);
   const r = await whoAmI();
-  if (r.status === 200) signedIn(r.data);
-  else showLogin(r.status === 403 ? "forbidden" : null);
+  if (r.status === 200) return signedIn(r.data);
+  if (r.status === 401 && (await api("GET", "/api/setup")).data?.open) return showSetup();
+  showLogin(r.status === 403 ? "forbidden" : null);
 })();

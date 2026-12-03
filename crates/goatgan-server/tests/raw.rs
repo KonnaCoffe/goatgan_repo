@@ -7,8 +7,8 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
-use http_body_util::BodyExt;
 use goatgan_server::config::{Config, NetworkMode};
+use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 struct Env {
@@ -44,6 +44,7 @@ async fn setup() -> Env {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
+security: {{ firstAdmin: generate }}
 network: {{ mode: online }}
 repositories:
   - {{ name: raw, format: raw, kind: hosted, anonymousRead: true }}

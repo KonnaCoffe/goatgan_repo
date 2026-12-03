@@ -7,8 +7,8 @@ use std::path::Path;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
-use http_body_util::BodyExt;
 use goatgan_server::config::Config;
+use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -140,7 +140,7 @@ async fn app() -> App {
     let dir = tempfile::tempdir().unwrap();
     let yaml = format!(
         "server: {{ listen: \"127.0.0.1:0\" }}\n\
-         data: {{ dir: '{}' }}\n\
+         data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\n\
          network: {{ mode: offline, probeUrl: \"\" }}\n\
          repositories:\n\
          \x20 - {{ name: files, format: raw, kind: hosted }}\n\

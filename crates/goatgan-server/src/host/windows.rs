@@ -302,7 +302,7 @@ pub fn install(opts: InstallOptions) -> anyhow::Result<()> {
         exe.display()
     );
 
-    // admin.password and session.key live under the data directory: only
+    // setup.code, admin.password and session.key live under the data directory: only
     // SYSTEM, Administrators and the service account may open it.
     for dir in [&base, &cfg.data.dir] {
         if !created.iter().any(|c| dir.starts_with(c)) {

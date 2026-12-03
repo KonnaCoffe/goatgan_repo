@@ -124,7 +124,7 @@ $src = Get-ItemProperty $sourceKey -ErrorAction SilentlyContinue
 Check 'event source registered' ($null -ne $src -and $src.EventMessageFile -eq $exe -and $src.TypesSupported -eq 7) "$($src.EventMessageFile)"
 $started = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Goatgan'; StartTime = $since; Id = 1 } -ErrorAction SilentlyContinue)
 Check 'event log: started' ($started.Count -ge 1 -and $started[0].Message -match '^Goatgan Repo started, listening on ') "$($started[0].Message)"
-Check 'admin.password written' (Wait-Until { Test-Path (Join-Path $base 'data\admin.password') } 10)
+Check 'setup.code written' (Wait-Until { Test-Path (Join-Path $base 'data\setup.code') } 10)
 
 # ---- change the configuration, then upgrade ----
 $text = [IO.File]::ReadAllText($yaml)
@@ -138,7 +138,7 @@ $after = [IO.File]::ReadAllText($yaml)
 Check 'goatgan.yaml kept on upgrade' (($after -match 'listen: ":8082"') -and ($after -match 'changed by msi-check'))
 Check 'service Running after upgrade' (Wait-Until { (Service-State) -eq 'Running' } 60) (Service-State)
 Check '/health on :8082 (changed config in use)' (Wait-Until { (Health 8082) -eq 'ok' } 30) (Health 8082)
-Check 'admin.password kept' (Test-Path (Join-Path $base 'data\admin.password'))
+Check 'setup.code kept' (Test-Path (Join-Path $base 'data\setup.code'))
 
 # ---- uninstall ----
 $code = Msiexec '/x' $New (Join-Path $logDir 'msi-uninstall.log')

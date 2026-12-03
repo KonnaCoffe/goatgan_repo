@@ -34,7 +34,7 @@ async fn sighup_reloads_rule_sets() {
     std::fs::write(dir.join("rules/site.yaml"), RULES).unwrap();
     let yaml = format!(
         "server: {{ listen: \"127.0.0.1:0\", shutdownTimeout: 5s }}\n\
-         data: {{ dir: '{}' }}\n\
+         data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\n\
          network: {{ mode: online, probeUrl: \"\" }}\n\
          formats: {{ extraDir: '{}' }}\n\
          repositories:\n  - {{ name: docs, format: site, kind: hosted }}\n",

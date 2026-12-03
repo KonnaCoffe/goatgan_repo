@@ -316,7 +316,7 @@ pub async fn check_password(
     Ok(user.filter(|_| ok))
 }
 
-/// Creates the `admin` user on first start. The password comes from
+/// Creates the `admin` user while there is none. The password comes from
 /// `GOATGAN_ADMIN_PASSWORD` or is generated and written to `<data>/admin.password`.
 pub async fn bootstrap_admin(db: &Db, data_dir: &std::path::Path) -> anyhow::Result<()> {
     if db.count_users().await? > 0 {

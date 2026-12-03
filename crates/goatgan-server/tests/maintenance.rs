@@ -37,7 +37,7 @@ async fn start(extra: &str, repos: &str) -> Server {
     let data = dir.path().join("data");
     let yaml = format!(
         "server: {{ listen: \"127.0.0.1:0\", shutdownTimeout: 5s }}\n\
-         data: {{ dir: '{}' }}\n\
+         data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\n\
          network: {{ mode: online, probeUrl: \"\" }}\n\
          {extra}\n\
          repositories:\n{repos}",
