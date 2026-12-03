@@ -37,6 +37,10 @@ async function api(path) {
 }
 
 const repoUrl = (path) => new URL(".." + path, location.href).href;
+/* 클라이언트 설정에 적는 주소. server.baseUrl을 정해 두었으면 그 주소, 아니면 지금 연 주소예요. */
+let serverBase = null;
+const clientUrl = (path) => serverBase ? serverBase + path : repoUrl(path);
+const clientHost = () => serverBase ? new URL(serverBase).host : location.host;
 const enc = encodeURIComponent;
 const fmtTime = (s) => s ? new Date(s * 1000).toLocaleString(I18N.lang, { dateStyle: "medium", timeStyle: "short" }) : "";
 function fmtSize(n) {
@@ -79,11 +83,11 @@ function snippets(list) {
 /* ---- 클라이언트 설정 ---- */
 
 function dockerRef(r) {
-  return r.dockerDomain ? r.dockerDomain : `${location.host}/${r.name}`;
+  return r.dockerDomain ? r.dockerDomain : `${clientHost()}/${r.name}`;
 }
 
 function repoSnippets(r) {
-  const url = repoUrl(r.path);
+  const url = clientUrl(r.path);
   switch (r.format) {
     case "maven2": return [
       ["Maven", "pom.xml", `<repositories>\n  <repository>\n    <id>${r.name}</id>\n    <url>${url}</url>\n  </repository>\n</repositories>`],
@@ -129,13 +133,14 @@ const FORMATS = {
 const KINDS = { hosted: "올린 파일", proxy: "원격 캐시", group: "묶음" };
 const FORMAT_ORDER = Object.keys(FORMATS);
 function address(x) {
-  return x.format === "docker" ? `${location.host}/${x.name}` : repoUrl(`/repository/${x.name}/`);
+  return x.format === "docker" ? `${clientHost()}/${x.name}` : clientUrl(`/repository/${x.name}/`);
 }
 
 async function repoList() {
   const r = await api("../api/browse/repos");
   if (!r.ok) return problem(failure(r, "저장소 목록"), r);
   const repos = r.body.repos;
+  serverBase = r.body.baseUrl || null;
   const projects = repos.reduce((a, x) => a + (x.kind === "group" ? 0 : x.projects), 0);
   const search = el("input", { type: "search", class: "hero-q", placeholder: tr("프로젝트 이름이나 설명으로 찾기"), "aria-label": tr("프로젝트 찾기"), spellcheck: "false", autocomplete: "off" });
   const hero = el("section", { class: "hero" },
@@ -187,6 +192,7 @@ function repoHead(r, tab) {
 async function loadRepo(name) {
   const r = await api(`../api/browse/repos/${enc(name)}`);
   if (!r.ok) { problem(failure(r, "저장소 정보"), r); return null; }
+  serverBase = r.body.baseUrl || null;
   return r.body;
 }
 
@@ -433,8 +439,9 @@ async function signIn(e) {
 async function init() {
   await I18N.ready;
   $("langSlot").replaceWith(I18N.switcher());
-  $("themeSelect").value = Theme.get();
-  $("themeSelect").addEventListener("change", (e) => Theme.set(e.target.value));
+  const theme = Theme.switcher("lang");
+  $("themeSlot").replaceWith(theme);
+  I18N.apply(theme.parentNode);
   I18N.onChange(() => { renderWho(); route(); });
   $("signInBtn").addEventListener("click", () => { $("siMsg").textContent = ""; $("signInDlg").showModal(); $("siUser").focus(); });
   $("siCancel").addEventListener("click", () => $("signInDlg").close());

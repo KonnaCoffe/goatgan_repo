@@ -347,7 +347,11 @@ async fn render(st: &AppState) -> anyhow::Result<String> {
             stored(r.id).1 as f64,
         );
     }
-    o.family("goatgan_blobs", "gauge", "Distinct contents in blob storage.");
+    o.family(
+        "goatgan_blobs",
+        "gauge",
+        "Distinct contents in blob storage.",
+    );
     o.sample("goatgan_blobs", &[], blobs as f64);
     o.family(
         "goatgan_blob_bytes",
@@ -379,7 +383,11 @@ async fn render(st: &AppState) -> anyhow::Result<String> {
             "gauge",
             "When auto mode last probed connectivity.",
         );
-        o.sample("goatgan_network_last_probe_timestamp_seconds", &[], at as f64);
+        o.sample(
+            "goatgan_network_last_probe_timestamp_seconds",
+            &[],
+            at as f64,
+        );
     }
     let upstream = m.upstream.lock().unwrap().clone();
     o.family(
@@ -435,7 +443,11 @@ async fn render(st: &AppState) -> anyhow::Result<String> {
         "Jobs the server remembers (running, and the last 100 finished) by name and state.",
     );
     for ((name, state), n) in &jobs {
-        o.sample("goatgan_jobs", &[("name", name), ("state", state)], *n as f64);
+        o.sample(
+            "goatgan_jobs",
+            &[("name", name), ("state", state)],
+            *n as f64,
+        );
     }
     o.family("goatgan_jobs_running", "gauge", "Jobs running now.");
     let running: u64 = jobs

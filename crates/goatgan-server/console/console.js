@@ -83,7 +83,8 @@ function fmtUptime(sec) {
   if (d < DAY) return tr("{n}시간째", { n: Math.floor(d / 3600) });
   return tr("{n}일째", { n: Math.floor(d / DAY) });
 }
-const baseUrl = () => location.origin;
+/* 클라이언트 설정에 적는 주소. server.baseUrl을 정해 두었으면 그 주소, 아니면 지금 연 주소예요. */
+const baseUrl = () => { const ep = S.service?.endpoint; return ep && !ep.baseUrlGuessed ? ep.baseUrl : location.origin; };
 
 /* =======================================================================
  * 연결. 다시 연결은 1초에서 2배씩, 최대 30초, ±20% 지터(문서 4.5).
@@ -235,8 +236,19 @@ function userBadRequest(msg) {
   if (/^role must/.test(msg)) return tr("역할은 {roles} 중에서 골라 주세요.", { roles: ROLES.join(", ") });
   return tr("아이디는 영문, 숫자, '_', '.', '@', '-'로 64자까지예요.");
 }
+/* 서버 주소와 방화벽의 bad_request는 서버 메시지로 무엇이 틀렸는지 알려 줘요. */
+function serverBadRequest(msg) {
+  if (/^listen:/.test(msg)) return tr("듣는 주소는 :8081이나 127.0.0.1:8081처럼 적어 주세요.");
+  if (/^baseUrl:/.test(msg)) return tr("서버 주소는 http:// 나 https://로 시작하고 쿼리가 없는 주소로 적어 주세요.");
+  if (/^cannot listen on/.test(msg)) return tr("그 주소로 열지 못했어요. 다른 프로그램이 쓰는 포트이거나 권한이 없어요. ({detail})", { detail: msg });
+  if (/needs root|administrator|elevation/i.test(msg)) return tr("방화벽을 바꾸려면 관리자 권한이 필요해요. 설치한 서비스는 관리자 권한으로 실행돼요.");
+  if (/no active firewalld or ufw/.test(msg)) return tr("켜진 firewalld나 ufw가 없어요. 다른 방화벽이 포트를 막고 있으면 그쪽에서 열어 주세요.");
+  if (/managed on Linux \(firewalld, ufw\) and Windows only/.test(msg)) return tr("이 OS에서는 서버가 방화벽을 다루지 않아요. 필요하면 직접 열어 주세요.");
+  return tr("하지 못했어요: {detail}", { detail: msg });
+}
 function errText(name, err) {
   const code = err && err.code;
+  if (name.startsWith("server.") && code === "bad_request") return serverBadRequest(err.message || "");
   if (code === "conflict" && /is disabled/.test(err.message || "")) return tr("비활성 저장소라서 하지 못했어요. 저장소 설정에서 다시 활성화해 주세요.");
   if ((name === "users.create" || name === "users.update") && code === "bad_request") return userBadRequest(err.message || "");
   if (name.startsWith("bundle.") && code === "bad_request") return bundleBadRequest(name, err.message || "");
@@ -262,7 +274,12 @@ function onMessage(m) {
   S.seq[m.topic] = m.seq;
   const snap = m.type === "snapshot", d = m.data;
   switch (m.topic) {
-    case "service": S.service = d; renderChrome(); break;
+    case "service": {
+      const moved = JSON.stringify(S.service?.endpoint) !== JSON.stringify(d.endpoint);
+      S.service = d; renderChrome();
+      if (moved && S.route.page === "settings") render();
+      break;
+    }
     case "network": S.network = d; renderChrome(); if (["live", "settings", "overview"].includes(S.route.page)) render(); break;
     case "repos":
       if (snap) { S.repos = new Map(d.map((r) => [r.name, r])); S.listing.clear(); render(); break; }
@@ -497,13 +514,13 @@ const DEFAULT_REMOTE = {
 };
 const NAME_HINT = { maven2: "maven-thirdparty", npm: "npm-local", nuget: "nuget-local", docker: "docker-hub", cargo: "crates-io", raw: "files" };
 /* Docker 이미지 주소의 앞부분이에요. 저장소 이름이 그다음에 와요(host:port/<저장소>/<이미지>). */
-const regHost = () => location.host;
+const regHost = () => new URL(baseUrl()).host;
 function spark(series, on) {
   const max = Math.max(1, ...series);
   const pts = series.map((v, i) => `${(i * 96 / 9).toFixed(1)},${(17 - v / max * 14).toFixed(1)}`).join(" ");
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   s.setAttribute("width", "96"); s.setAttribute("height", "20"); s.setAttribute("aria-hidden", "true");
-  s.innerHTML = `<polyline points="${pts}" fill="none" stroke="${on ? "#4B4FD6" : "#9A9AA5"}" stroke-width="1.5" stroke-linejoin="round"/>`;
+  s.innerHTML = `<polyline points="${pts}" fill="none" style="stroke: var(${on ? "--accent" : "--ink-4"})" stroke-width="1.5" stroke-linejoin="round"/>`;
   return s;
 }
 const total5 = (r) => ORDER.reduce((a, k) => a + (r.stats?.[k] || 0), 0);
@@ -1161,7 +1178,7 @@ function dockerClient(r) {
       : r.kind === "group" ? tr("멤버를 차례로 찾아 처음 나온 이미지를 줘요. 태그 목록은 모든 멤버 것을 합쳐요.") : null]);
   if (r.kind === "hosted") out.push([tr("이미지 올리기"), tr("터미널"), `docker tag app:1.0 ${ref}/team/app:1.0\ndocker push ${ref}/team/app:1.0`, tr("이미지 이름은 저장소 다음부터예요. 위 예에서 저장소는 {repo}, 이미지는 team/app이에요.", { repo: r.name })]);
   else out.push([tr("올리기"), "", "", tr("{kind}에는 이미지를 올릴 수 없어요. hosted 저장소 주소로 올려 주세요.", { kind: r.kind })]);
-  if (location.protocol === "http:") {
+  if (baseUrl().startsWith("http:")) {
     out.push([tr("HTTP 레지스트리 허용"), "/etc/docker/daemon.json", `{\n  "insecure-registries": ["${h}"]\n}`,
       tr("이 서버는 TLS 없이 열려 있어서 Docker에 따로 허용해야 해요. 고친 뒤 Docker를 다시 시작해요(Docker Desktop은 설정 > Docker Engine). podman은 --tls-verify=false를 붙여요.")]);
   }
@@ -2080,6 +2097,8 @@ PAGES.settings = {
   main() {
     return [bar(tr("네트워크와 설정")), scroll(el("div", { style: "max-width:640px" },
       netSection(S.network),
+      endpointSection(),
+      firewallSection(),
       gcSection(),
       verifySection(),
       sec(tr("원격 확인"), el("p", { class: "note", style: "margin:0" }, tr("확인 주소와 간격은 설정 파일 goatgan.yaml의 network 항목(probeUrl, probeInterval)에서 바꿔요. 자동 모드에서 두 번 연속 실패하면 끊어요."))),
@@ -2097,6 +2116,68 @@ PAGES.settings = {
   },
   side: null,
 };
+
+/* 서버 주소 (architecture.md 8.2). 설정 파일 값을 콘솔에서 바꿔 DB에 둬요. 듣는 주소는 바로 새로 열고 이전 주소는 10초 뒤 닫혀요. */
+function endpointSection() {
+  const ep = S.service?.endpoint;
+  if (!ep) return sec(tr("서버 주소"), el("p", { class: "note", style: "margin:0" }, tr("서버 상태를 받는 중이에요.")));
+  const listen = el("input", { class: "in mono", value: ep.listen, spellcheck: "false", "aria-label": tr("듣는 주소") });
+  const base = el("input", { class: "in mono", value: ep.baseUrlGuessed ? "" : ep.baseUrl, placeholder: ep.baseUrl, spellcheck: "false", "aria-label": tr("서버 주소") });
+  const from = (changed, file) => changed ? tr("콘솔에서 바꾼 값이에요. 설정 파일 값: {value}", { value: file || tr("(없음)") }) : tr("설정 파일 값이에요.");
+  const save = (values) => async (e) => {
+    const before = ep;
+    const ok = await act(e.currentTarget, () => send("server.setEndpoint", values), tr("서버 주소를 저장했어요."));
+    if (!ok) return;
+    const to = movedConsole(before, S.service?.endpoint);
+    S.ui.firewall = undefined;
+    if (to) { toast(tr("새 주소로 옮겨 가요: {url}", { url: to })); setTimeout(() => { location.href = to; }, 1500); }
+    else render();
+  };
+  return sec(tr("서버 주소"),
+    el("label", { class: "f" }, el("span", {}, tr("서버 주소 (baseUrl)")), base,
+      el("small", {}, tr("클라이언트 설정, 메일 링크, npm 웹 로그인, Docker 토큰에 쓰는 주소예요. 비우면 http://localhost:포트예요.")), el("small", {}, from(ep.baseUrlChanged, ep.fileBaseUrl))),
+    el("label", { class: "f" }, el("span", {}, tr("듣는 주소 (listen)")), listen,
+      el("small", {}, tr(":8081처럼 포트만 적거나 127.0.0.1:8081처럼 IP와 포트를 적어요. 바꾸면 바로 새 주소로 열고, 이전 주소는 10초 뒤에 닫혀요.")), el("small", {}, from(ep.listenChanged, ep.fileListen))),
+    el("p", { class: "note", style: "margin:0 0 12px" }, tr("리버스 프록시 뒤에 있으면 프록시 설정도 함께 바꿔 주세요. 서버가 연 방화벽 포트는 새 포트로 옮겨요.")),
+    el("div", { class: "inline" },
+      el("button", { type: "button", class: "btn primary", "data-mut": "", onclick: (e) => save({ listen: listen.value.trim() || null, baseUrl: base.value.trim() || null })(e) }, tr("저장")),
+      ep.listenChanged || ep.baseUrlChanged ? el("button", { type: "button", class: "btn", "data-mut": "", onclick: (e) => save({ listen: null, baseUrl: null })(e) }, tr("설정 파일 값으로 되돌리기")) : null));
+}
+
+/* 방화벽 (architecture.md 8.2). 서버가 OS 도구(netsh, firewall-cmd, ufw)로 확인해요. 화면을 열 때 한 번 물어봐요. */
+function firewallSection() {
+  const f = S.ui.firewall;
+  if (f === undefined) {
+    S.ui.firewall = null;
+    send("server.firewall").then((r) => { S.ui.firewall = r; render(); }, (e) => { S.ui.firewall = { error: e.message }; render(); });
+  }
+  const refresh = el("button", { type: "button", class: "btn ghost", onclick: () => { S.ui.firewall = undefined; render(); } }, tr("다시 확인"));
+  if (!f) return sec(tr("방화벽"), el("p", { class: "note", style: "margin:0" }, tr("방화벽 상태를 확인하는 중이에요.")));
+  if (f.error) return sec(tr("방화벽"), el("p", { class: "err", style: "margin:0 0 10px" }, f.error), refresh);
+  const note = (n) => /ufw answers only to root/.test(n) ? tr("ufw는 root만 확인할 수 있어요. 설치한 서비스는 root로 실행돼요.")
+    : /no active firewalld or ufw/.test(n) ? tr("켜진 firewalld나 ufw가 없어요. 다른 방화벽이 포트를 막고 있으면 그쪽에서 열어 주세요.")
+    : /Linux \(firewalld, ufw\) and Windows only/.test(n) ? tr("이 OS에서는 서버가 방화벽을 다루지 않아요. 필요하면 직접 열어 주세요.")
+    : n;
+  if (!f.firewall || !f.canChange && !f.allowed && f.note) {
+    return sec(tr("방화벽"), el("p", { class: "note", style: "margin:0 0 10px" }, note(f.note)), refresh);
+  }
+  const set = (allow) => async (e) => {
+    const r = await act(e.currentTarget, () => send("server.setFirewall", { allow }), allow ? tr("방화벽에서 허용했어요.") : tr("방화벽 규칙을 지웠어요."));
+    if (r) { S.ui.firewall = r; render(); }
+  };
+  return sec(tr("방화벽"),
+    el("dl", { class: "props" },
+      el("dt", {}, tr("방화벽")), el("dd", {}, f.firewall === "windows" ? "Windows Defender" : f.firewall),
+      el("dt", {}, tr("규칙")), el("dd", {}, f.scope === "program" ? tr("goatgan 프로그램 (모든 포트)") : tr("{port}/tcp 포트", { port: f.port })),
+      el("dt", {}, tr("상태")), el("dd", {}, f.allowed ? tr("다른 PC에서 접속할 수 있어요.") : el("span", { style: "color:var(--warn)" }, tr("다른 PC에서 접속할 수 없어요.")))),
+    f.scope === "port" ? el("p", { class: "note", style: "margin:0 0 12px" }, tr("포트 규칙이라 듣는 주소의 포트를 바꾸면 규칙도 새 포트로 옮겨요.")) : null,
+    f.canChange ? null : el("p", { class: "note", style: "margin:0 0 12px" }, f.note ? note(f.note) : tr("방화벽을 바꾸려면 관리자 권한이 필요해요. 설치한 서비스는 관리자 권한으로 실행돼요.")),
+    el("div", { class: "inline" },
+      f.allowed
+        ? el("button", { type: "button", class: "btn", "data-mut": "", disabled: !f.canChange, onclick: set(false) }, tr("허용 규칙 지우기"))
+        : el("button", { type: "button", class: "btn primary", "data-mut": "", disabled: !f.canChange, onclick: set(true) }, tr("다른 PC에서 접속 허용")),
+      refresh));
+}
 
 /* 블롭 GC (architecture.md 10.3). 미리보기(dryRun)도 작업으로 돌아요. 미리 본 결과가 있어야 회수 버튼이 나와요. */
 const GC_ROWS = [
@@ -2317,13 +2398,30 @@ function setupMsg(text) {
   const m = $("setupMsg");
   m.hidden = !text; m.textContent = text ? text() : "";
 }
-function showSetup() {
+function showSetup(st) {
+  S.setup = st;
   document.body.classList.remove("loading");
   document.body.classList.add("signed-out");
   $("loginForm").hidden = true; $("setupForm").hidden = false;
   api("GET", "/api/account/options").then((r) => { if (r.status === 200) { S.passwordRules = r.data.passwordRules; drawSetupRules(); } });
   drawSetupRules();
-  setTimeout(() => $("setupCode").focus(), 0);
+  /* 서버가 도는 PC에서 연 브라우저는 설정 코드가 필요 없어요. */
+  $("setupCodeRow").hidden = !st.codeRequired;
+  const ep = st.endpoint;
+  $("setupListen").value = ep.listen;
+  $("setupBase").value = ep.baseUrlGuessed ? "" : ep.baseUrl;
+  $("setupBase").placeholder = ep.baseUrl;
+  setTimeout(() => (st.codeRequired ? $("setupCode") : $("setupUser")).focus(), 0);
+}
+/* 듣는 주소나 서버 주소가 바뀐 뒤 콘솔을 열 주소. 그대로면 null이에요.
+ * 지금 server.baseUrl로 열었으면 새 baseUrl로, 아니면 지금 호스트에 새 포트로 가요. */
+function movedConsole(before, after) {
+  if (!before || !after || (before.listen === after.listen && before.baseUrl === after.baseUrl)) return null;
+  const atBase = (() => { try { return new URL(before.baseUrl).origin === location.origin; } catch { return false; } })();
+  if (atBase && !after.baseUrlGuessed) return after.baseUrl === before.baseUrl ? null : after.baseUrl + "/console/";
+  if (before.listen === after.listen) return null;
+  const port = after.listen.split(":").pop();
+  return `${location.protocol}//${location.hostname}:${port}/console/`;
 }
 function drawSetupRules() { $("setupRules").textContent = tr("비밀번호: {rules}", { rules: passwordRules() }); }
 function leaveSetup(reason) {
@@ -2333,15 +2431,24 @@ function leaveSetup(reason) {
 $("setupForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = $("setupBtn");
+  const needCode = S.setup?.codeRequired !== false;
   const setupCode = $("setupCode").value.trim(), username = $("setupUser").value.trim(), password = $("setupPw").value;
-  if (!setupCode || !username || !password) return setupMsg(() => tr("설정 코드, 아이디, 비밀번호를 모두 적어 주세요."));
+  if ((needCode && !setupCode) || !username || !password) return setupMsg(() => needCode ? tr("설정 코드, 아이디, 비밀번호를 모두 적어 주세요.") : tr("아이디와 비밀번호를 적어 주세요."));
   if (password !== $("setupPw2").value) { $("setupPw2").focus(); return setupMsg(() => tr("비밀번호 두 칸이 서로 달라요.")); }
+  const before = S.setup?.endpoint;
+  const listen = $("setupListen").value.trim(), baseUrl = $("setupBase").value.trim();
+  const body = { setupCode, username, password };
+  if (before && listen !== before.listen) body.listen = listen;
+  if (before && baseUrl !== (before.baseUrlGuessed ? "" : before.baseUrl)) body.baseUrl = baseUrl;
   btn.disabled = true;
-  const r = await api("POST", "/api/setup", { setupCode, username, password });
+  const r = await api("POST", "/api/setup", body);
   if (r.status === 201) {
     const li = await api("POST", "/api/admin/login", { username, password });
     btn.disabled = false;
     $("setupPw").value = ""; $("setupPw2").value = ""; setupMsg(null);
+    if (r.data?.endpointError) toast(tr("관리자는 만들었지만 서버 주소는 바꾸지 못했어요: {error}", { error: r.data.endpointError }), true);
+    const to = movedConsole(before, r.data?.endpoint);
+    if (to) { setupMsg(() => tr("관리자를 만들었어요. 새 주소로 옮겨 가요: {url}", { url: to })); setTimeout(() => { location.href = to; }, 1500); return; }
     if (li.status === 200) { $("setupForm").hidden = true; $("loginForm").hidden = false; history.replaceState(null, "", "#/overview"); S.route = parseRoute("#/overview"); return signedIn(li.data); }
     $("loginUser").value = username;
     return leaveSetup("created");
@@ -2372,9 +2479,17 @@ if (S.route.folder) S.ui.prefix = S.route.folder + "/";
   $("loginLang").replaceWith(I18N.switcher("lang"));
   $("setupLang").replaceWith(I18N.switcher("lang"));
   $("navLang").replaceWith(I18N.switcher("lang"));
+  for (const id of ["loginTheme", "setupTheme", "navTheme"]) {
+    const s = Theme.switcher("lang");
+    $(id).replaceWith(s);
+    I18N.apply(s.parentNode);
+  }
   I18N.onChange(relabel);
   const r = await whoAmI();
   if (r.status === 200) return signedIn(r.data);
-  if (r.status === 401 && (await api("GET", "/api/setup")).data?.open) return showSetup();
+  if (r.status === 401) {
+    const st = (await api("GET", "/api/setup")).data;
+    if (st?.open) return showSetup(st);
+  }
   showLogin(r.status === 403 ? "forbidden" : null);
 })();

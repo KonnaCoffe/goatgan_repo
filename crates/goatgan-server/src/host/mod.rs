@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use crate::config::Config;
 
 pub mod eventlog;
+pub mod firewall;
 pub mod systemd;
 #[cfg(unix)]
 pub mod unix;
@@ -109,6 +110,43 @@ pub fn listen_port(listen: &str) -> Option<u16> {
     listen.rsplit(':').next()?.parse().ok()
 }
 
+/// `service install`: opens the firewall when asked, else says how to.
+pub fn firewall_on_install(cfg: &Config, open: bool) {
+    let port = listen_port(&cfg.server.listen).unwrap_or(8081);
+    if !open {
+        let s = firewall::status(port);
+        if !s.firewall.is_empty() && !s.allowed {
+            println!("firewall ({}): other machines cannot connect yet; allow them with --open-firewall or in the console (Settings > Firewall)", s.firewall);
+        }
+        return;
+    }
+    match firewall::allow(port) {
+        Ok(s) if s.scope == "program" => {
+            println!(
+                "firewall ({}): allowed {} on any port",
+                s.firewall, DISPLAY_NAME
+            )
+        }
+        Ok(s) => println!("firewall ({}): opened {port}/tcp", s.firewall),
+        Err(e) => println!("firewall: not changed: {e:#}"),
+    }
+}
+
+/// `service uninstall`: removes the rule the install or the console added.
+pub fn firewall_on_uninstall(cfg: &Config) {
+    let port = listen_port(&cfg.server.listen).unwrap_or(8081);
+    if !firewall::status(port).allowed {
+        return;
+    }
+    match firewall::remove(port) {
+        Ok(s) if s.scope == "program" => {
+            println!("firewall: removed the {} rule", firewall::RULE_NAME)
+        }
+        Ok(_) => println!("firewall: closed {port}/tcp"),
+        Err(e) => println!("firewall: rule kept: {e:#}"),
+    }
+}
+
 /// Asks a yes/no question on the terminal; anything but y/yes is no.
 pub fn confirm(question: &str) -> std::io::Result<bool> {
     use std::io::Write;
@@ -152,9 +190,11 @@ pub fn init_logging(
         None => {
             // No colour codes when a service manager (journald) captures the output.
             use std::io::IsTerminal;
+            // stderr keeps stdout for command results (`goatgan bundle` prints JSON there).
             tracing_subscriber::fmt()
                 .with_env_filter(filter())
-                .with_ansi(std::io::stdout().is_terminal())
+                .with_ansi(std::io::stderr().is_terminal())
+                .with_writer(std::io::stderr)
                 .init();
             Ok(None)
         }
@@ -176,6 +216,9 @@ pub fn init_logging(
     }
 }
 
+/// How long the old address keeps answering after the console moved the server.
+const OLD_LISTENER_GRACE: Duration = Duration::from_secs(10);
+
 /// Starts the server and runs it until `shutdown` is cancelled.
 ///
 /// Order: storage and migrations → admin bootstrap → bind → `ready` → serve.
@@ -188,7 +231,8 @@ pub async fn serve(
     // `goatgan bundle` refuses to open the data directory while this is held.
     let _lock = crate::bundle::DataLock::acquire(&cfg.data.dir)?;
     let svc = crate::build(cfg).await?;
-    let wanted = cfg.listen_addr();
+    // `server.listen`, or what the console set in its place.
+    let wanted = crate::endpoint::listen_addr(&svc.endpoint.get().listen);
     let listener = tokio::net::TcpListener::bind(&wanted)
         .await
         .map_err(|e| anyhow::anyhow!("cannot listen on {wanted}: {e}"))?;
@@ -210,28 +254,51 @@ pub async fn serve(
     let console = state.console.clone();
     tokio::spawn(console.clone().run_stats(shutdown.clone()));
     let app = crate::http::router(state);
-    let mut server = tokio::spawn(
-        axum::serve(
-            listener,
-            // The peer address throttles failed console logins.
-            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    let serve_on = |listener: tokio::net::TcpListener, stop: CancellationToken| {
+        tokio::spawn(
+            axum::serve(
+                listener,
+                // The peer address throttles failed console logins.
+                app.clone()
+                    .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .with_graceful_shutdown(stop.cancelled_owned())
+            .into_future(),
         )
-        .with_graceful_shutdown(shutdown.clone().cancelled_owned())
-        .into_future(),
-    );
-    tracing::info!(%addr, base_url = %cfg.server.base_url, repos = svc.repos().len(), "goatgan listening");
+    };
+    let mut stop = shutdown.child_token();
+    let mut server = serve_on(listener, stop.clone());
+    // The console changes `server.listen` by handing over a listener it bound.
+    let (rebind, mut rebinds) = tokio::sync::mpsc::channel(1);
+    svc.endpoint.set_rebinder(rebind);
+    tracing::info!(%addr, base_url = %svc.endpoint.base_url(), repos = svc.repos().len(), "goatgan listening");
     sup.ready(&addr);
 
-    tokio::select! {
-        // A stop right after start also ends the server (graceful shutdown):
-        // check the token first so that is not reported as a failure.
-        biased;
-        _ = shutdown.cancelled() => {}
-        res = &mut server => {
-            // The server stopped by itself: report it as a failure so the
-            // service manager's restart policy applies.
-            res??;
-            anyhow::bail!("server stopped unexpectedly");
+    loop {
+        tokio::select! {
+            // A stop right after start also ends the server (graceful shutdown):
+            // check the token first so that is not reported as a failure.
+            biased;
+            _ = shutdown.cancelled() => break,
+            Some(listener) = rebinds.recv() => {
+                let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_default();
+                let old_stop = std::mem::replace(&mut stop, shutdown.child_token());
+                let old = std::mem::replace(&mut server, serve_on(listener, stop.clone()));
+                tracing::info!(%addr, base_url = %svc.endpoint.base_url(), grace = ?OLD_LISTENER_GRACE, "listening on the new address; the old one closes after the grace period");
+                // The console that asked is still on the old address: it gets
+                // its answer there and then moves to the new one.
+                tokio::spawn(async move {
+                    tokio::time::sleep(OLD_LISTENER_GRACE).await;
+                    old_stop.cancel();
+                    let _ = old.await;
+                });
+            }
+            res = &mut server => {
+                // The server stopped by itself: report it as a failure so the
+                // service manager's restart policy applies.
+                res??;
+                anyhow::bail!("server stopped unexpectedly");
+            }
         }
     }
     tracing::info!(timeout = ?cfg.server.shutdown_timeout, "shutting down, draining in-flight requests");
@@ -270,7 +337,8 @@ mod tests {
 
     #[test]
     fn default_config_parses_and_keeps_windows_paths() {
-        let yaml = default_config_yaml(Path::new(r"C:\ProgramData\Goatgan Repo\it's data"), ":8081");
+        let yaml =
+            default_config_yaml(Path::new(r"C:\ProgramData\Goatgan Repo\it's data"), ":8081");
         let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
         assert_eq!(
             cfg.data.dir,

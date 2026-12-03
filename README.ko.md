@@ -58,11 +58,15 @@ cd goatgan_repo
 cargo run --release -p goatgan-server -- --config configs/goatgan.example.yaml
 ```
 
-<http://localhost:8081/>을 열어요. 첫 실행이면 콘솔이 관리자를 만드는 화면을 보여줘요. `configs/data/setup.code`에 있는
-1회용 설정 코드(시작 로그에도 남아요)와 아이디, 비밀번호를 적으면 돼요. 로그인하면 **개요** 화면으로 들어가요.
-로그인하지 않은 사람은 공개 저장소 화면을 봐요. 무인 설치라면 첫 실행 전에 `GOATGAN_ADMIN_PASSWORD`로 `admin`의 비밀번호를
-정하거나, `security.firstAdmin: generate`로 비밀번호를 `configs/data/admin.password`에 만들게 해요. 설정 파일 안의 상대 경로(`data.dir` 등)는
-설정 파일이 있는 폴더 기준이에요.
+<http://localhost:8081/>을 열어요. 첫 실행이면 콘솔이 관리자를 만드는 화면을 보여줘요. 아이디와 비밀번호를 적고, 필요하면
+서버 주소와 포트도 함께 정해요. 관리자를 만들기 전에는 서버가 이 화면만 열어 줘요. 서버 PC에서 열면 이것으로 끝이고, 다른 PC에서
+열면 `configs/data/setup.code`에 있는 1회용 설정 코드(시작 로그에도 남아요)도 적어야 해요. 로그인하면 **개요** 화면으로
+들어가요. 로그인하지 않은 사람은 공개 저장소 화면을 봐요.
+
+터미널에서는 `goatgan setup --config configs/goatgan.example.yaml`로 관리자를 만들어요(`--listen`, `--base-url`로 주소도 정해요).
+무인 설치라면 첫 실행 전에 `GOATGAN_ADMIN_PASSWORD`로 `admin`의 비밀번호를 정해요. 비밀번호는 DB에만 있고, 잊으면
+`goatgan reset-password <아이디>`로 새로 정해요. 주소와 포트는 나중에 콘솔의 **설정**에서 바꿀 수 있어요. 설정 파일 안의
+상대 경로(`data.dir` 등)는 설정 파일이 있는 폴더 기준이에요.
 
 <p align="center">
   <img src="docs/images/console-login.ko.png" alt="Goatgan Repo 관리 콘솔 로그인 화면" width="820">
@@ -87,14 +91,20 @@ cargo run --release -p goatgan-server -- --config configs/goatgan.example.yaml
 
 ```bash
 sudo cp target/release/goatgan /usr/local/bin/
-sudo goatgan service install --start   # systemd 유닛 등록, goatgan 사용자 생성, 부팅 시 자동 시작
+sudo goatgan service install --start --open-firewall   # systemd 유닛 등록, 부팅 시 자동 시작, 포트 열기
+sudo goatgan setup                     # 관리자 만들기 (서버 PC의 콘솔에서 해도 돼요)
 goatgan service status
 sudo goatgan service uninstall         # 설정과 데이터는 남겨요 (--purge로 삭제)
 ```
 
 패키지로 설치하면 위 과정을 패키지가 대신해요: `sudo apt install ./goatgan_*.deb`, `sudo dnf install ./goatgan-*.rpm`.
-Windows에서는 MSI로 설치하거나 관리자 터미널에서 `goatgan.exe service install --start`를 실행해요.
+Windows에서는 MSI로 설치하거나 관리자 터미널에서 `goatgan.exe service install --start --open-firewall`을 실행해요.
 기본 설정은 `/etc/goatgan/goatgan.yaml`(Linux) 또는 `%ProgramData%\Goatgan Repo\goatgan.yaml`(Windows)에 있어요.
+
+서비스는 콘솔이 방화벽 규칙을 다룰 수 있도록 root(Linux)나 LocalSystem(Windows)으로 실행해요. `--open-firewall`은 Windows
+Defender 방화벽에 `goatgan.exe` 허용 규칙을 더하거나, Linux의 firewalld·ufw에서 듣는 포트를 열어요. 이 옵션 없이 설치했거나
+패키지로 설치했으면 콘솔의 **설정 > 방화벽**에서 허용해요. Linux 포트 규칙은 듣는 포트를 바꾸면 따라가고, `service uninstall`이
+규칙을 지워요.
 
 ## 클라이언트 설정
 

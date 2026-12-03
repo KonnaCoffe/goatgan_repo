@@ -94,8 +94,7 @@ pub fn bundle_file(svc: &Service, file: &str) -> OpResult<PathBuf> {
 }
 
 fn url(svc: &Service, file: &str) -> String {
-    let base = svc.site().map(|s| s.base_url.as_str()).unwrap_or_default();
-    format!("{base}{}", download_path(file))
+    format!("{}{}", svc.endpoint.base_url(), download_path(file))
 }
 
 /// Starts writing a bundle into the bundle folder. The job's result lists
@@ -104,7 +103,7 @@ pub async fn export(svc: &Arc<Service>, who: &str, args: ExportArgs) -> OpResult
     let now = now_unix();
     let opts = args.options(now)?;
     let out = bundle_dir(svc)?;
-    let source = svc.site().map(|s| s.base_url.clone()).unwrap_or_default();
+    let source = svc.endpoint.base_url();
     let plan = export::plan(svc, opts, &source, &out, now).await?;
     let detail = plan.part_files().join(", ");
     svc.audit(

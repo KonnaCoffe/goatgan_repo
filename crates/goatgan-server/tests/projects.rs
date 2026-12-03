@@ -8,6 +8,9 @@ use goatgan_server::config::Config;
 use reqwest::StatusCode;
 use serde_json::Value;
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
 struct Env {
@@ -23,7 +26,6 @@ async fn setup() -> Env {
     let yaml = format!(
         r##"
 data: {{ dir: '{data}' }}
-security: {{ firstAdmin: generate }}
 network: {{ mode: offline }}
 repositories:
   - name: libs
@@ -40,11 +42,14 @@ repositories:
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
     let svc = goatgan_server::build(&cfg).await.unwrap();
+    goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
+        .await
+        .unwrap();
     let app = goatgan_server::http::router(goatgan_server::http::AppState::new(svc.clone(), &cfg));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let password = std::fs::read_to_string(dir.path().join("admin.password")).unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     Env {
         base,
         http: reqwest::Client::new(),

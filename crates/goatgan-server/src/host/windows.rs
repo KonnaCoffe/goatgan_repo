@@ -29,7 +29,6 @@ use crate::config::Config;
 const ERROR_FAILED_SERVICE_CONTROLLER_CONNECT: i32 = 1063;
 const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
 const ERROR_ACCESS_DENIED: i32 = 5;
-const SERVICE_ACCOUNT: &str = r"NT SERVICE\Goatgan";
 
 /// The SCM calls `service_main` without our command line, so it is kept here.
 static CONFIG_PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -205,6 +204,8 @@ pub struct InstallOptions {
     pub config: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
     pub start: bool,
+    /// Add the Windows Defender Firewall rule for goatgan.exe.
+    pub open_firewall: bool,
 }
 
 pub fn install(opts: InstallOptions) -> anyhow::Result<()> {
@@ -269,7 +270,8 @@ pub fn install(opts: InstallOptions) -> anyhow::Result<()> {
             config.clone().into(),
         ],
         dependencies: vec![],
-        account_name: Some(SERVICE_ACCOUNT.into()),
+        // LocalSystem: the console changes the firewall rule (host/firewall.rs).
+        account_name: None,
         account_password: None,
     };
     let svc = mgr.create_service(&info, ServiceAccess::CHANGE_CONFIG | ServiceAccess::START)?;
@@ -298,15 +300,15 @@ pub fn install(opts: InstallOptions) -> anyhow::Result<()> {
     svc.set_preshutdown_timeout(cfg.server.shutdown_timeout + Duration::from_secs(15))?;
     eventlog::register(&exe)?;
     println!(
-        "installed service {WINDOWS_SERVICE_NAME} ({}) running as {SERVICE_ACCOUNT}",
+        "installed service {WINDOWS_SERVICE_NAME} ({}) running as LocalSystem",
         exe.display()
     );
 
-    // setup.code, admin.password and session.key live under the data directory: only
-    // SYSTEM, Administrators and the service account may open it.
+    // setup.code and session.key live under the data directory: only SYSTEM
+    // (the service) and Administrators may open it.
     for dir in [&base, &cfg.data.dir] {
         if !created.iter().any(|c| dir.starts_with(c)) {
-            println!("note: {} already existed, so its permissions were left as they are; make sure only administrators and {SERVICE_ACCOUNT} can open it", dir.display());
+            println!("note: {} already existed, so its permissions were left as they are; make sure only SYSTEM and administrators can open it", dir.display());
         }
     }
     // Only the folder itself is set: Windows propagates the inheritable
@@ -322,7 +324,6 @@ pub fn install(opts: InstallOptions) -> anyhow::Result<()> {
                 "/grant:r",
                 "*S-1-5-18:(OI)(CI)F",
                 "*S-1-5-32-544:(OI)(CI)F",
-                &format!("{SERVICE_ACCOUNT}:(OI)(CI)M"),
                 "/Q",
             ])
             .status()?;
@@ -331,10 +332,7 @@ pub fn install(opts: InstallOptions) -> anyhow::Result<()> {
         }
     }
 
-    if let Some(port) = super::listen_port(&cfg.server.listen) {
-        println!("to allow other machines to connect, add a firewall rule, for example:");
-        println!("  netsh advfirewall firewall add rule name=\"{DISPLAY_NAME}\" dir=in action=allow protocol=TCP localport={port}");
-    }
+    super::firewall_on_install(&cfg, opts.open_firewall);
     if opts.start {
         svc.start::<&str>(&[])?;
         println!("started; logs: {}", base.join("logs").display());
@@ -398,6 +396,9 @@ pub fn uninstall(purge: bool, yes: bool) -> anyhow::Result<()> {
     }
     svc.delete()?;
     drop(svc);
+    if let Ok(cfg) = Config::load(Some(&config)) {
+        super::firewall_on_uninstall(&cfg);
+    }
     eventlog::unregister()?;
     println!("removed service {WINDOWS_SERVICE_NAME} and its event log source");
     let base = config.parent().map(PathBuf::from);

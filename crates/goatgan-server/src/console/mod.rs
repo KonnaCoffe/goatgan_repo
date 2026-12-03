@@ -40,10 +40,6 @@ const STATS_EVERY: Duration = Duration::from_secs(2);
 
 pub struct Console {
     svc: Arc<Service>,
-    /// `scheme://host[:port]` of `server.baseUrl`; browsers must come from here.
-    origin: String,
-    /// `server.baseUrl` is HTTPS: session cookies get `Secure`.
-    https: bool,
     /// Finds the client behind trusted reverse proxies.
     pub client_addr: ClientAddr,
     tickets: Mutex<HashMap<String, (Principal, Instant)>>,
@@ -61,15 +57,14 @@ pub struct ServiceStatus {
     pub state: &'static str,
     pub started_at: i64,
     pub inflight: u64,
+    /// `server.listen` and `server.baseUrl` in effect, and where they come from.
+    pub endpoint: Arc<crate::endpoint::Current>,
 }
 
 impl Console {
     pub fn new(svc: Arc<Service>, server: &ServerConfig) -> Self {
-        let base_url = &server.base_url;
         Self {
             svc,
-            origin: origin_of(base_url),
-            https: base_url.to_ascii_lowercase().starts_with("https://"),
             client_addr: ClientAddr::new(server),
             tickets: Mutex::default(),
             inflight: AtomicU64::new(0),
@@ -89,13 +84,35 @@ impl Console {
             },
             started_at: self.started_at,
             inflight: self.inflight.load(std::sync::atomic::Ordering::Relaxed),
+            endpoint: self.svc.endpoint.get(),
         }
+    }
+
+    /// `scheme://host[:port]` of `server.baseUrl`; browsers must come from here.
+    fn origin(&self) -> String {
+        origin_of(&self.svc.endpoint.base_url())
+    }
+
+    /// `server.baseUrl` is HTTPS: session cookies get `Secure`.
+    pub(crate) fn https(&self) -> bool {
+        self.svc
+            .endpoint
+            .base_url()
+            .to_ascii_lowercase()
+            .starts_with("https://")
     }
 
     /// Tells connected consoles that the server is stopping (and how many
     /// requests are still running). Call again while draining to update the count.
     pub fn draining(&self) {
         *self.draining.lock().unwrap() = true;
+        self.svc
+            .events
+            .publish(Topic::Service, self.service_status());
+    }
+
+    /// Sends the current [`ServiceStatus`] (with the endpoint) to every console.
+    pub fn publish_status(&self) {
         self.svc
             .events
             .publish(Topic::Service, self.service_status());
@@ -163,6 +180,24 @@ fn origin_of(url: &str) -> String {
     }
 }
 
+/// The page's origin names the host this request was sent to. A page on a
+/// name rebound to this address passes too, but it has no session cookie for
+/// it and no ticket, so it cannot get past the checks that follow.
+fn same_host(origin: &str, headers: &HeaderMap) -> bool {
+    let Ok(o) = reqwest::Url::parse(origin) else {
+        return false;
+    };
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let authority = match (o.host_str(), o.port()) {
+        (Some(h), Some(p)) => format!("{h}:{p}"),
+        (Some(h), None) => h.to_string(),
+        (None, _) => return false,
+    };
+    matches!(o.scheme(), "http" | "https") && authority.eq_ignore_ascii_case(host.trim())
+}
+
 pub fn ticket_routes() -> Router<AppState> {
     Router::new().route("/api/console/ticket", post(ticket))
 }
@@ -222,10 +257,12 @@ async fn upgrade(
     ws: WebSocketUpgrade,
 ) -> Response {
     // A browser always sends Origin; a page on another site must not ride the
-    // admin's credentials into this socket.
+    // admin's credentials into this socket. The page is either at
+    // `server.baseUrl` or at the very address this request went to (the
+    // console opened by IP or another name, or `baseUrl` just changed).
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
     if let Some(origin) = origin {
-        if origin_of(origin) != st.console.origin {
+        if origin_of(origin) != st.console.origin() && !same_host(origin, &headers) {
             return plain(StatusCode::FORBIDDEN, "origin not allowed");
         }
     }
@@ -300,5 +337,26 @@ mod tests {
             origin_of("http://evil.example"),
             origin_of("http://localhost:8081")
         );
+    }
+
+    #[test]
+    fn same_host_origins() {
+        let host = |h: &str| {
+            let mut m = HeaderMap::new();
+            m.insert(header::HOST, h.parse().unwrap());
+            m
+        };
+        assert!(same_host(
+            "http://192.0.2.7:18082",
+            &host("192.0.2.7:18082")
+        ));
+        assert!(same_host(
+            "http://Repo.Example.com",
+            &host("repo.example.com")
+        ));
+        assert!(!same_host("http://evil.example", &host("localhost:8081")));
+        assert!(!same_host("http://localhost:8082", &host("localhost:8081")));
+        assert!(!same_host("null", &host("localhost:8081")));
+        assert!(!same_host("http://localhost:8081", &HeaderMap::new()));
     }
 }

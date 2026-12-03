@@ -10,6 +10,9 @@ use goatgan_server::events::Outcome;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+json";
@@ -185,7 +188,6 @@ async fn setup() -> Env {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
-security: {{ firstAdmin: generate }}
 network: {{ mode: online }}
 repositories:
   - {{ name: docker-hosted, format: docker, kind: hosted }}
@@ -202,7 +204,10 @@ repositories:
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
     let svc = goatgan_server::build(&cfg).await.unwrap();
-    let password = std::fs::read_to_string(dir.path().join("admin.password")).unwrap();
+    goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
+        .await
+        .unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     let basic = |u: &str, p: &str| {
         format!(
             "Basic {}",
@@ -1112,10 +1117,7 @@ impl Env {
     }
 
     fn password(&self) -> String {
-        std::fs::read_to_string(self.dir.path().join("admin.password"))
-            .unwrap()
-            .trim()
-            .to_string()
+        ADMIN_PASSWORD.to_string()
     }
 
     async fn push_as(&self, auth: &str, name: &str, reference: &str, data: &[u8]) -> Resp {

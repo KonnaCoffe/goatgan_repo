@@ -41,10 +41,7 @@ fn linux_default_config_matches_service_install() {
 #[test]
 fn linux_unit_matches_service_install() {
     let cfg: Config = serde_yaml::from_str(&linux_config()).unwrap();
-    let unit = systemd::packaged_unit_file(
-        host::listen_port(&cfg.server.listen),
-        cfg.server.shutdown_timeout,
-    );
+    let unit = systemd::packaged_unit_file(cfg.server.shutdown_timeout);
     assert_eq!(
         systemd::config_from_unit(&unit).unwrap(),
         PathBuf::from("/etc/goatgan/goatgan.yaml")
@@ -66,34 +63,6 @@ fn windows_default_config_matches_service_install() {
     assert_eq!(cfg.data.dir, dir.path().join("data"));
 }
 
-/// SID of the virtual account `NT SERVICE\<name>`: S-1-5-80 followed by the
-/// SHA-1 of the upper-case name in UTF-16LE, read as five little-endian u32s.
-fn service_sid(name: &str) -> String {
-    use sha1::{Digest, Sha1};
-    let utf16: Vec<u8> = name
-        .to_uppercase()
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    let hash = Sha1::digest(&utf16);
-    let parts: Vec<String> = hash
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|c| u32::from_le_bytes(*c).to_string())
-        .collect();
-    format!("S-1-5-80-{}", parts.join("-"))
-}
-
-#[test]
-fn service_sid_of_a_known_service() {
-    // Published SID of NT SERVICE\TrustedInstaller.
-    assert_eq!(
-        service_sid("TrustedInstaller"),
-        "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
-    );
-}
-
 /// `wix/main.wxs` repeats what `windows::install` sets through the SCM API.
 #[test]
 fn msi_service_matches_service_install() {
@@ -103,7 +72,7 @@ fn msi_service_matches_service_install() {
         format!("Name='{}'", host::WINDOWS_SERVICE_NAME),
         format!("DisplayName='{}'", host::DISPLAY_NAME),
         format!("Description='{}'", host::DESCRIPTION),
-        "Account='NT SERVICE\\Goatgan'".to_string(),
+        "Account='LocalSystem'".to_string(),
         "Start='auto'".to_string(),
         "DelayedAutoStart='yes'".to_string(),
         "FailureActionsWhen='failedToStopOrReturnedError'".to_string(),
@@ -121,13 +90,14 @@ fn msi_service_matches_service_install() {
         "<RegistryValue Name='EventMessageFile' Type='expandable' Value='[#GoatganExe]' />"
             .to_string(),
         "<RegistryValue Name='TypesSupported' Type='integer' Value='7' />".to_string(),
+        // Same grants as the icacls call: SYSTEM and Administrators full, nobody else.
+        "Sddl='D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'".to_string(),
+        // Uninstall removes the firewall rule the console or `service install` added.
+        format!(
+            "advfirewall firewall delete rule name={}",
+            host::firewall::RULE_NAME
+        ),
     ];
-    // Same grants as the icacls call: SYSTEM and Administrators full, the service modify.
-    let sddl = format!(
-        "Sddl='D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;{})'",
-        service_sid(host::WINDOWS_SERVICE_NAME)
-    );
-    let expect = expect.into_iter().chain([sddl]).collect::<Vec<_>>();
     for e in &expect {
         assert!(wxs.contains(e.as_str()), "wix/main.wxs lacks {e}");
     }

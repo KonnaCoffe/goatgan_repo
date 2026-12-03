@@ -10,6 +10,9 @@ use goatgan_storage::{sha256_hex, BlobStore, S3Store};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 const POM: &str = "<project><groupId>com.acme</groupId><artifactId>lib</artifactId><version>1.0</version></project>";
 
 #[tokio::test]
@@ -27,7 +30,6 @@ async fn maven_on_s3() {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
-security: {{ firstAdmin: generate }}
 network: {{ mode: offline }}
 storage:
   type: s3
@@ -51,7 +53,10 @@ repositories:
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
     assert_eq!(cfg.storage.kind, StorageType::S3);
     let svc = goatgan_server::build(&cfg).await.unwrap();
-    let password = std::fs::read_to_string(dir.path().join("admin.password")).unwrap();
+    goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
+        .await
+        .unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     let admin = format!(
         "Basic {}",
         base64::engine::general_purpose::STANDARD.encode(format!("admin:{}", password.trim()))

@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n>Goatgan Repo 콘솔</title>
 <link rel="preload" href="fonts/PretendardVariable-1.3.9.woff2" as="font" type="font/woff2" crossorigin>
+<script src="theme.js"></script>
 <link rel="stylesheet" href="console.css">
 <script src="../i18n/i18n.js" defer></script>
 <script src="console.js" defer></script>
@@ -40,7 +41,7 @@
     <ul class="hero-formats"><li>Maven</li><li>npm</li><li>NuGet</li><li>Docker</li><li>Cargo</li><li>Raw</li></ul>
   </section>
   <form class="login" id="loginForm" novalidate>
-    <div class="ws"><img class="logo" src="brand/mark-white.png" alt=""><span class="ws-name">Goatgan Repo</span><span id="loginLang"></span></div>
+    <div class="ws"><img class="logo" src="brand/mark-white.png" alt=""><span class="ws-name">Goatgan Repo</span><span class="ws-pick"><span id="loginTheme"></span><span id="loginLang"></span></span></div>
     <h1 data-i18n>관리 콘솔 로그인</h1>
     <div class="msg" id="loginMsg" role="alert" hidden></div>
     <label class="f"><span data-i18n>아이디</span><input class="in" id="loginUser" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
@@ -48,16 +49,23 @@
     <button type="submit" class="btn primary" id="loginBtn" data-i18n>로그인</button>
   </form>
   <form class="login setup" id="setupForm" novalidate hidden>
-    <div class="ws"><img class="logo" src="brand/mark-white.png" alt=""><span class="ws-name">Goatgan Repo</span><span id="setupLang"></span></div>
+    <div class="ws"><img class="logo" src="brand/mark-white.png" alt=""><span class="ws-name">Goatgan Repo</span><span class="ws-pick"><span id="setupTheme"></span><span id="setupLang"></span></span></div>
     <h1 data-i18n>첫 관리자 만들기</h1>
     <p class="lead" data-i18n>아직 사용자가 없어요. 여기서 만드는 계정이 이 서버의 관리자가 돼요.</p>
     <div class="msg" id="setupMsg" role="alert" hidden></div>
-    <label class="f"><span data-i18n>설정 코드</span><input class="in mono" id="setupCode" name="setupCode" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required>
-      <small class="hint" data-i18n>서버가 처음 켜질 때 데이터 폴더의 setup.code 파일과 시작 로그에 남긴 코드예요.</small></label>
+    <label class="f" id="setupCodeRow"><span data-i18n>설정 코드</span><input class="in mono" id="setupCode" name="setupCode" autocomplete="one-time-code" autocapitalize="off" spellcheck="false">
+      <small class="hint" data-i18n>다른 PC에서 열면 필요해요. 서버가 처음 켜질 때 데이터 폴더의 setup.code 파일과 시작 로그에 남긴 코드예요. 서버 PC에서 열거나 goatgan setup을 쓰면 필요 없어요.</small></label>
     <label class="f"><span data-i18n>아이디</span><input class="in" id="setupUser" name="username" value="admin" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
     <label class="f"><span data-i18n>비밀번호</span><input class="in" id="setupPw" name="password" type="password" autocomplete="new-password" required>
       <small class="hint" id="setupRules"></small></label>
     <label class="f"><span data-i18n>비밀번호 확인</span><input class="in" id="setupPw2" name="repeat" type="password" autocomplete="new-password" required></label>
+    <details class="setup-ep">
+      <summary data-i18n>서버 주소와 포트 (나중에 설정에서 바꿀 수 있어요)</summary>
+      <label class="f"><span data-i18n>서버 주소 (baseUrl)</span><input class="in mono" id="setupBase" name="baseUrl" autocapitalize="off" spellcheck="false" placeholder="https://repo.example.com">
+        <small class="hint" data-i18n>클라이언트가 이 서버를 부르는 주소예요. 비우면 http://localhost:포트예요.</small></label>
+      <label class="f"><span data-i18n>듣는 주소 (listen)</span><input class="in mono" id="setupListen" name="listen" autocapitalize="off" spellcheck="false">
+        <small class="hint" data-i18n>:8081처럼 포트만 적거나 127.0.0.1:8081처럼 IP와 포트를 적어요.</small></label>
+    </details>
     <button type="submit" class="btn primary" id="setupBtn" data-i18n>관리자 만들고 시작하기</button>
   </form>
  </div>
@@ -78,7 +86,7 @@
     <a href="#/audit" data-nav="audit"><svg class="i"><use href="#i-list"/></svg><span data-i18n>감사 기록</span></a>
     <div class="grp" data-i18n>서버</div>
     <a href="#/settings" data-nav="settings"><svg class="i"><use href="#i-gear"/></svg><span data-i18n>네트워크와 설정</span></a>
-    <div class="foot"><span class="st" id="footNet" style="--c:var(--idle)" data-i18n>외부망 확인 전</span><span class="st" id="footConn" style="--c:var(--idle)" data-i18n>연결하는 중</span><span class="lang-row"><span id="navLang"></span></span><span class="me"><span class="av" id="footAv"></span><span id="footUser"></span><button type="button" class="btn ghost" id="logoutBtn" data-i18n>로그아웃</button></span></div>
+    <div class="foot"><span class="st" id="footNet" style="--c:var(--idle)" data-i18n>외부망 확인 전</span><span class="st" id="footConn" style="--c:var(--idle)" data-i18n>연결하는 중</span><span class="lang-row"><span id="navTheme"></span><span id="navLang"></span></span><span class="me"><span class="av" id="footAv"></span><span id="footUser"></span><button type="button" class="btn ghost" id="logoutBtn" data-i18n>로그아웃</button></span></div>
   </aside>
   <div class="scrim" id="scrim"></div>
   <main id="main" aria-live="off"></main>

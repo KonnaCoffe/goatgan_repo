@@ -7,6 +7,9 @@ use goatgan_server::config::Config;
 use goatgan_server::host::{self, Supervisor};
 use tokio_util::sync::CancellationToken;
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 #[derive(Default)]
 struct Recorder {
     events: Mutex<Vec<String>>,
@@ -26,7 +29,7 @@ impl Supervisor for Recorder {
 fn config(dir: &std::path::Path, shutdown: &str) -> Config {
     let yaml = format!(
         "server: {{ listen: \"127.0.0.1:0\", shutdownTimeout: {shutdown} }}\n\
-         data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\n\
+         data: {{ dir: '{}' }}\n\
          network: {{ mode: offline }}\n\
          repositories:\n  - {{ name: files, format: raw, kind: hosted }}\n",
         dir.display()
@@ -76,6 +79,16 @@ fn slow_upload(
 async fn stop_waits_for_in_flight_upload() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = config(dir.path(), "10s");
+    {
+        // The administrator these tests sign in as.
+        let seed = goatgan_server::build(&cfg).await.unwrap();
+        if seed.db.count_users().await.unwrap() == 0 {
+            goatgan_server::account::setup::create_admin(&seed, "admin", ADMIN_PASSWORD)
+                .await
+                .unwrap();
+        }
+        seed.db.close().await;
+    }
     let rec = Arc::new(Recorder::default());
     let token = CancellationToken::new();
     let server = {
@@ -83,7 +96,7 @@ async fn stop_waits_for_in_flight_upload() {
         tokio::spawn(async move { host::serve(&cfg, token, rec.as_ref()).await })
     };
     let addr = wait_ready(&rec).await;
-    let password = std::fs::read_to_string(dir.path().join("admin.password")).unwrap();
+    let password = ADMIN_PASSWORD.to_string();
 
     let (tx, upload) = slow_upload(&addr, password.trim());
     tx.send("first half, ").await.unwrap();
@@ -119,6 +132,16 @@ async fn stop_waits_for_in_flight_upload() {
 async fn drain_gives_up_after_the_timeout() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = config(dir.path(), "500ms");
+    {
+        // The administrator these tests sign in as.
+        let seed = goatgan_server::build(&cfg).await.unwrap();
+        if seed.db.count_users().await.unwrap() == 0 {
+            goatgan_server::account::setup::create_admin(&seed, "admin", ADMIN_PASSWORD)
+                .await
+                .unwrap();
+        }
+        seed.db.close().await;
+    }
     let rec = Arc::new(Recorder::default());
     let token = CancellationToken::new();
     let server = {
@@ -126,7 +149,7 @@ async fn drain_gives_up_after_the_timeout() {
         tokio::spawn(async move { host::serve(&cfg, token, rec.as_ref()).await })
     };
     let addr = wait_ready(&rec).await;
-    let password = std::fs::read_to_string(dir.path().join("admin.password")).unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     let (tx, upload) = slow_upload(&addr, password.trim());
     tx.send("never finished").await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;

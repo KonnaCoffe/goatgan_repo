@@ -98,7 +98,7 @@ Check '/health on :8081' (Wait-Until { (Health 8081) -eq 'ok' } 30) (Health 8081
 $qc = sc.exe qc Goatgan | Out-String
 Log $qc.TrimEnd()
 Check 'start type delayed auto' ($qc -match 'AUTO_START\s+\(DELAYED\)')
-Check 'service account' ($qc -match 'NT SERVICE\\Goatgan')
+Check 'service account LocalSystem' ($qc -match 'SERVICE_START_NAME\s*:\s*LocalSystem')
 $qf = sc.exe qfailure Goatgan | Out-String
 Log $qf.TrimEnd()
 # SERVICE_FAILURE_ACTIONS as stored by the SCM: reset period at 0, action count
@@ -112,13 +112,13 @@ Check 'preshutdown timeout 45000 ms' ($pre -eq 45000) "$pre"
 $acl = Get-Acl $base
 Log ("icacls " + (icacls $base | Out-String).TrimEnd())
 $sids = @($acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)
-$allowed = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-2895655817-2569637246-3997756895-2969527587-1852112680')
+$allowed = @('S-1-5-18', 'S-1-5-32-544')
 Check 'ACL protected' $acl.AreAccessRulesProtected
-Check 'ACL only SYSTEM, Administrators, NT SERVICE\Goatgan' ((@($sids | Where-Object { $allowed -notcontains $_ }).Count -eq 0) -and $sids.Count -eq 3) ($sids -join ', ')
+Check 'ACL only SYSTEM, Administrators' ((@($sids | Where-Object { $allowed -notcontains $_ }).Count -eq 0) -and $sids.Count -eq 2) ($sids -join ', ')
 foreach ($p in @($yaml, (Join-Path $base 'data'))) {
     Wait-Until { Test-Path $p } 10 | Out-Null
     $s = @((Get-Acl $p).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)
-    Check "inherited ACL only SYSTEM, Administrators, NT SERVICE\Goatgan: $p" ((@($s | Where-Object { $allowed -notcontains $_ }).Count -eq 0) -and $s.Count -eq 3) ($s -join ', ')
+    Check "inherited ACL only SYSTEM, Administrators: $p" ((@($s | Where-Object { $allowed -notcontains $_ }).Count -eq 0) -and $s.Count -eq 2) ($s -join ', ')
 }
 $src = Get-ItemProperty $sourceKey -ErrorAction SilentlyContinue
 Check 'event source registered' ($null -ne $src -and $src.EventMessageFile -eq $exe -and $src.TypesSupported -eq 7) "$($src.EventMessageFile)"

@@ -172,10 +172,10 @@ impl Service {
         // Credentials go only to an https realm or back to the upstream host itself.
         let send_creds = !up.username.is_empty()
             && (url.scheme() == "https" || url.host_str() == upstream.host_str());
-        let mut req = self.http.get(url).header(
-            "User-Agent",
-            concat!("goatgan/", env!("CARGO_PKG_VERSION")),
-        );
+        let mut req = self
+            .http
+            .get(url)
+            .header("User-Agent", concat!("goatgan/", env!("CARGO_PKG_VERSION")));
         if send_creds {
             req = req.basic_auth(&up.username, Some(&up.password));
         }

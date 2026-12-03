@@ -12,6 +12,9 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 /// Every fine-grained scope. `read`, `write` and these make up `admin`.
 const ALL: [&str; 11] = [
     "read",
@@ -58,12 +61,15 @@ fn login(user: &str) -> String {
 async fn setup() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let yaml = format!(
-        "data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\nnetwork: {{ mode: offline }}\nrepositories: []\n",
+        "data: {{ dir: '{}' }}\nnetwork: {{ mode: offline }}\nrepositories: []\n",
         dir.path().display()
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
     let svc = goatgan_server::build(&cfg).await.unwrap();
-    let password = std::fs::read_to_string(dir.path().join("admin.password")).unwrap();
+    goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
+        .await
+        .unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     let app = goatgan_server::http::router(goatgan_server::http::AppState::new(svc.clone(), &cfg));
     let mut e = Env {
         app,
@@ -414,6 +420,38 @@ fn routes() -> Vec<Route> {
             "/api/admin/network",
             "/api/admin/network",
             || json!({ "mode": "offline" }),
+            [["system:edit"]],
+            SYSTEM
+        ),
+        route!(
+            "GET",
+            "/api/admin/server/endpoint",
+            "/api/admin/server/endpoint",
+            none,
+            [["system:read"]],
+            SYSTEM
+        ),
+        route!(
+            "PUT",
+            "/api/admin/server/endpoint",
+            "/api/admin/server/endpoint",
+            || json!({ "baseUrl": "https://repo.example.com" }),
+            [["system:edit"]],
+            SYSTEM
+        ),
+        route!(
+            "GET",
+            "/api/admin/server/firewall",
+            "/api/admin/server/firewall",
+            none,
+            [["system:read"]],
+            SYSTEM
+        ),
+        route!(
+            "PUT",
+            "/api/admin/server/firewall",
+            "/api/admin/server/firewall",
+            || json!({ "allow": false }),
             [["system:edit"]],
             SYSTEM
         ),

@@ -231,7 +231,7 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 
 | 주제 | 성격 | snapshot `data` | event `data` |
 |---|---|---|---|
-| `service` | 상태, 최신값만 의미 | `{ state, startedAt, inflight }` (`running`/`draining`) | 같은 모양 |
+| `service` | 상태, 최신값만 의미 | `{ state, startedAt, inflight, endpoint }` (`running`/`draining`, `endpoint`는 `GET /api/admin/server/endpoint`와 같은 모양) | 같은 모양 |
 | `network` | 상태 | `network::Status` 그대로 (`mode`, `offline`, `lastProbe`, `lastError`) | 같은 모양 |
 | `repos` | 상태 | `[{ name, format, kind, createdAt, active, settings, stats, cache }]` | `{ op: "stats", items: [{ name, stats, cache }], total }` 2초마다(`total`은 요청마다 한 번 센 합계), `{ op: "upsert", repo }`(만들기, 바꾸기, 비활성화와 활성화, 파일 삭제, 네거티브 캐시 비우기, 반입이 끝날 때), `{ op: "delete", name }` |
 | `requests` | 흐름, 손실 허용 | `{ recent: [...최근 200개], total }` | `{ at, repo, via?, method, path, outcome, status, ms, bytes }` 또는 `{ dropped: n }` |
@@ -268,6 +268,9 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 |---|---|---|---|
 | `network.setMode` | `{ mode }` | `network::Status` | REST `PUT /api/admin/network`와 같은 코드 경로 |
 | `network.probe` | `{}` | `network::Status` | 자동 모드에서 바로 한 번 확인 |
+| `server.setEndpoint` | `{ listen?, baseUrl? }` | `endpoint::Current` | 듣는 주소와 서버 주소를 바꿔요([architecture.md](architecture.md) 8.2). `null`이나 설정 파일과 같은 값은 설정 파일 값으로 되돌려요. 새 `listen`을 열지 못하면 `bad_request`이고 아무것도 바뀌지 않아요. 성공하면 `service` 주제로 새 `endpoint`를 보내요. REST `PUT /api/admin/server/endpoint`와 같은 코드 경로 |
+| `server.firewall` | `{}` | `firewall::Status` | `{ firewall, scope, port, allowed, canChange, note }`. OS 방화벽이 다른 PC의 접속을 허용하는지 확인해요(8.2 "방화벽"). REST `GET /api/admin/server/firewall` |
+| `server.setFirewall` | `{ allow }` | `firewall::Status` | 규칙을 더하거나 지워요. 권한이 없거나 다룰 방화벽이 없으면 `bad_request`. REST `PUT /api/admin/server/firewall` |
 | `repo.create` | `{ name, format, kind, settings }` | `{ name }` | 이름 규칙, 중복(`conflict`), proxy 주소, group 멤버 형식, 룰 덮어쓰기를 확인해요 |
 | `repo.update` | `{ name, settings, clearSecret? }` | `{}` | 이름, 형식, 종류는 바꿀 수 없어요. 원격 비밀번호를 비워 보내면 기존 값을 유지해요. 공개 범위는 `settings.visibility`(`public`, `hidden`, `private`)나 `anonymousRead`로 보내요. 둘이 어긋나면 `bad_request`. 비활성 상태는 바꾸지 않아요 |
 | `repo.setActive` | `{ name, active }` | `{}` | 저장소를 비활성화하거나 다시 켜요. 비활성 저장소는 모든 요청을 거절하고 group에서도 읽지 않아요. 이미 그 상태면 아무 일도 안 해요. 없으면 `not_found` |
@@ -421,6 +424,7 @@ goatgan-server/console/   index.html, console.css, console.js, 글꼴
 | `POST /api/admin/uploads`, `POST /api/admin/repos/{name}/upload/maven` | `src/admin_api.rs`, `src/uploads.rs` |
 | 명령 `bundle.*`, `/api/admin/bundles…` | `src/bundle/`, `src/ops/bundles.rs`. 서버가 꺼져 있을 때는 `goatgan bundle export\|import` |
 | 명령 `cleanup.preview`, `cleanup.run`, `gc.run`, `blobs.verify`, `/api/admin/repos/{name}/cleanup`, `/api/admin/gc` | `src/ops/cleanup.rs`, `src/cleanup_api.rs` |
+| 명령 `server.*`, `/api/admin/server/endpoint`, `/api/admin/server/firewall` | `src/ops/server.rs`, `src/server_api.rs`, `src/endpoint.rs`, `src/host/firewall.rs` |
 | 명령 `rules.reload`, `POST /api/admin/rules/reload`, Unix SIGHUP | `src/ops/rules.rs`. 성공하면 `repos`의 `upsert`와 감사 `rules.reload`를 보내요 |
 | 명령 `audit.query`, `GET /api/admin/audit`의 거르기 (7.1절) | `src/ops/audit.rs`, `Db::audit_page`, 색인 `audit_log_username_id`(`migrations/0001_init.sql`) |
 | OpenAPI 문서 `GET /api/openapi.json` (5.5절) | `src/openapi.rs`(utoipa), 검사는 `tests/openapi.rs` |

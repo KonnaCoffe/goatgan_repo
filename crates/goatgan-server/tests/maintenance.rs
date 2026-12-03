@@ -14,6 +14,9 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 #[derive(Default)]
 struct Ready(Mutex<Option<String>>);
 impl Supervisor for Ready {
@@ -37,7 +40,7 @@ async fn start(extra: &str, repos: &str) -> Server {
     let data = dir.path().join("data");
     let yaml = format!(
         "server: {{ listen: \"127.0.0.1:0\", shutdownTimeout: 5s }}\n\
-         data: {{ dir: '{}' }}\nsecurity: {{ firstAdmin: generate }}\n\
+         data: {{ dir: '{}' }}\n\
          network: {{ mode: online, probeUrl: \"\" }}\n\
          {extra}\n\
          repositories:\n{repos}",
@@ -46,6 +49,16 @@ async fn start(extra: &str, repos: &str) -> Server {
     let path = dir.path().join("goatgan.yaml");
     std::fs::write(&path, yaml).unwrap();
     let cfg = Config::load(Some(&path)).unwrap();
+    {
+        // The administrator these tests sign in as.
+        let seed = goatgan_server::build(&cfg).await.unwrap();
+        if seed.db.count_users().await.unwrap() == 0 {
+            goatgan_server::account::setup::create_admin(&seed, "admin", ADMIN_PASSWORD)
+                .await
+                .unwrap();
+        }
+        seed.db.close().await;
+    }
     let ready = Arc::new(Ready::default());
     let stop = CancellationToken::new();
     let task = {
@@ -59,7 +72,7 @@ async fn start(extra: &str, repos: &str) -> Server {
         assert!(!task.is_finished(), "server did not start");
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    let password = std::fs::read_to_string(data.join("admin.password")).unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     let made = reqwest::Client::new()
         .post(format!("http://{addr}/api/admin/tokens"))
         .basic_auth("admin", Some(password.trim()))

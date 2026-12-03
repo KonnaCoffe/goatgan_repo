@@ -10,6 +10,9 @@ use goatgan_server::config::Config;
 use goatgan_server::events::Outcome;
 use serde_json::Value;
 
+/// The administrator every test server starts with.
+const ADMIN_PASSWORD: &str = "Admin-password-1";
+
 fn nupkg(id: &str, version: &str, deps: &str, dll: &[u8]) -> Vec<u8> {
     let mut buf = std::io::Cursor::new(Vec::new());
     let mut zw = zip::ZipWriter::new(&mut buf);
@@ -74,7 +77,6 @@ async fn setup() -> Env {
     let yaml = format!(
         r#"
 data: {{ dir: '{data}' }}
-security: {{ firstAdmin: generate }}
 network: {{ mode: online }}
 repositories:
   - {{ name: nuget-org, format: nuget, kind: proxy, proxy: {{ url: "{up}" }} }}
@@ -89,7 +91,10 @@ repositories:
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
     let svc = goatgan_server::build(&cfg).await.unwrap();
-    let password = std::fs::read_to_string(dir.path().join("admin.password")).unwrap();
+    goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
+        .await
+        .unwrap();
+    let password = ADMIN_PASSWORD.to_string();
     let admin = format!(
         "Basic {}",
         base64::engine::general_purpose::STANDARD.encode(format!("admin:{}", password.trim()))

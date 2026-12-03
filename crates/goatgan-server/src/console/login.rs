@@ -181,7 +181,7 @@ async fn login(State(st): State<AppState>, req: Request) -> Response {
         cookie(
             &id,
             auth::SESSION_TTL,
-            is_https(st.console.https, &parts.headers),
+            is_https(st.console.https(), &parts.headers),
         ),
     );
     resp
@@ -231,7 +231,7 @@ async fn logout(State(st): State<AppState>, headers: HeaderMap) -> Response {
     let mut r = StatusCode::NO_CONTENT.into_response();
     r.headers_mut().insert(
         header::SET_COOKIE,
-        cookie("", 0, is_https(st.console.https, &headers)),
+        cookie("", 0, is_https(st.console.https(), &headers)),
     );
     r
 }

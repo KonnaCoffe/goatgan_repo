@@ -1,6 +1,6 @@
 #!/bin/sh
-# goatgan postrm. The data directory /var/lib/goatgan and the goatgan user are
-# kept even on purge: they hold the repository contents.
+# goatgan postrm. The data directory /var/lib/goatgan is kept even on purge:
+# it holds the repository contents.
 set -e
 
 #DEBHELPER#

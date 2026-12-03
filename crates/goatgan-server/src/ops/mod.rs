@@ -12,6 +12,7 @@ pub mod imports;
 pub mod repo_active;
 pub mod repos;
 pub mod rules;
+pub mod server;
 pub mod users;
 
 use axum::http::StatusCode;
