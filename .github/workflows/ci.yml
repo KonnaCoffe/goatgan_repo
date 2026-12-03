@@ -12,6 +12,9 @@ jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Hosted macOS runners are sometimes not available for a long time; a macOS
+    # failure is reported but does not fail the run.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:

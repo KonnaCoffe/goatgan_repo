@@ -1407,7 +1407,11 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
 | linux | ubuntu-latest | glibc 2.28 대상 바이너리, `.deb`, `.rpm`, `tar.gz`. Rocky Linux 8과 Debian 10 컨테이너에서 `--version`을 실행해 봐요 |
 | windows | windows-latest | WiX 3.14.1 바이너리 zip으로 `.msi`, 그리고 `zip` |
 | macos | macos-latest | `aarch64`·`x86_64` 빌드를 `lipo`로 합친 유니버설 바이너리 `tar.gz` |
-| publish | ubuntu-latest | `SHA256SUMS`를 만들고 `gh release upload --clobber`로 올려요 |
+| updates | ubuntu-latest | 플랫폼마다 서명한 업데이트 패키지 `.update`(14.2) |
+| publish | ubuntu-latest | `SHA256SUMS`를 만들어 서명(`SHA256SUMS.sig`)하고 `gh release upload --clobber`로 올려요 |
+
+* linux와 windows가 성공하면 게시해요. macos가 실패하면(호스팅 macOS 러너를 오래 받지 못하는 때가 있어요) macOS 파일만 빠진
+  채로 게시하고 경고를 남겨요. 나중에 같은 태그로 "Run workflow"를 돌리면 모든 파일과 `SHA256SUMS`를 다시 만들어 바꿔요.
 
 **Windows MSI 동작**
 
@@ -1891,6 +1895,9 @@ macOS(`macos-latest`)에서 다음을 돌려요.
 
 * `cargo clippy --workspace --all-targets -- -D warnings`
 * `cargo test --workspace`
+
+macOS 작업은 결과를 보고하지만 실패해도 실행 전체를 실패시키지 않아요(`continue-on-error`). 호스팅 macOS 러너를 오래 받지
+못하는 때가 있어서예요.
 
 CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 
