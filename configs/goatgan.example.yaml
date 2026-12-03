@@ -1,0 +1,69 @@
+server:
+  listen: ":8081"
+  baseUrl: "http://localhost:8081"   # external URL when behind a reverse proxy; npm web login needs it
+  # trustedProxies:     # reverse proxies whose X-Forwarded-For is believed (addresses or CIDR)
+  #   - "10.0.0.5"      # the rightmost entry that is not listed here is the client
+  #   - "172.16.0.0/12" # default: none, so a forged header changes nothing
+data:
+  dir: "./data"
+storage:
+  type: local           # local (data.dir/blobs) | s3
+  fsync: batch          # batch | always | never (local only)
+  # s3:                 # used when type: s3. The database and spool files stay in data.dir.
+  #   endpoint: "http://minio.internal:9000"   # empty: AWS S3
+  #   bucket: goatgan
+  #   region: us-east-1                        # empty: AWS_REGION, else us-east-1
+  #   prefix: blobs
+  #   pathStyle: true                          # default: true with endpoint, false on AWS
+  #   accessKeyId: goatgan                       # empty: AWS_ACCESS_KEY_ID
+  #   secretAccessKey: "..."                   # empty: AWS_SECRET_ACCESS_KEY
+network:
+  mode: auto            # online | offline | auto
+  probeUrl: "https://repo1.maven.org/maven2/"
+  probeInterval: 60s
+formats:
+  extraDir: "./formats.d"   # user-defined rule sets
+i18n:
+  extraDir: "./i18n.d"      # extra language packs (*.json) for the web pages, read at startup
+# maintenance:          # docs/architecture.md 10
+#   accessFlush: 30s    # how often download times are written in one batch
+#   gc: { every: 24h, minAge: 1h, spoolMaxAge: 24h }   # every empty: GC only by hand
+# metrics:
+#   anonymous: false    # true: GET /metrics without credentials
+# security:             # docs/architecture.md 4
+#   passwordRules:      # checked wherever a password is set; existing passwords keep working
+#     minLength: 8      # characters
+#     requireUppercase: false
+#     requireLowercase: false
+#     requireNumber: false
+#     requireSymbol: false   # ASCII punctuation
+#   webSetup: false     # true: no admin.password; whoever first opens /setup while there is no
+#                       # user becomes the administrator (GOATGAN_ADMIN_PASSWORD, if set, wins)
+# Password reset mail needs `email` and server.baseUrl. Leave `email` out without an SMTP
+# server: admins then reset passwords themselves.
+# email:
+#   host: smtp.example.com
+#   port: 587                   # default: 587 (starttls), 465 (tls), 25 (none)
+#   encryption: starttls        # starttls | tls | none
+#   username: goatgan             # empty: no authentication
+#   password: "..."
+#   from: "Goatgan Repo <goatgan@example.com>"
+#   replyTo: ""
+repositories:           # created on first start only if absent
+  - { name: maven-central,   format: maven2, kind: proxy, anonymousRead: true, proxy: { url: "https://repo1.maven.org/maven2/" } }
+    # cleanup: { unusedDays: 180, maxSize: 200G, every: 24h }   # proxies; hosted take keepSnapshots
+  - { name: maven-releases,  format: maven2, kind: hosted }
+  - { name: maven-snapshots, format: maven2, kind: hosted }
+  - name: maven-public
+    format: maven2
+    kind: group
+    anonymousRead: true
+    group: { members: [maven-releases, maven-snapshots, maven-central] }
+  - { name: npmjs,      format: npm, kind: proxy, anonymousRead: true, proxy: { url: "https://registry.npmjs.org/" } }
+  - { name: npm-hosted, format: npm, kind: hosted }
+  - name: npm-public
+    format: npm
+    kind: group
+    anonymousRead: true
+    group: { members: [npm-hosted, npmjs] }
+  - { name: files, format: raw, kind: hosted }

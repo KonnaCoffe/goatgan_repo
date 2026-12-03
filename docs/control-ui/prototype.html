@@ -1,0 +1,1841 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goatgan Repo 콘솔 프로토타입</title>
+<!-- 프로토타입만 웹 글꼴을 불러요. 실제 콘솔은 글꼴을 바이너리에 넣어요. 망분리 환경에서는 CDN을 못 써요. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+* { box-sizing: border-box; }
+:root {
+  --sans: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, Menlo, monospace;
+  --ink: #1C1C21; --ink-2: #3C3C44; --ink-3: #6B6B76; --ink-4: #8A8A93;
+  --line: #E8E8EC; --line-2: #F2F2F4; --side: #F7F7F8; --hover: #F4F4F6; --sel: #F4F4FE;
+  --accent: #4B4FD6; --accent-2: #EDEBFE;
+  --ok: #1A9E5C; --warn: #C98A12; --bad: #D93636; --idle: #A1A1AA;
+  --hit: #1A9E5C; --fetch: #4B4FD6; --stale: #C98A12; --miss: #A1A1AA; --upload: #0E9AA7; --error: #D93636;
+}
+html, body { margin: 0; height: 100%; }
+body { font: 14px/1.5 var(--sans); color: var(--ink); background: #fff; -webkit-font-smoothing: antialiased; letter-spacing: -0.005em; }
+button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.muted { color: var(--ink-4); }
+.st { display: inline-flex; align-items: center; gap: 6px; }
+.st::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c, var(--ok)); flex: none; }
+svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* 틀 */
+.shell { display: grid; grid-template-columns: 224px minmax(0, 1fr) 400px; height: 100vh; }
+.shell.wide { grid-template-columns: 224px minmax(0, 1fr); }
+.shell.wide #side { display: none; }
+aside.nav { background: var(--side); border-right: 1px solid var(--line); padding: 12px 10px; display: flex; flex-direction: column; gap: 1px; overflow: auto; }
+.ws { display: flex; align-items: center; gap: 8px; padding: 6px 8px 14px; font-weight: 600; }
+.ws .logo { width: 22px; height: 22px; border-radius: 6px; background: var(--ink); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.ws small { margin-left: auto; color: var(--ink-4); font-weight: 400; }
+.find { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 8px; border: 1px solid var(--line); background: #fff; border-radius: 7px; color: var(--ink-4); font-size: 13px; cursor: pointer; width: 100%; text-align: left; }
+.find kbd { margin-left: auto; font: 11px var(--sans); color: var(--ink-4); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+.nav a { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; color: var(--ink-2); font-size: 13.5px; }
+.nav a:hover { background: #EFEFF2; }
+.nav a.on { background: #EBEBEF; color: var(--ink); font-weight: 500; }
+.nav a em { margin-left: auto; font-style: normal; color: var(--ink-4); font-size: 12px; }
+.nav .grp { margin: 16px 8px 4px; font-size: 12px; color: var(--ink-4); }
+.nav .foot { margin-top: auto; padding: 10px 8px 4px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--ink-3); display: grid; gap: 4px; }
+#main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+#main > .scroll { overflow: auto; flex: 1; }
+#side { border-left: 1px solid #EEEEF1; overflow: auto; min-width: 0; }
+
+.banner { display: none; align-items: center; gap: 12px; padding: 8px 20px; background: #FFF7E6; border-bottom: 1px solid #F3E2BD; font-size: 13px; color: #7A5205; }
+.banner.show { display: flex; }
+.banner button { margin-left: auto; }
+
+/* 공통 막대와 목록 */
+.bar { min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 20px; border-bottom: 1px solid #EEEEF1; flex: none; }
+.bar h1 { font-size: 14px; font-weight: 600; margin: 0 8px 0 0; }
+.chip { font-size: 12.5px; padding: 3px 10px; border-radius: 99px; color: var(--ink-3); border: 1px solid var(--line); background: #fff; cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.btn { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; padding: 5px 12px; border-radius: 7px; border: 1px solid var(--line); background: #fff; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--hover); }
+.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn.primary:hover { background: #3F43C4; }
+.btn.danger { color: var(--bad); }
+.btn.danger.solid { background: var(--bad); color: #fff; border-color: var(--bad); }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--ink-3); padding: 4px 8px; }
+.btn.ghost:hover { background: var(--hover); color: var(--ink); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.bar .end { margin-left: auto; display: flex; gap: 8px; }
+.grouph { padding: 14px 20px 6px; font-size: 12.5px; color: var(--ink-4); display: flex; gap: 8px; }
+.row { display: grid; align-items: center; gap: 12px; min-height: 44px; padding: 0 20px; border-bottom: 1px solid var(--line-2); font-size: 13.5px; cursor: pointer; }
+.row:hover { background: #FAFAFB; }
+.row.on { background: var(--sel); box-shadow: inset 2px 0 var(--accent); }
+.row .name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .name small { font-weight: 400; color: var(--ink-4); margin-left: 8px; }
+.row .m { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.repo-row { grid-template-columns: 22px minmax(0, 1fr) 90px 70px 64px 96px; }
+.kind { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 11px; font-weight: 600; }
+.k-hosted { background: var(--accent-2); color: var(--accent); }
+.k-proxy { background: #E3F4EC; color: #137A48; }
+.k-group { background: #FCEFD9; color: #9A6608; }
+.empty { padding: 48px 20px; text-align: center; color: var(--ink-4); }
+.empty b { display: block; color: var(--ink-2); font-weight: 500; margin-bottom: 4px; }
+
+/* 옆 패널 */
+.p-top { padding: 16px 20px 0; }
+.crumbs { font-size: 12.5px; color: var(--ink-4); }
+.p-top h2 { margin: 4px 0 2px; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; word-break: break-all; }
+.url { display: flex; align-items: center; gap: 4px; color: var(--ink-3); }
+.tabs { display: flex; gap: 2px; padding: 12px 16px 0; border-bottom: 1px solid #EEEEF1; overflow-x: auto; }
+.tabs a { padding: 6px 8px 9px; font-size: 13px; color: var(--ink-3); white-space: nowrap; }
+.tabs a.on { color: var(--ink); font-weight: 500; box-shadow: inset 0 -2px var(--ink); }
+.sec { padding: 14px 20px; border-bottom: 1px solid var(--line-2); }
+.sec:last-child { border-bottom: 0; }
+.sec h3 { font-size: 12.5px; font-weight: 500; color: var(--ink-4); margin: 0 0 10px; display: flex; align-items: center; }
+.sec h3 .btn { margin-left: auto; }
+.props { display: grid; grid-template-columns: 112px 1fr; row-gap: 10px; font-size: 13px; margin: 0; }
+.props dt { color: var(--ink-4); }
+.props dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 99px; margin: 0 4px 4px 0; background: #fff; }
+.ev { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; font-size: 13px; padding: 5px 0; color: var(--ink-2); }
+.av { width: 20px; height: 20px; border-radius: 50%; background: var(--line); font-size: 10px; display: grid; place-items: center; font-weight: 600; color: var(--ink-3); text-transform: lowercase; }
+.ev time { color: var(--ink-4); font-size: 12px; white-space: nowrap; }
+.note { font-size: 12.5px; color: var(--ink-3); margin: 6px 0 0; }
+
+/* 입력 */
+.f { display: grid; gap: 4px; margin-bottom: 12px; font-size: 13px; }
+.f > span { color: var(--ink-3); }
+.f small { color: var(--ink-4); font-size: 12px; }
+.in, select.in, textarea.in { width: 100%; border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; background: #fff; font-size: 13.5px; }
+.in:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-2); }
+textarea.in { font-family: var(--mono); font-size: 12.5px; min-height: 84px; resize: vertical; }
+.inline { display: flex; gap: 8px; align-items: center; }
+.inline .in { flex: 1; min-width: 0; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; margin-bottom: 10px; cursor: pointer; }
+.check input { accent-color: var(--accent); width: 15px; height: 15px; }
+.seg { display: inline-flex; padding: 2px; background: #F1F1F4; border-radius: 8px; font-size: 13px; }
+.seg button { border: 0; background: transparent; padding: 4px 12px; border-radius: 6px; color: var(--ink-3); cursor: pointer; }
+.seg button[aria-checked="true"], .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.seg button:disabled { cursor: not-allowed; }
+.err { color: var(--bad); font-size: 12.5px; margin: 4px 0 0; }
+.confirm { background: #FFF7F7; border: 1px solid #F4D4D4; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-top: 10px; }
+.confirm.info { background: #F7F7FE; border-color: #DCDDF7; }
+.progress { height: 4px; background: var(--line-2); border-radius: 2px; overflow: hidden; margin-top: 6px; }
+.progress i { display: block; height: 100%; background: var(--accent); transition: width .2s linear; }
+.secret { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #DCDDF7; background: #F7F7FE; border-radius: 8px; }
+.secret code { font-family: var(--mono); font-size: 12px; word-break: break-all; flex: 1; }
+pre.snip { margin: 0; padding: 10px 12px; background: #FAFAFB; border: 1px solid var(--line); border-radius: 8px; font: 12px/1.6 var(--mono); overflow: auto; white-space: pre; }
+.snip-h { display: flex; align-items: center; font-size: 13px; margin: 0 0 6px; }
+.snip-h .btn { margin-left: auto; }
+.members li { display: flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 13.5px; }
+.members { list-style: none; margin: 0 0 8px; padding: 0; counter-reset: m; }
+.members li::before { counter-increment: m; content: counter(m); width: 18px; color: var(--ink-4); font-size: 12px; }
+.members li span { flex: 1; }
+
+/* 파일 */
+.files .fr { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 5px 0; font-size: 13px; border-bottom: 1px solid var(--line-2); }
+.files .fr .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files .fr .nm a { color: var(--ink); }
+.files .fr .nm a:hover { color: var(--accent); }
+.files .fr small { color: var(--ink-4); }
+.files .acts { display: flex; gap: 2px; }
+.files .acts .btn { padding: 2px 6px; font-size: 12px; }
+.path-crumb { font-size: 12.5px; color: var(--ink-4); margin-bottom: 8px; overflow-wrap: anywhere; }
+.path-crumb a { color: var(--ink-3); }
+.path-crumb a:hover { color: var(--accent); }
+
+/* 실시간 요청 */
+table.t { border-collapse: collapse; width: 100%; font-size: 13px; }
+table.t th { position: sticky; top: 0; background: #fff; text-align: left; font-weight: 400; color: var(--ink-4); font-size: 12.5px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+table.t td { padding: 7px 12px; border-bottom: 1px solid var(--line-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.t td.p { font-family: var(--mono); font-size: 12px; max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
+table.t th:first-child, table.t td:first-child { padding-left: 20px; }
+table.t tr.dropped td { color: var(--ink-4); font-style: italic; }
+.via { color: var(--ink-4); }
+.meter { display: grid; grid-template-columns: 90px 1fr 48px; align-items: center; gap: 10px; font-size: 13px; padding: 3px 0; }
+.meter i { display: block; height: 6px; border-radius: 3px; background: var(--c); min-width: 2px; }
+
+/* 대화상자, 명령 창, 알림 */
+dialog { border: 0; padding: 0; border-radius: 12px; box-shadow: 0 0 0 1px rgba(0,0,0,.06), 0 24px 48px -12px rgba(0,0,0,.3); width: 480px; max-width: calc(100vw - 32px); }
+dialog::backdrop { background: rgba(24,24,32,.32); }
+.dlg-h { padding: 16px 20px 4px; font-size: 16px; font-weight: 600; }
+.dlg-b { padding: 12px 20px; }
+.dlg-f { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; }
+#palette { width: 560px; margin-top: 12vh; }
+#palette input { width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 14px 18px; font-size: 15px; outline: none; }
+#palette ul { list-style: none; margin: 0; padding: 6px; max-height: 340px; overflow: auto; }
+#palette li { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 7px; font-size: 14px; cursor: pointer; }
+#palette li small { margin-left: auto; color: var(--ink-4); font-size: 12px; }
+#palette li[aria-selected="true"] { background: var(--hover); }
+.toasts { position: fixed; right: 20px; bottom: 20px; display: grid; gap: 8px; z-index: 50; }
+.toast { background: var(--ink); color: #fff; padding: 9px 14px; border-radius: 8px; font-size: 13.5px; max-width: 380px; box-shadow: 0 8px 24px -8px rgba(0,0,0,.4); }
+.toast.bad { background: var(--bad); }
+
+body.disconnected [data-mut] { opacity: .45; pointer-events: none; }
+
+@media (max-width: 1100px) {
+  .shell { grid-template-columns: 200px minmax(0, 1fr); }
+  #side { position: fixed; right: 0; top: 0; bottom: 0; width: min(400px, 100vw); background: #fff; box-shadow: -12px 0 32px -16px rgba(0,0,0,.3); z-index: 20; }
+  .shell:not(.has-sel) #side { display: none; }
+}
+@media (max-width: 720px) {
+  .shell { grid-template-columns: 1fr; }
+  aside.nav { display: none; }
+  .repo-row { grid-template-columns: 22px minmax(0, 1fr) 64px; }
+  .repo-row > :nth-child(3), .repo-row > :nth-child(4), .repo-row > :nth-child(6) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-box" viewBox="0 0 16 16"><path d="M2.5 4.5 8 2l5.5 2.5v7L8 14l-5.5-2.5z M2.5 4.5 8 7l5.5-2.5 M8 7v7"/></symbol>
+  <symbol id="i-user" viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.8"/><path d="M2.8 13.5c.7-2.5 2.8-3.8 5.2-3.8s4.5 1.3 5.2 3.8"/></symbol>
+  <symbol id="i-key" viewBox="0 0 16 16"><circle cx="5.5" cy="10.5" r="3"/><path d="m7.6 8.4 5.9-5.9 M11 5l1.8 1.8"/></symbol>
+  <symbol id="i-list" viewBox="0 0 16 16"><path d="M5.5 4h8 M5.5 8h8 M5.5 12h8 M2.5 4h.01 M2.5 8h.01 M2.5 12h.01"/></symbol>
+  <symbol id="i-in" viewBox="0 0 16 16"><path d="M8 2.5v8 M4.8 7.5 8 10.7l3.2-3.2 M2.5 12.5v1h11v-1"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h.5"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 16 16"><path d="M1.5 8.5h3l2-5 3 9 2-4h3"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.3 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4z M9 2v3h3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+</svg>
+
+<div class="shell" id="shell">
+  <aside class="nav" aria-label="메뉴">
+    <div class="ws"><span class="logo">K</span><span id="srvName">연결 전</span><small id="srvVer"></small></div>
+    <button type="button" class="find" id="openPalette"><svg class="i"><use href="#i-search"/></svg>찾기<kbd id="kbdHint">⌘K</kbd></button>
+    <a href="#/live" data-nav="live"><svg class="i"><use href="#i-pulse"/></svg>실시간 요청</a>
+    <a href="#/repos" data-nav="repos"><svg class="i"><use href="#i-box"/></svg>저장소<em id="nRepos"></em></a>
+    <a href="#/imports" data-nav="imports"><svg class="i"><use href="#i-in"/></svg>반입<em id="nJobs"></em></a>
+    <div class="grp">접근 관리</div>
+    <a href="#/users" data-nav="users"><svg class="i"><use href="#i-user"/></svg>사용자<em id="nUsers"></em></a>
+    <a href="#/tokens" data-nav="tokens"><svg class="i"><use href="#i-key"/></svg>토큰<em id="nTokens"></em></a>
+    <a href="#/audit" data-nav="audit"><svg class="i"><use href="#i-list"/></svg>감사 기록</a>
+    <div class="grp">서버</div>
+    <a href="#/settings" data-nav="settings"><svg class="i"><use href="#i-gear"/></svg>네트워크와 설정</a>
+    <div class="foot"><span class="st" id="footNet" style="--c:var(--idle)">외부망 확인 전</span><span class="st" id="footConn" style="--c:var(--idle)">연결하는 중</span></div>
+  </aside>
+  <main id="main" aria-live="off"></main>
+  <section id="side" aria-label="선택한 항목"></section>
+</div>
+
+<dialog id="dlg"></dialog>
+<dialog id="palette" aria-label="찾기">
+  <input id="palInput" placeholder="저장소, 사용자, 메뉴 이름" autocomplete="off" role="combobox" aria-controls="palList" aria-expanded="true">
+  <ul id="palList" role="listbox"></ul>
+</dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+"use strict";
+/* =======================================================================
+ * 1. 모의 서버. docs/control-ui.md 4장의 프로토콜을 흉내 내요.
+ *    주소 뒤에 ?ws=wss://호스트/api/console/ws 를 붙이면 실제 서버에 붙어요.
+ * ======================================================================= */
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = (xs) => xs[Math.floor(Math.random() * xs.length)];
+const nowSec = () => Math.floor(Date.now() / 1000);
+const DAY = 86400;
+
+function seedFiles() {
+  const m = { "maven-central": new Map(), "maven-releases": new Map(), "maven-snapshots": new Map(), files: new Map() };
+  const add = (repo, path, size, origin, by, at) => m[repo].set(path, { size: Math.round(size), origin, by, at });
+  const central = [["org/springframework", "spring-core", ["6.1.14", "6.2.0", "6.2.1"]], ["org/springframework/boot", "spring-boot", ["3.3.6", "3.4.0", "3.4.1"]],
+    ["com/fasterxml/jackson/core", "jackson-databind", ["2.17.2", "2.18.1", "2.18.2"]], ["io/netty", "netty-handler", ["4.1.114.Final", "4.1.115.Final"]],
+    ["org/apache/commons", "commons-lang3", ["3.16.0", "3.17.0"]], ["org/slf4j", "slf4j-api", ["2.0.13", "2.0.16"]],
+    ["com/google/guava", "guava", ["33.3.1-jre", "33.4.0-jre"]], ["org/junit/jupiter", "junit-jupiter-api", ["5.10.3", "5.11.4"]]];
+  for (const [g, a, vs] of central) {
+    for (const v of vs) {
+      const base = `${g}/${a}/${v}/${a}-${v}`;
+      const t = nowSec() - rnd(1, 40) * DAY;
+      add("maven-central", `${base}.jar`, rnd(6e4, 3e6), "proxy", "", t);
+      add("maven-central", `${base}.jar.sha1`, 40, "proxy", "", t);
+      add("maven-central", `${base}.pom`, rnd(2e3, 2e4), "proxy", "", t);
+    }
+    add("maven-central", `${g}/${a}/maven-metadata.xml`, rnd(800, 4000), "proxy", "", nowSec() - rnd(0.01, 1) * DAY);
+  }
+  const rel = [["com/goatgan/billing", "billing-api", ["1.3.2", "1.4.0"]], ["com/goatgan/auth", "auth-client", ["2.1.2", "2.1.3"]], ["com/goatgan/ledger", "ledger-core", ["0.8.2"]]];
+  for (const [g, a, vs] of rel) {
+    for (const v of vs) {
+      const base = `${g}/${a}/${v}/${a}-${v}`;
+      const imported = a === "ledger-core";
+      const t = nowSec() - rnd(1, 20) * DAY;
+      for (const [ext, sz] of [[".jar", rnd(4e4, 1.4e6)], [".jar.sha1", 40], [".pom", rnd(2e3, 5e3)], [".pom.sha1", 40]]) add("maven-releases", base + ext, sz, imported ? "import" : "upload", imported ? "admin" : "ci", t);
+    }
+    add("maven-releases", `${g}/${a}/maven-metadata.xml`, 600, "upload", "ci", nowSec() - DAY);
+  }
+  for (const [g, a, v] of [["com/goatgan/billing", "billing-api", "1.5.0-SNAPSHOT"], ["com/goatgan/ledger", "ledger-core", "0.9.0-SNAPSHOT"]]) {
+    for (let b = 5; b <= 7; b++) {
+      const t = nowSec() - (8 - b) * 3600;
+      add("maven-snapshots", `${g}/${a}/${v}/${a}-${v.replace("SNAPSHOT", "")}20261125.0${b}1204-${b}.jar`, rnd(4e4, 1e6), "upload", "ci", t);
+      add("maven-snapshots", `${g}/${a}/${v}/${a}-${v.replace("SNAPSHOT", "")}20261125.0${b}1204-${b}.pom`, 3000, "upload", "ci", t);
+    }
+    add("maven-snapshots", `${g}/${a}/${v}/maven-metadata.xml`, 900, "upload", "ci", nowSec() - 3600);
+  }
+  add("files", "tools/jdk/OpenJDK21U-jdk_x64_linux_hotspot_21.0.5_11.tar.gz", 2.0e8, "upload", "admin", nowSec() - 12 * DAY);
+  add("files", "tools/jdk/OpenJDK21U-jdk_x64_windows_hotspot_21.0.5_11.zip", 2.1e8, "upload", "admin", nowSec() - 12 * DAY);
+  add("files", "tools/maven/apache-maven-3.9.9-bin.zip", 9.6e6, "upload", "admin", nowSec() - 30 * DAY);
+  add("files", "installers/agent/goatgan-agent-1.2.0-x64.msi", 3.4e7, "upload", "ci", nowSec() - 4 * DAY);
+  add("files", "certs/internal-ca-2026.pem", 1900, "upload", "admin", nowSec() - 60 * DAY);
+  return m;
+}
+
+class MockSocket {
+  constructor(server) {
+    this.server = server; this.readyState = 0;
+    this.onopen = this.onmessage = this.onclose = null;
+    setTimeout(() => server.accept(this), rnd(120, 300));
+  }
+  send(text) { if (this.readyState === 1) this.server.handle(this, JSON.parse(text)); }
+  close(code = 1000) { this._close(code, ""); }
+  _open() { this.readyState = 1; this.onopen && this.onopen({}); }
+  _deliver(obj) { if (this.readyState === 1) this.onmessage && this.onmessage({ data: JSON.stringify(obj) }); }
+  _close(code, reason) {
+    if (this.readyState === 3) return;
+    this.readyState = 3; this.server.clients.delete(this);
+    this.onclose && this.onclose({ code, reason, wasClean: code !== 1006 });
+  }
+}
+
+class Fail { constructor(code, message) { this.code = code; this.message = message; } }
+
+class MockServer {
+  constructor() {
+    this.clients = new Map(); this.seq = {}; this.down = false; this.upstreamOk = true;
+    this.net = { mode: "auto", offline: false, lastProbe: nowSec(), failures: 0, lastError: null };
+    this.service = { state: "running", startedAt: nowSec() - 3 * DAY - 4100, inflight: 0 };
+    const created = nowSec() - 23 * DAY;
+    this.repos = [
+      { active: true, name: "maven-public", format: "maven2", kind: "group", createdAt: created, settings: { anonymousRead: true, group: { members: ["maven-releases", "maven-snapshots", "maven-central"] } } },
+      { active: true, name: "maven-central", format: "maven2", kind: "proxy", createdAt: created, settings: { anonymousRead: true, proxy: { url: "https://repo1.maven.org/maven2/", username: "" } } },
+      { active: true, name: "maven-releases", format: "maven2", kind: "hosted", createdAt: created, settings: { anonymousRead: false } },
+      { active: true, name: "maven-snapshots", format: "maven2", kind: "hosted", createdAt: created, settings: { anonymousRead: false } },
+      { active: true, name: "files", format: "raw", kind: "hosted", createdAt: created, settings: { anonymousRead: false } },
+    ];
+    this.negative = { "maven-central": 37, "maven-public": 12 };
+    this.files = seedFiles();
+    this.users = [
+      { username: "admin", role: "admin", createdAt: created, perms: [] },
+      { username: "ci", role: "deployer", createdAt: created + 600, perms: [{ repo: "maven-releases", perm: "write" }, { repo: "maven-snapshots", perm: "write" }, { repo: "files", perm: "write" }] },
+      { username: "qa", role: "reader", createdAt: created + 7 * DAY, perms: [{ repo: "files", perm: "read" }] },
+      { username: "release-bot", role: "deployer", createdAt: created + 15 * DAY, perms: [{ repo: "maven-snapshots", perm: "read" }] },
+    ];
+    this.tokens = [
+      { id: 1, username: "admin", name: "ops-laptop", scopes: ["read", "write", "admin"], createdAt: created, expiresAt: null, lastUsedAt: nowSec() - 300 },
+      { id: 2, username: "ci", name: "jenkins", scopes: ["read", "write"], createdAt: created + 900, expiresAt: nowSec() + 200 * DAY, lastUsedAt: nowSec() - 40 },
+      { id: 3, username: "ci", name: "nightly-build", scopes: ["read", "write"], createdAt: nowSec() - DAY, expiresAt: nowSec() + 89 * DAY, lastUsedAt: nowSec() - 3 * 3600 },
+      { id: 4, username: "qa", name: "test-runner", scopes: ["read"], createdAt: created + 8 * DAY, expiresAt: nowSec() + 30 * DAY, lastUsedAt: nowSec() - 2 * DAY },
+      { id: 5, username: "release-bot", name: "github-actions", scopes: ["read", "write"], createdAt: created + 15 * DAY, expiresAt: nowSec() - 2 * DAY, lastUsedAt: nowSec() - 3 * DAY },
+    ];
+    this.tokenSeq = 5;
+    this.audit = [];
+    let aid = 0;
+    const A = (ago, username, action, target) => this.audit.push({ id: ++aid, at: nowSec() - ago, username, action, target });
+    A(23 * DAY, "admin", "repo.create", "maven-releases"); A(23 * DAY, "admin", "user.create", "ci");
+    A(23 * DAY - 60, "admin", "perm.set", "ci / maven-releases: write"); A(16 * DAY, "admin", "user.create", "qa");
+    A(8 * DAY, "admin", "token.create", "qa / test-runner"); A(5 * DAY, "admin", "import.dir", "maven-releases: /mnt/usb/ledger-core-0.8.2");
+    A(DAY, "admin", "token.create", "ci / nightly-build"); A(DAY - 300, "admin", "network.mode", "auto");
+    A(3 * 3600, "ci", "asset.put", "maven-releases/com/goatgan/auth/auth-client/2.1.3/auth-client-2.1.3.jar");
+    A(2 * 3600, "ci", "asset.put", "maven-releases/com/goatgan/billing/billing-api/1.4.0/billing-api-1.4.0.jar");
+    this.auditSeq = aid;
+    this.window = []; this.recent = []; this.jobs = new Map(); this.jobSeq = 0; this.lastStats = "";
+    this.backfill();
+    this.loopRequests();
+    setInterval(() => this.publishStats(), 2000);
+    setInterval(() => { if (this.net.mode === "auto") this.probe(); }, 8000);
+  }
+
+  /* --- 연결 --- */
+  accept(sock) {
+    if (this.down) { sock._close(1006, ""); return; }
+    this.clients.set(sock, { topics: new Set(), replies: new Map() });
+    sock._open();
+    sock._deliver({ type: "hello", v: 1, server: { name: "srv-01", version: "0.3.0" }, user: { name: "admin", role: "admin" }, heartbeatSec: 20 });
+  }
+  handle(sock, msg) {
+    const c = this.clients.get(sock); if (!c) return;
+    if (msg.type === "subscribe") {
+      for (const t of msg.topics) { c.topics.add(t); sock._deliver({ type: "snapshot", topic: t, seq: this.seq[t] || 0, data: this.snapshot(t) }); }
+    } else if (msg.type === "unsubscribe") {
+      msg.topics.forEach((t) => c.topics.delete(t));
+    } else if (msg.type === "command") {
+      if (c.replies.has(msg.id)) { sock._deliver(c.replies.get(msg.id)); return; }
+      let r;
+      try { r = { type: "reply", id: msg.id, ok: true, data: this.command(msg.name, msg.args || {}) }; }
+      catch (e) { r = { type: "reply", id: msg.id, ok: false, error: e instanceof Fail ? { code: e.code, message: e.message } : { code: "internal", message: String(e) } }; }
+      c.replies.set(msg.id, r);
+      setTimeout(() => sock._deliver(r), rnd(120, 350));
+    }
+  }
+  publish(topic, data) {
+    this.seq[topic] = (this.seq[topic] || 0) + 1;
+    const m = { type: "event", topic, seq: this.seq[topic], data };
+    for (const [s, c] of this.clients) if (c.topics.has(topic)) s._deliver(m);
+  }
+  snapshot(t) {
+    switch (t) {
+      case "service": return this.service;
+      case "network": return this.netStatus();
+      case "repos": return this.repos.map((r) => this.repoView(r));
+      case "requests": return { recent: this.recent.slice(-200) };
+      case "jobs": return [...this.jobs.values()];
+      case "users": return this.users.map((u) => this.userView(u));
+      case "tokens": return this.tokens.map((x) => ({ ...x }));
+      case "audit": return { recent: this.audit.slice(-300) };
+    }
+    return null;
+  }
+
+  /* --- 보기용 모양 --- */
+  repoView(r) { return { ...structuredClone(r), stats: this.stats(r.name), cache: this.cacheOf(r) }; }
+  userView(u) { return structuredClone(u); }
+  cacheOf(r) {
+    const m = this.files[r.name];
+    let bytes = 0; if (m) for (const f of m.values()) bytes += f.size;
+    return { assets: m ? m.size : 0, bytes, negative: this.negative[r.name] || 0 };
+  }
+  netStatus() { const n = this.net; return { mode: n.mode, offline: n.offline, lastProbe: n.lastProbe, ...(n.lastError ? { lastError: n.lastError } : {}) }; }
+  stats(name) {
+    const s = { hit: 0, fetch: 0, stale: 0, miss: 0, upload: 0, error: 0, series: new Array(10).fill(0) };
+    const now = Date.now(), cutoff = now - 300000;
+    for (const e of this.window) if (e.repo === name && e.t >= cutoff) { s[e.outcome]++; s.series[Math.min(9, Math.floor((e.t - cutoff) / 30000))]++; }
+    return s;
+  }
+  publishStats() {
+    const cutoff = Date.now() - 300000;
+    while (this.window.length && this.window[0].t < cutoff) this.window.shift();
+    const items = this.repos.map((r) => ({ name: r.name, stats: this.stats(r.name), cache: this.cacheOf(r) }));
+    const key = JSON.stringify(items);
+    if (key !== this.lastStats) { this.lastStats = key; this.publish("repos", { op: "stats", items }); }
+  }
+  log(username, action, target) {
+    const e = { id: ++this.auditSeq, at: nowSec(), username, action, target };
+    this.audit.push(e); if (this.audit.length > 2000) this.audit.shift();
+    this.publish("audit", e);
+  }
+  probe() {
+    this.net.lastProbe = nowSec();
+    if (this.upstreamOk) { this.net.failures = 0; this.net.lastError = null; }
+    else { this.net.failures++; this.net.lastError = "connect timeout: repo1.maven.org:443"; }
+    if (this.net.mode === "auto") this.net.offline = this.net.failures >= 2;
+    this.publish("network", this.netStatus());
+  }
+
+  /* --- 요청 흉내 --- */
+  loopRequests() {
+    const next = () => setTimeout(() => { this.tick(); next(); }, Math.random() < .08 ? rnd(20, 60) : rnd(110, 480));
+    next();
+  }
+  /* 처음 열었을 때 최근 5분 그래프가 비어 있지 않게 과거 요청을 채워 둬요. */
+  backfill() {
+    for (let t = Date.now() - 299000; t < Date.now(); t += rnd(150, 550)) this.tick(t);
+  }
+  tick(at) {
+    if (this.down || this.service.state !== "running" || !this.repos.length) return;
+    const weights = this.repos.flatMap((r) => Array(r.kind === "group" ? 4 : r.name === "maven-central" ? 2 : 1).fill(r));
+    const repo = pick(weights);
+    const r = this.serve(repo, 0);
+    if (!r) return;
+    const ev = { at: at || Date.now(), repo: repo.name, method: r.method, path: r.path, outcome: r.outcome, status: r.status, ms: Math.round(r.ms), bytes: r.bytes || 0, ...(r.via ? { via: r.via } : {}) };
+    this.window.push({ t: ev.at, repo: repo.name, outcome: ev.outcome });
+    if (ev.via) this.window.push({ t: ev.at, repo: ev.via, outcome: ev.outcome });
+    this.recent.push(ev); if (this.recent.length > 200) this.recent.shift();
+    if (!at) this.publish("requests", ev);
+  }
+  serve(repo, depth) {
+    const files = this.files[repo.name];
+    if (repo.kind === "group") {
+      const ms = (repo.settings.group?.members || []).map((n) => this.repos.find((x) => x.name === n)).filter(Boolean);
+      if (!ms.length || depth > 2) return null;
+      const m = Math.random() < .6 && ms.find((x) => x.kind === "proxy") || pick(ms);
+      const r = this.serve(m, depth + 1); if (!r || r.method !== "GET") return r && { ...r, method: "GET" };
+      return { ...r, via: m.name };
+    }
+    const paths = files && files.size ? [...files.keys()] : ["index.html"];
+    const path = pick(paths);
+    if (repo.kind === "hosted") {
+      if (depth === 0 && Math.random() < .07) {
+        if (repo.name === "maven-snapshots" && Math.random() < .3) return { method: "PUT", path, outcome: "error", status: 409, ms: rnd(10, 40) };
+        return { method: "PUT", path, outcome: "upload", status: 201, ms: rnd(40, 600), bytes: rnd(4e3, 4e6) };
+      }
+      if (Math.random() < .015) return { method: "GET", path, outcome: "error", status: 401, ms: rnd(1, 5) };
+      if (Math.random() < .05) return { method: "GET", path: path.replace(/\d+\.\d+\.\d+/, "9.9.9"), outcome: "miss", status: 404, ms: rnd(1, 6) };
+      return { method: "GET", path, outcome: "hit", status: 200, ms: rnd(1, 30), bytes: rnd(800, 4e6) };
+    }
+    if (Math.random() < .72) return { method: "GET", path, outcome: "hit", status: 200, ms: rnd(1, 25), bytes: rnd(800, 4e6) };
+    if (Math.random() < .05) return { method: "GET", path: path.replace(/\d+\.\d+\.\d+/, "0.0.1"), outcome: "miss", status: 404, ms: rnd(1, 4) };
+    if (!this.net.offline && this.upstreamOk) return { method: "GET", path, outcome: "fetch", status: 200, ms: rnd(120, 950), bytes: rnd(2e3, 6e6) };
+    if (!this.net.offline) return Math.random() < .7 ? { method: "GET", path, outcome: "stale", status: 200, ms: rnd(2900, 3100) } : { method: "GET", path, outcome: "error", status: 502, ms: rnd(2900, 3100) };
+    return Math.random() < .75 ? { method: "GET", path, outcome: "stale", status: 200, ms: rnd(1, 20) } : { method: "GET", path, outcome: "miss", status: 404, ms: rnd(1, 5) };
+  }
+
+  /* --- 업로드 (실제로는 HTTP PUT, 여기서는 흉내) --- */
+  httpPut(repoName, path, size, onProgress) {
+    return new Promise((resolve, reject) => {
+      const repo = this.repos.find((r) => r.name === repoName);
+      if (!repo || repo.kind !== "hosted") return reject(new Fail("bad_request", "hosted 저장소에만 올릴 수 있어요."));
+      if (!/^[^/].*[^/]$/.test(path) || path.includes("..")) return reject(new Fail("bad_request", "경로가 올바르지 않아요. 앞뒤에 /를 빼고, ..는 쓸 수 없어요."));
+      const exists = this.files[repoName].has(path);
+      const release = repo.format === "maven2" && !/SNAPSHOT|maven-metadata\.xml|\.(sha1|md5|sha256|asc)$/.test(path);
+      const allow = repo.settings.ruleOverrides?.release?.write?.redeploy === "allow";
+      let p = 0;
+      const iv = setInterval(() => {
+        p = Math.min(1, p + rnd(.15, .35)); onProgress && onProgress(p);
+        if (p < 1) return;
+        clearInterval(iv);
+        if (exists && release && !allow) {
+          this.log("admin", "asset.put.denied", `${repoName}/${path}`);
+          return reject(new Fail("conflict", "같은 릴리스가 이미 있어서 다시 올릴 수 없어요. 버전을 올리거나 설정에서 다시 올리기를 허용해 주세요."));
+        }
+        this.files[repoName].set(path, { size, origin: "upload", by: "admin", at: nowSec() });
+        this.log("admin", "asset.put", `${repoName}/${path}`);
+        this.publish("repos", { op: "upsert", repo: this.repoView(repo) });
+        resolve();
+      }, 180);
+    });
+  }
+
+  /* --- 명령 --- */
+  repo(name) { const r = this.repos.find((x) => x.name === name); if (!r) throw new Fail("not_found", `${name} 저장소가 없어요.`); return r; }
+  user(name) { const u = this.users.find((x) => x.username === name); if (!u) throw new Fail("not_found", `${name} 사용자가 없어요.`); return u; }
+  checkSettings(kind, format, s, self) {
+    if (kind === "proxy" && !/^https?:\/\/\S+$/.test(s.proxy?.url || "")) throw new Fail("bad_request", "원격 주소는 http:// 나 https://로 시작해야 해요.");
+    if (kind === "group") {
+      const ms = s.group?.members || [];
+      if (!ms.length) throw new Fail("bad_request", "group에는 멤버가 하나 이상 있어야 해요.");
+      for (const m of ms) {
+        const r = this.repos.find((x) => x.name === m);
+        if (!r) throw new Fail("bad_request", `${m} 저장소가 없어요.`);
+        if (r.format !== format) throw new Fail("bad_request", `${m}은 ${r.format} 형식이라 ${format} group에 넣을 수 없어요.`);
+        if (r.kind === "group" || m === self) throw new Fail("bad_request", "group 안에 group을 넣을 수 없어요.");
+      }
+    }
+  }
+  startJob(job, steps, finish) {
+    const id = "j" + (++this.jobSeq);
+    const j = { id, state: "running", done: 0, startedAt: nowSec(), by: "admin", ...job };
+    this.jobs.set(id, j); this.publish("jobs", { ...j });
+    const step = Math.max(1, Math.ceil(j.total / steps));
+    const iv = setInterval(() => {
+      if (j.state !== "running") { clearInterval(iv); return; }
+      j.done = Math.min(j.total, j.done + step);
+      if (j.done >= j.total) { j.state = "done"; j.finishedAt = nowSec(); clearInterval(iv); finish && finish(j); }
+      this.publish("jobs", { ...j });
+    }, 260);
+    return id;
+  }
+  command(name, a) {
+    switch (name) {
+      case "network.setMode": {
+        if (!["online", "auto", "offline"].includes(a.mode)) throw new Fail("bad_request", "mode는 online, auto, offline 중 하나예요.");
+        this.net.mode = a.mode;
+        this.net.offline = a.mode === "offline" ? true : a.mode === "online" ? false : this.net.failures >= 2;
+        this.log("admin", "network.mode", a.mode);
+        if (a.mode === "auto") this.probe(); else this.publish("network", this.netStatus());
+        return this.netStatus();
+      }
+      case "network.probe": this.probe(); return this.netStatus();
+
+      case "repo.create": {
+        const nm = (a.name || "").trim();
+        if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(nm)) throw new Fail("bad_request", "이름은 소문자, 숫자, 점, 밑줄, 하이픈으로 2~64자예요.");
+        if (this.repos.some((r) => r.name === nm)) throw new Fail("conflict", `${nm}은 이미 있어요.`);
+        if (!["maven2", "raw"].includes(a.format)) throw new Fail("bad_request", "형식은 maven2나 raw예요.");
+        if (!["hosted", "proxy", "group"].includes(a.kind)) throw new Fail("bad_request", "종류는 hosted, proxy, group 중 하나예요.");
+        this.checkSettings(a.kind, a.format, a.settings || {}, nm);
+        const r = { name: nm, format: a.format, kind: a.kind, active: true, createdAt: nowSec(), settings: structuredClone(a.settings || {}) };
+        this.repos.push(r);
+        if (r.kind !== "group") this.files[nm] = new Map();
+        this.log("admin", "repo.create", nm);
+        this.publish("repos", { op: "upsert", repo: this.repoView(r) });
+        return { name: nm };
+      }
+      case "repo.update": {
+        const r = this.repo(a.name);
+        this.checkSettings(r.kind, r.format, a.settings, r.name);
+        const keepPw = r.settings.proxy?.password;
+        r.settings = structuredClone(a.settings);
+        if (r.kind === "proxy" && !a.settings.proxy.password && keepPw) r.settings.proxy.password = keepPw;
+        this.log("admin", "repo.update", r.name);
+        this.publish("repos", { op: "upsert", repo: this.repoView(r) });
+        return {};
+      }
+      case "repo.setActive": {
+        const r = this.repo(a.name);
+        if (r.active !== a.active) {
+          r.active = a.active;
+          this.log("admin", a.active ? "repo.enable" : "repo.disable", r.name);
+          this.publish("repos", { op: "upsert", repo: this.repoView(r) });
+        }
+        return {};
+      }
+      case "repo.delete": {
+        const r = this.repo(a.name);
+        const users = this.repos.filter((g) => g.kind === "group" && g.settings.group?.members.includes(r.name));
+        if (users.length) throw new Fail("conflict", `${users.map((g) => g.name).join(", ")}이 멤버로 쓰고 있어요. 먼저 group에서 빼 주세요.`);
+        this.repos = this.repos.filter((x) => x !== r); delete this.files[r.name];
+        for (const u of this.users) u.perms = u.perms.filter((p) => p.repo !== r.name);
+        this.log("admin", "repo.delete", r.name);
+        this.publish("repos", { op: "delete", name: r.name });
+        return {};
+      }
+      case "assets.list": {
+        const r = this.repo(a.repo); const m = this.files[r.name];
+        if (!m) throw new Fail("bad_request", "group은 파일을 직접 갖지 않아요.");
+        const pre = a.prefix ? a.prefix.replace(/\/?$/, "/") : "";
+        const dirs = new Map(), files = [];
+        for (const [p, f] of m) {
+          if (!p.startsWith(pre)) continue;
+          const rest = p.slice(pre.length), i = rest.indexOf("/");
+          if (i >= 0) { const d = rest.slice(0, i); const x = dirs.get(d) || { name: d, dir: true, path: pre + d, count: 0, size: 0 }; x.count++; x.size += f.size; dirs.set(d, x); }
+          else files.push({ name: rest, dir: false, path: p, ...f });
+        }
+        return { prefix: pre, entries: [...[...dirs.values()].sort((x, y) => x.name.localeCompare(y.name)), ...files.sort((x, y) => x.name.localeCompare(y.name))] };
+      }
+      case "assets.delete": {
+        const r = this.repo(a.repo); const m = this.files[r.name];
+        const pre = a.path.endsWith("/") ? a.path : null;
+        let n = 0;
+        for (const p of [...m.keys()]) if (pre ? p.startsWith(pre) : p === a.path) { m.delete(p); n++; }
+        if (!n) throw new Fail("not_found", "파일이 이미 없어요.");
+        this.log("admin", r.kind === "proxy" ? "cache.evict" : "asset.delete", `${r.name}/${a.path}`);
+        this.publish("repos", { op: "upsert", repo: this.repoView(r) });
+        return { removed: n };
+      }
+      case "cache.count": {
+        const r = this.repo(a.repo);
+        if (r.kind !== "proxy") throw new Fail("bad_request", "캐시는 proxy 저장소에만 있어요.");
+        const pre = (a.prefix || "").trim();
+        return { assets: [...this.files[r.name].keys()].filter((p) => p.startsWith(pre)).length };
+      }
+      case "cache.invalidate": {
+        const r = this.repo(a.repo);
+        if (r.kind !== "proxy") throw new Fail("bad_request", "캐시는 proxy 저장소에만 있어요.");
+        const pre = (a.prefix || "").trim();
+        const total = [...this.files[r.name].keys()].filter((p) => p.startsWith(pre)).length;
+        if (!total) throw new Fail("not_found", "그 경로로 시작하는 캐시 파일이 없어요.");
+        this.log("admin", "cache.invalidate", `${r.name}/${pre}`);
+        return { jobId: this.startJob({ name: "cache.invalidate", repo: r.name, detail: pre || "저장소 전체", total }, 12) };
+      }
+      case "negativeCache.clear": {
+        const r = this.repo(a.repo);
+        if (r.kind === "hosted") throw new Fail("bad_request", "hosted 저장소에는 네거티브 캐시가 없어요.");
+        const removed = this.negative[r.name] || 0; this.negative[r.name] = 0;
+        this.log("admin", "cache.negative.clear", r.name);
+        this.publish("repos", { op: "upsert", repo: this.repoView(r) });
+        return { removed };
+      }
+      case "import.dir": {
+        const r = this.repo(a.repo);
+        if (r.kind !== "hosted") throw new Fail("bad_request", "hosted 저장소에만 반입할 수 있어요.");
+        if (!/^(\/|[A-Za-z]:\\)/.test(a.dir || "")) throw new Fail("bad_request", "서버의 절대 경로를 적어 주세요. 예를 들면 /mnt/usb/m2/repository예요.");
+        if (/nothing|없음/.test(a.dir)) throw new Fail("not_found", `${a.dir} 폴더가 서버에 없어요.`);
+        return { jobId: this.importJob(r, "import.dir", a.dir, Math.round(rnd(40, 160))) };
+      }
+      case "import.archive": {
+        const r = this.repo(a.repo);
+        if (r.kind !== "hosted") throw new Fail("bad_request", "hosted 저장소에만 반입할 수 있어요.");
+        return { jobId: this.importJob(r, "import.archive", a.uploadId, Math.round(rnd(20, 90))) };
+      }
+      case "jobs.cancel": {
+        const j = this.jobs.get(a.jobId); if (!j) throw new Fail("not_found", "작업을 찾을 수 없어요.");
+        if (j.state === "running") { j.state = "cancelled"; j.finishedAt = nowSec(); this.publish("jobs", { ...j }); this.log("admin", "job.cancel", `${j.name} ${j.repo}`); }
+        return {};
+      }
+
+      case "users.create": {
+        const nm = (a.username || "").trim();
+        if (!/^[a-z0-9][a-z0-9._-]{1,31}$/.test(nm)) throw new Fail("bad_request", "아이디는 소문자, 숫자, 점, 밑줄, 하이픈으로 2~32자예요.");
+        if (this.users.some((u) => u.username === nm)) throw new Fail("conflict", `${nm}은 이미 있어요.`);
+        if ((a.password || "").length < 8) throw new Fail("bad_request", "비밀번호는 8자 이상이에요.");
+        if (!["admin", "deployer", "reader"].includes(a.role)) throw new Fail("bad_request", "역할은 admin, deployer, reader 중 하나예요.");
+        const u = { username: nm, role: a.role, createdAt: nowSec(), perms: [] };
+        this.users.push(u);
+        this.log("admin", "user.create", nm);
+        this.publish("users", { op: "upsert", user: this.userView(u) });
+        return {};
+      }
+      case "users.update": {
+        const u = this.user(a.username);
+        if (a.role) {
+          if (u.username === "admin" && a.role !== "admin") throw new Fail("forbidden", "지금 로그인한 계정의 admin 역할은 뺄 수 없어요.");
+          u.role = a.role; this.log("admin", "user.role", `${u.username}: ${a.role}`);
+        }
+        if (a.password != null) {
+          if (a.password.length < 8) throw new Fail("bad_request", "비밀번호는 8자 이상이에요.");
+          this.log("admin", "user.password", u.username);
+        }
+        this.publish("users", { op: "upsert", user: this.userView(u) });
+        return {};
+      }
+      case "users.delete": {
+        const u = this.user(a.username);
+        if (u.username === "admin") throw new Fail("forbidden", "지금 로그인한 계정은 지울 수 없어요.");
+        this.users = this.users.filter((x) => x !== u);
+        const gone = this.tokens.filter((t) => t.username === u.username);
+        this.tokens = this.tokens.filter((t) => t.username !== u.username);
+        this.log("admin", "user.delete", u.username);
+        this.publish("users", { op: "delete", username: u.username });
+        for (const t of gone) this.publish("tokens", { op: "delete", id: t.id });
+        return {};
+      }
+      case "perms.set": {
+        const u = this.user(a.username); this.repo(a.repo);
+        if (!["read", "write", "admin"].includes(a.perm)) throw new Fail("bad_request", "권한은 read, write, admin 중 하나예요.");
+        u.perms = u.perms.filter((p) => p.repo !== a.repo).concat({ repo: a.repo, perm: a.perm });
+        this.log("admin", "perm.set", `${u.username} / ${a.repo}: ${a.perm}`);
+        this.publish("users", { op: "upsert", user: this.userView(u) });
+        return {};
+      }
+      case "perms.revoke": {
+        const u = this.user(a.username);
+        u.perms = u.perms.filter((p) => p.repo !== a.repo);
+        this.log("admin", "perm.revoke", `${u.username} / ${a.repo}`);
+        this.publish("users", { op: "upsert", user: this.userView(u) });
+        return {};
+      }
+      case "tokens.create": {
+        const u = this.user(a.username);
+        const nm = (a.name || "").trim();
+        if (!nm) throw new Fail("bad_request", "토큰 이름을 적어 주세요.");
+        if (this.tokens.some((t) => t.username === u.username && t.name === nm)) throw new Fail("conflict", `${u.username}에게 ${nm} 토큰이 이미 있어요.`);
+        if (!a.scopes?.length) throw new Fail("bad_request", "범위를 하나 이상 골라 주세요.");
+        const t = { id: ++this.tokenSeq, username: u.username, name: nm, scopes: a.scopes, createdAt: nowSec(), expiresAt: a.expiresInDays ? nowSec() + a.expiresInDays * DAY : null, lastUsedAt: null };
+        this.tokens.push(t);
+        this.log("admin", "token.create", `${u.username} / ${nm}`);
+        this.publish("tokens", { op: "upsert", token: { ...t } });
+        const raw = "goatgan_" + Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, "0")).join("");
+        return { id: t.id, token: raw };
+      }
+      case "tokens.revoke": {
+        const t = this.tokens.find((x) => x.id === a.id); if (!t) throw new Fail("not_found", "토큰이 이미 없어요.");
+        this.tokens = this.tokens.filter((x) => x !== t);
+        this.log("admin", "token.revoke", `${t.username} / ${t.name}`);
+        this.publish("tokens", { op: "delete", id: t.id });
+        return {};
+      }
+      default: throw new Fail("bad_request", `${name}은 없는 명령이에요.`);
+    }
+  }
+  importJob(r, kind, source, total) {
+    this.log("admin", kind, `${r.name}: ${source}`);
+    return this.startJob({ name: kind, repo: r.name, detail: source, total }, 16, () => {
+      const stem = source.split(/[\\/]/).filter(Boolean).pop().replace(/\.(zip|tar\.gz|tgz)$/, "");
+      const base = r.format === "maven2" ? `com/goatgan/imported/${stem}/1.0.0/${stem}-1.0.0` : `imported/${stem}/file`;
+      for (let i = 0; i < Math.min(total, 6); i++) this.files[r.name].set(`${base}-${i}.jar`, { size: rnd(2e3, 9e5), origin: "import", by: "admin", at: nowSec() });
+      this.publish("repos", { op: "upsert", repo: this.repoView(r) });
+    });
+  }
+
+  /* --- 시험 조작 --- */
+  dropAll() {
+    this.down = true;
+    for (const s of [...this.clients.keys()]) s._close(1006, "");
+    setTimeout(() => { this.down = false; }, 3500);
+  }
+  restart() {
+    this.service = { ...this.service, state: "draining", inflight: 3 };
+    this.publish("service", { ...this.service });
+    let n = 3;
+    const iv = setInterval(() => {
+      n--; this.service.inflight = n; this.publish("service", { ...this.service });
+      if (n > 0) return;
+      clearInterval(iv); this.down = true;
+      for (const s of [...this.clients.keys()]) s._close(1012, "service restart");
+      setTimeout(() => { this.down = false; this.service = { state: "running", startedAt: nowSec(), inflight: 0 }; }, 4000);
+    }, 600);
+  }
+  expireSession() { for (const s of [...this.clients.keys()]) s._close(4401, "session expired"); }
+}
+
+/* =======================================================================
+ * 2. 클라이언트 상태와 연결
+ * ======================================================================= */
+const OUT = {
+  hit: { label: "캐시", c: "var(--hit)" }, fetch: { label: "원격", c: "var(--fetch)" }, stale: { label: "오래된 캐시", c: "var(--stale)" },
+  miss: { label: "없음", c: "var(--miss)" }, upload: { label: "업로드", c: "var(--upload)" }, error: { label: "오류", c: "var(--error)" },
+};
+const ORDER = ["hit", "fetch", "stale", "miss", "upload", "error"];
+const ROLE = { admin: "모든 저장소를 관리해요", deployer: "따로 정하지 않은 저장소에 쓸 수 있어요", reader: "따로 정하지 않은 저장소를 읽을 수 있어요" };
+const realUrl = new URLSearchParams(location.search).get("ws");
+const mock = realUrl ? null : new MockServer();
+
+const S = {
+  ws: null, conn: "connecting", attempt: 0, retryAt: 0, closeCode: 0,
+  hello: null, service: null, network: null,
+  repos: new Map(), users: new Map(), tokens: new Map(), jobs: new Map(), audit: [], log: [],
+  seq: {}, cmdSeq: 0, pending: new Map(),
+  route: { page: "repos" },
+  draft: {}, ui: {}, listing: new Map(), fresh: null,
+  livePaused: false, liveMissed: 0, liveFilter: "all", repoFilter: "all", auditFilter: "all",
+};
+
+const $ = (id) => document.getElementById(id);
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "style") e.style.cssText = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "value") e.value = v;
+    else if (k === "checked") e.checked = !!v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) e.append(k.nodeType ? k : String(k));
+  return e;
+}
+const icon = (name, style) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("class", "i"); if (style) s.setAttribute("style", style); const u = document.createElementNS("http://www.w3.org/2000/svg", "use"); u.setAttribute("href", "#i-" + name); s.append(u); return s; };
+const fmtN = (n) => Number(n).toLocaleString("ko-KR");
+const fmtBytes = (b) => { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return `${b.toFixed(b < 10 && i ? 1 : 0)} ${u[i]}`; };
+const pad = (n) => String(n).padStart(2, "0");
+const fmtClock = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+const fmtDate = (sec) => { const d = new Date(sec * 1000); return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`; };
+function fmtAgo(sec) {
+  const d = nowSec() - sec;
+  if (d < 0) { const f = -d; return f < DAY ? `${Math.ceil(f / 3600)}시간 뒤` : `${Math.ceil(f / DAY)}일 뒤`; }
+  if (d < 60) return `${Math.max(1, d)}초 전`;
+  if (d < 3600) return `${Math.floor(d / 60)}분 전`;
+  if (d < DAY) return `${Math.floor(d / 3600)}시간 전`;
+  if (d < 2 * DAY) return "어제";
+  if (d < 30 * DAY) return `${Math.floor(d / DAY)}일 전`;
+  const x = new Date(sec * 1000); return `${x.getMonth() + 1}월 ${x.getDate()}일`;
+}
+const baseUrl = () => (location.protocol.startsWith("http") ? location.origin : "http://srv-01:8081");
+
+function connect() {
+  clearTimeout(S.retryTimer);
+  S.conn = "connecting"; renderChrome();
+  const ws = realUrl ? new WebSocket(realUrl, "goatgan.console.v1") : new MockSocket(mock);
+  S.ws = ws;
+  ws.onopen = () => {
+    S.attempt = 0; S.conn = "open"; S.closeCode = 0;
+    ws.send(JSON.stringify({ type: "subscribe", topics: ["service", "network", "repos", "requests", "jobs", "users", "tokens", "audit"] }));
+    for (const p of S.pending.values()) ws.send(JSON.stringify(p.msg));
+    renderChrome();
+  };
+  ws.onmessage = (e) => onMessage(JSON.parse(e.data));
+  ws.onclose = (e) => {
+    if (S.ws !== ws) return;
+    S.closeCode = e.code;
+    if ([4401, 4403, 4409].includes(e.code)) { S.conn = "closed"; renderChrome(); return; }
+    const wait = Math.round(Math.min(30000, 1000 * 2 ** S.attempt++) * rnd(.8, 1.2));
+    S.conn = "waiting"; S.retryAt = Date.now() + wait;
+    S.retryTimer = setTimeout(connect, wait);
+    renderChrome();
+  };
+}
+
+function send(name, args = {}) {
+  return new Promise((resolve, reject) => {
+    if (S.conn !== "open") return reject({ code: "unavailable", message: "서버와 연결이 끊겨서 보내지 못했어요. 다시 연결되면 한 번 더 눌러 주세요." });
+    const id = "c" + (++S.cmdSeq);
+    const msg = { type: "command", id, name, args };
+    S.pending.set(id, { msg, resolve, reject });
+    S.ws.send(JSON.stringify(msg));
+  });
+}
+
+function onMessage(m) {
+  if (m.type === "hello") { S.hello = m; renderChrome(); return; }
+  if (m.type === "reply") { const p = S.pending.get(m.id); if (!p) return; S.pending.delete(m.id); m.ok ? p.resolve(m.data) : p.reject(m.error); return; }
+  if (m.type === "resync") { S.ws.send(JSON.stringify({ type: "subscribe", topics: m.topics })); return; }
+  if (m.type === "event" && S.seq[m.topic] != null && m.seq !== S.seq[m.topic] + 1 && m.topic !== "requests") {
+    S.ws.send(JSON.stringify({ type: "subscribe", topics: [m.topic] }));
+  }
+  S.seq[m.topic] = m.seq;
+  const snap = m.type === "snapshot", d = m.data;
+  switch (m.topic) {
+    case "service": S.service = d; renderChrome(); break;
+    case "network": S.network = d; renderChrome(); if (["live", "settings"].includes(S.route.page)) render(); break;
+    case "repos":
+      if (snap) { S.repos = new Map(d.map((r) => [r.name, r])); S.listing.clear(); render(); break; }
+      if (d.op === "stats") {
+        for (const it of d.items) { const r = S.repos.get(it.name); if (r) Object.assign(r, it); }
+        if (S.route.page === "repos") renderMain();
+        if (S.route.page === "repos" && (S.route.tab || "props") === "props") renderSide();
+        if (S.route.page === "live") renderSide();
+        break;
+      }
+      if (d.op === "upsert") { S.repos.set(d.repo.name, d.repo); invalidateListing(d.repo.name); }
+      if (d.op === "delete") { S.repos.delete(d.name); invalidateListing(d.name); if (S.route.page === "repos" && S.route.id === d.name) { go("#/repos"); return; } }
+      render(); break;
+    case "users":
+      if (snap) S.users = new Map(d.map((u) => [u.username, u]));
+      else if (d.op === "upsert") S.users.set(d.user.username, d.user);
+      else { S.users.delete(d.username); if (S.route.page === "users" && S.route.id === d.username) { go("#/users"); return; } }
+      render(); break;
+    case "tokens":
+      if (snap) S.tokens = new Map(d.map((t) => [t.id, t]));
+      else if (d.op === "upsert") S.tokens.set(d.token.id, d.token);
+      else S.tokens.delete(d.id);
+      render(); break;
+    case "jobs": {
+      if (snap) { S.jobs = new Map(d.map((j) => [j.id, j])); render(); break; }
+      const prev = S.jobs.get(d.id); S.jobs.set(d.id, d);
+      if (prev?.state === "running" && d.state === "done") toast(jobDoneText(d));
+      if (prev?.state === "running" && d.state === "cancelled") toast(`작업을 멈췄어요. ${fmtN(d.done)}개는 이미 처리됐어요.`);
+      render(); break;
+    }
+    case "audit":
+      if (snap) S.audit = d.recent.slice(); else { S.audit.push(d); if (S.audit.length > 2000) S.audit.shift(); }
+      if (["audit", "repos", "users"].includes(S.route.page)) render();
+      break;
+    case "requests":
+      if (snap) { S.log = d.recent.slice(); if (S.route.page === "live") render(); }
+      else onRequest(d);
+      break;
+  }
+}
+function invalidateListing(repo) { for (const k of [...S.listing.keys()]) if (k.startsWith(repo + "\u0000")) S.listing.delete(k); }
+function jobDoneText(j) {
+  if (j.name === "cache.invalidate") return `${j.repo} 캐시 ${fmtN(j.total)}개를 만료시켰어요. 다음 요청 때 원격에서 다시 받아요.`;
+  return `${j.repo}에 파일 ${fmtN(j.total)}개를 반입했어요.`;
+}
+
+/* =======================================================================
+ * 3. 화면 틀: 메뉴, 연결 상태, 라우팅
+ * ======================================================================= */
+function parseRoute(hash = location.hash) {
+  const parts = hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  return { page: parts[0] || "repos", id: parts[1] || null, tab: parts[2] || null };
+}
+/* 화면 이동. 주소의 # 뒤만 바꿔요. 파일로 열었을 때도 움직이게 hashchange에만 기대지 않아요. */
+function go(hash, push = true) {
+  const next = parseRoute(hash);
+  const samePage = next.page === S.route.page && next.id === S.route.id;
+  S.route = next;
+  if (!samePage) { S.ui = {}; S.fresh = null; }
+  if (push) { try { history.pushState(null, "", hash); } catch {} }
+  render();
+  if (!samePage) $("side").scrollTop = 0;
+}
+addEventListener("popstate", () => go(location.hash || "#/repos", false));
+addEventListener("hashchange", () => go(location.hash || "#/repos", false));
+document.addEventListener("click", (e) => {
+  const a = e.target.closest('a[href^="#/"]');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault(); go(a.getAttribute("href"));
+});
+
+function renderChrome() {
+  const h = S.hello;
+  $("srvName").textContent = h ? h.server.name : "연결 전";
+  $("srvVer").textContent = h ? h.server.version : "";
+  $("nRepos").textContent = S.repos.size || "";
+  const running = [...S.jobs.values()].filter((j) => j.state === "running").length;
+  $("nJobs").textContent = running || "";
+  $("nUsers").textContent = S.users.size || "";
+  $("nTokens").textContent = S.tokens.size || "";
+  document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === S.route.page));
+  document.querySelectorAll("[data-nav]").forEach((a) => a.toggleAttribute("aria-current", a.dataset.nav === S.route.page));
+  const n = S.network, fn = $("footNet");
+  if (n) {
+    const modeTxt = { online: "온라인", auto: "자동", offline: "오프라인" }[n.mode];
+    fn.textContent = n.offline ? `외부망 끊김, ${modeTxt}` : n.lastError ? `외부망 응답 없음, ${modeTxt}` : `외부망 연결됨, ${modeTxt}`;
+    fn.style.setProperty("--c", n.offline || n.lastError ? "var(--warn)" : "var(--ok)");
+  }
+  const fc = $("footConn");
+  const svcDraining = S.service?.state === "draining";
+  fc.textContent = S.conn === "open" ? (svcDraining ? `서버가 멈추는 중, 남은 요청 ${S.service.inflight}개` : "콘솔 실시간 연결") : S.conn === "connecting" ? "연결하는 중" : S.conn === "waiting" ? "연결 끊김" : "연결 종료";
+  fc.style.setProperty("--c", S.conn === "open" && !svcDraining ? "var(--ok)" : S.conn === "closed" ? "var(--bad)" : "var(--warn)");
+  document.body.classList.toggle("disconnected", S.conn !== "open");
+  const b = $("banner");
+  if (b) {
+    const s = Math.max(0, Math.ceil((S.retryAt - Date.now()) / 1000));
+    let txt = "";
+    if (S.conn === "waiting") txt = S.closeCode === 1012 ? `서버가 다시 시작하는 중이에요. ${s}초 뒤 다시 연결해요.` : `서버와 연결이 끊겼어요. ${s}초 뒤 다시 연결해요. 화면의 숫자는 끊기기 전 값이에요.`;
+    if (S.conn === "closed") txt = S.closeCode === 4409 ? "콘솔 버전이 서버와 달라요. 페이지를 새로 고쳐 주세요." : "로그인이 만료됐어요. 다시 로그인해 주세요.";
+    b.classList.toggle("show", !!txt);
+    $("bannerText").textContent = txt;
+    $("bannerBtn").hidden = S.conn !== "waiting";
+  }
+}
+setInterval(() => { if (S.conn === "waiting") renderChrome(); }, 1000);
+
+/* 다시 그릴 때 입력 중인 칸의 포커스와 스크롤을 지켜요. */
+function keep(fn) {
+  const a = document.activeElement;
+  const id = a && a.id && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT") ? a.id : null;
+  const sel = id && a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null;
+  const scrolls = [...document.querySelectorAll("#main .scroll, #side")].map((x) => [x.id || x.className, x.scrollTop]);
+  fn();
+  for (const [k, t] of scrolls) { const x = k === "side" ? $("side") : document.querySelector("#main .scroll"); if (x) x.scrollTop = t; }
+  if (id) { const n = $(id); if (n) { n.focus(); if (sel && n.setSelectionRange) try { n.setSelectionRange(...sel); } catch {} } }
+}
+function render() { renderChrome(); keep(() => { renderMain(true); renderSide(true); }); }
+function renderMain(inner) {
+  const P = PAGES[S.route.page] || PAGES.repos;
+  const go2 = () => {
+    const main = $("main");
+    const banner = el("div", { class: "banner", id: "banner", role: "status" }, el("span", { id: "bannerText" }), el("button", { type: "button", class: "btn", id: "bannerBtn", onclick: connect }, "지금 다시 연결"));
+    main.replaceChildren(banner, ...[P.main()].flat(Infinity).filter(Boolean));
+    $("shell").classList.toggle("wide", !P.side);
+    renderChrome();
+  };
+  inner ? go2() : keep(go2);
+}
+function renderSide(inner) {
+  const P = PAGES[S.route.page] || PAGES.repos;
+  const f = () => { const s = P.side ? P.side() : null; $("side").replaceChildren(...(s ? [s].flat(Infinity).filter(Boolean) : [])); $("shell").classList.toggle("has-sel", !!S.route.id); };
+  inner ? f() : keep(f);
+}
+
+/* 입력 칸: 값은 S.draft에 두고 다시 그려도 남아요. */
+function draft(key, init = "") { if (!(key in S.draft)) S.draft[key] = init; return S.draft[key]; }
+const idOf = (key) => "d-" + key.replace(/[^a-z0-9-]/gi, "_");
+function input(key, attrs = {}, init = "") {
+  const { onchange2, ...rest } = attrs;
+  return el("input", { class: "in", id: idOf(key), value: draft(key, init), ...rest, oninput: (e) => { S.draft[key] = e.target.value; onchange2 && onchange2(e); } });
+}
+function textarea(key, init = "", attrs = {}) { return el("textarea", { class: "in", id: "d-" + key.replace(/[^a-z0-9-]/gi, "_"), spellcheck: "false", oninput: (e) => { S.draft[key] = e.target.value; }, ...attrs }, draft(key, init)); }
+function select(key, options, init, onchange) {
+  const v = draft(key, init);
+  return el("select", { class: "in", id: "d-" + key.replace(/[^a-z0-9-]/gi, "_"), onchange: (e) => { S.draft[key] = e.target.value; onchange && onchange(e.target.value); } },
+    options.map(([val, label]) => el("option", { value: val, selected: val === v ? "" : null }, label)));
+}
+function checkbox(key, label, init) {
+  const v = draft(key, init);
+  return el("label", { class: "check" }, el("input", { type: "checkbox", checked: v, onchange: (e) => { S.draft[key] = e.target.checked; render(); } }), label);
+}
+const field = (label, control, hint) => el("label", { class: "f" }, el("span", {}, label), control, hint ? el("small", {}, hint) : null);
+const clearDraft = (prefix) => { for (const k of Object.keys(S.draft)) if (k.startsWith(prefix)) delete S.draft[k]; };
+
+async function act(btn, fn, okText) {
+  if (btn) btn.disabled = true;
+  try { const r = await fn(); if (okText) toast(typeof okText === "function" ? okText(r) : okText); return r; }
+  catch (e) { toast(e.message || String(e), true); return undefined; }
+  finally { if (btn && btn.isConnected) btn.disabled = false; }
+}
+function toast(msg, bad = false) {
+  const t = el("div", { class: "toast" + (bad ? " bad" : "") }, msg);
+  $("toasts").append(t); setTimeout(() => t.remove(), bad ? 7000 : 4200);
+}
+async function copy(text, what = "주소") {
+  try { await navigator.clipboard.writeText(text); toast(`${what}를 복사했어요.`); }
+  catch { prompt(`${what}를 복사해 주세요.`, text); }
+}
+const copyBtn = (text, what, label = "") => el("button", { type: "button", class: "btn ghost", title: `${what} 복사`, "aria-label": `${what} 복사`, onclick: (e) => { e.stopPropagation(); copy(text, what); } }, icon("copy", "width:14px;height:14px"), label);
+const bar = (title, ...rest) => el("div", { class: "bar" }, el("h1", {}, title), ...rest);
+const scroll = (...kids) => el("div", { class: "scroll" }, ...kids);
+const pageTop = (crumb, title, sub) => el("div", { class: "p-top" }, el("div", { class: "crumbs" }, crumb), el("h2", {}, title), sub);
+const tabs = (base, list, cur) => el("nav", { class: "tabs", "aria-label": "탭" }, list.map(([k, label]) => el("a", { href: `${base}/${k}`, class: k === cur ? "on" : null, "aria-current": k === cur ? "page" : null }, label)));
+const sec = (title, ...kids) => el("div", { class: "sec" }, title ? el("h3", {}, ...[title].flat()) : null, ...kids);
+
+/* =======================================================================
+ * 4. 화면들
+ * ======================================================================= */
+const PAGES = {};
+
+/* ---------- 저장소 ---------- */
+const repoUrl = (n) => `${baseUrl()}/repository/${n}/`;
+/* 공개 범위. 서버는 숨김일 때만 settings.visibility를 보내요(문서 4.3). */
+const VISIBILITY = [["public", "공개"], ["hidden", "숨김"], ["private", "비공개"]];
+const visibilityOf = (s) => s.visibility || (s.anonymousRead ? "public" : "private");
+const VIS_LABEL = Object.fromEntries(VISIBILITY);
+const VIS_HINT = "공개는 로그인 없이 읽어요. 숨김은 주소를 알면 로그인 없이 읽지만 익명 목록과 검색에는 안 나와요. 비공개는 로그인해야 읽어요.";
+const kindLetter = { hosted: "H", proxy: "P", group: "G" };
+function spark(series, on) {
+  const max = Math.max(1, ...series);
+  const pts = series.map((v, i) => `${(i * 96 / 9).toFixed(1)},${(17 - v / max * 14).toFixed(1)}`).join(" ");
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("width", "96"); s.setAttribute("height", "20"); s.setAttribute("aria-hidden", "true");
+  s.innerHTML = `<polyline points="${pts}" fill="none" stroke="${on ? "#4B4FD6" : "#9A9AA5"}" stroke-width="1.5" stroke-linejoin="round"/>`;
+  return s;
+}
+const total5 = (r) => ORDER.reduce((a, k) => a + (r.stats?.[k] || 0), 0);
+function repoSub(r) {
+  if (r.kind === "group") return `멤버 ${r.settings.group?.members.length || 0}개`;
+  if (r.kind === "proxy") { try { return new URL(r.settings.proxy.url).host; } catch { return ""; } }
+  if (r.stats?.error) return null;
+  return r.settings.ruleOverrides?.release?.write?.redeploy === "allow" ? "릴리스 다시 올리기 허용" : "";
+}
+PAGES.repos = {
+  main() {
+    const all = [...S.repos.values()];
+    const counts = { hosted: 0, proxy: 0, group: 0 }; all.forEach((r) => counts[r.kind]++);
+    const f = S.repoFilter;
+    const chips = [["all", `전체 ${all.length}`], ["hosted", `hosted ${counts.hosted}`], ["proxy", `proxy ${counts.proxy}`], ["group", `group ${counts.group}`]]
+      .map(([k, l]) => el("button", { type: "button", class: "chip", "aria-pressed": String(f === k), onclick: () => { S.repoFilter = k; renderMain(); } }, l));
+    const list = all.filter((r) => f === "all" || r.kind === f);
+    const byFmt = new Map(); list.forEach((r) => { if (!byFmt.has(r.format)) byFmt.set(r.format, []); byFmt.get(r.format).push(r); });
+    const body = [];
+    for (const [fmt, rs] of byFmt) {
+      body.push(el("div", { class: "grouph" }, fmt, el("span", {}, rs.length)));
+      for (const r of rs) {
+        const on = S.route.id === r.name;
+        const sub = repoSub(r);
+        body.push(el("div", { class: "row repo-row" + (on ? " on" : ""), role: "link", tabindex: "0", "aria-current": on ? "true" : null,
+          onclick: () => go(`#/repos/${encodeURIComponent(r.name)}/${S.route.tab || "props"}`),
+          onkeydown: (e) => { if (e.key === "Enter") go(`#/repos/${encodeURIComponent(r.name)}/${S.route.tab || "props"}`); } },
+          el("span", { class: `kind k-${r.kind}`, title: r.kind }, kindLetter[r.kind]),
+          el("span", { class: "name" }, r.name, r.stats?.error ? el("small", { style: "color:var(--bad)" }, `오류 ${r.stats.error}건`) : sub ? el("small", {}, sub) : null),
+          el("span", { class: "m", style: r.active ? null : "color:var(--bad)" }, r.active ? VIS_LABEL[visibilityOf(r.settings)] : "비활성"),
+          el("span", { class: "m num" }, r.kind === "group" ? "-" : fmtBytes(r.cache.bytes)),
+          el("span", { class: "m num", title: "최근 5분 요청" }, `${fmtN(total5(r))}건`),
+          spark(r.stats?.series || [], on)));
+      }
+    }
+    if (!list.length) body.push(el("div", { class: "empty" }, el("b", {}, "저장소가 없어요"), "새 저장소를 만들면 여기에 나와요."));
+    return [bar("저장소", ...chips, el("span", { class: "end" }, el("button", { type: "button", class: "btn primary", "data-mut": "", onclick: openNewRepo }, icon("plus"), "새 저장소"))), scroll(...body)];
+  },
+  side() {
+    let r = S.repos.get(S.route.id);
+    if (!r) {
+      if (!S.repos.size) return null;
+      return el("div", { class: "empty" }, el("b", {}, "저장소를 골라 주세요"), "목록에서 줄을 누르면 속성과 파일, 설정이 여기에 나와요.");
+    }
+    const tab = S.route.tab || "props";
+    const list = [["props", "속성"]];
+    if (r.kind !== "group") list.push(["files", r.kind === "proxy" ? "캐시 파일" : "파일"]);
+    if (r.kind === "hosted") list.push(["upload", "올리기"]);
+    if (r.kind === "proxy") list.push(["cache", "캐시 관리"]);
+    list.push(["perms", "권한"], ["settings", "설정"], ["client", "클라이언트 설정"]);
+    const base = `#/repos/${encodeURIComponent(r.name)}`;
+    const T = { props: repoProps, files: repoFiles, upload: repoUpload, cache: repoCache, perms: repoPerms, settings: repoSettings, client: repoClient }[tab] || repoProps;
+    return [
+      pageTop(`저장소 / ${r.format}`, r.name, el("div", { class: "url mono" }, `/repository/${r.name}/`, copyBtn(repoUrl(r.name), "주소"))),
+      r.active ? null : el("p", { class: "note", style: "color:var(--bad)" }, "비활성 저장소예요. 모든 요청을 거절하고 group에서도 읽지 않아요."),
+      tabs(base, list, tab), T(r),
+    ];
+  },
+};
+
+function repoProps(r) {
+  const s = r.settings;
+  const writers = [...S.users.values()].filter((u) => u.role === "admin" || u.perms.some((p) => p.repo === r.name && p.perm !== "read") || (u.role === "deployer" && !u.perms.some((p) => p.repo === r.name)));
+  const groups = [...S.repos.values()].filter((g) => g.kind === "group" && g.settings.group?.members.includes(r.name));
+  const tot = total5(r);
+  const props = [
+    ["종류", `${r.kind}, ${r.format}`],
+    r.kind !== "group" ? ["파일", `${fmtN(r.cache.assets)}개, ${fmtBytes(r.cache.bytes)}`] : null,
+    r.kind === "proxy" ? ["원격", el("span", { class: "mono" }, s.proxy.url)] : null,
+    r.kind === "group" ? ["멤버", s.group.members.map((m, i) => el("a", { class: "tag", href: `#/repos/${encodeURIComponent(m)}/props` }, `${i + 1}. ${m}`))] : null,
+    r.kind === "hosted" && r.format === "maven2" ? ["다시 올리기", s.ruleOverrides?.release?.write?.redeploy === "allow" ? "릴리스도 허용" : "릴리스 막음, 스냅숏 허용"] : null,
+    ["공개 범위", VIS_LABEL[visibilityOf(s)]],
+    ["상태", r.active ? "활성" : "비활성"],
+    r.kind === "hosted" ? ["쓸 수 있는 사람", writers.map((u) => el("a", { class: "tag", href: `#/users/${encodeURIComponent(u.username)}` }, u.username))] : null,
+    r.kind !== "group" && r.cache.negative ? ["네거티브 캐시", `${fmtN(r.cache.negative)}개`] : null,
+    groups.length ? ["속한 group", groups.map((g) => el("a", { class: "tag", href: `#/repos/${encodeURIComponent(g.name)}/props` }, g.name))] : null,
+    ["만든 날", fmtDate(r.createdAt)],
+  ].filter(Boolean);
+  const meters = ORDER.filter((k) => r.stats?.[k]).map((k) => el("div", { class: "meter" }, el("span", { class: "st", style: `--c:${OUT[k].c}` }, OUT[k].label), el("i", { style: `--c:${OUT[k].c};width:${(r.stats[k] / Math.max(1, tot) * 100).toFixed(1)}%` }), el("span", { class: "num" }, fmtN(r.stats[k]))));
+  const acts = S.audit.filter((a) => a.target === r.name || a.target.startsWith(r.name + "/") || a.target.startsWith(r.name + ":") || a.target.includes(` / ${r.name}`)).slice(-6).reverse();
+  return [
+    sec(null, el("dl", { class: "props" }, props.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]))),
+    sec("최근 5분 요청", tot ? meters : el("p", { class: "note" }, "최근 5분 동안 들어온 요청이 없어요.")),
+    sec("최근 활동", acts.length ? acts.map(auditEv) : el("p", { class: "note" }, "아직 기록된 활동이 없어요.")),
+  ];
+}
+function auditEv(a) {
+  return el("div", { class: "ev" }, el("span", { class: "av" }, a.username.slice(0, 2)), el("span", {}, auditText(a)), el("time", { title: new Date(a.at * 1000).toLocaleString("ko-KR") }, fmtAgo(a.at)));
+}
+
+function repoFiles(r) {
+  const prefix = S.ui.prefix || "";
+  const key = r.name + "\u0000" + prefix;
+  const data = S.listing.get(key);
+  if (!data) {
+    if (!S.ui.loading) {
+      S.ui.loading = true;
+      send("assets.list", { repo: r.name, prefix }).then((d) => { S.listing.set(key, d); }, (e) => toast(e.message, true)).finally(() => { S.ui.loading = false; renderSide(); });
+    }
+    return sec(null, el("p", { class: "note" }, "파일 목록을 받는 중이에요."));
+  }
+  const parts = prefix.split("/").filter(Boolean);
+  const crumb = el("div", { class: "path-crumb" },
+    el("a", { href: "#", onclick: (e) => { e.preventDefault(); S.ui.prefix = ""; renderSide(); } }, r.name),
+    parts.map((p, i) => [" / ", el("a", { href: "#", onclick: (e) => { e.preventDefault(); S.ui.prefix = parts.slice(0, i + 1).join("/") + "/"; renderSide(); } }, p)]));
+  const isProxy = r.kind === "proxy";
+  const rows = data.entries.map((x) => x.dir
+    ? el("div", { class: "fr" }, icon("folder"), el("span", { class: "nm" }, el("a", { href: "#", onclick: (e) => { e.preventDefault(); S.ui.prefix = x.path + "/"; renderSide(); } }, x.name)), el("small", {}, `${fmtN(x.count)}개`), el("span", { class: "acts" }))
+    : el("div", { class: "fr" }, icon("file"),
+        el("span", { class: "nm", title: `${x.path}\n${originText(x)}, ${fmtAgo(x.at)}` }, x.name, el("br"), el("small", {}, `${originText(x)}, ${fmtAgo(x.at)}`)),
+        el("small", { class: "num" }, fmtBytes(x.size)),
+        el("span", { class: "acts" }, copyBtn(`${repoUrl(r.name)}${x.path}`, "주소"),
+          el("button", { type: "button", class: "btn ghost", "data-mut": "", title: isProxy ? "캐시에서 빼기" : "삭제", "aria-label": `${x.name} ${isProxy ? "캐시에서 빼기" : "삭제"}`, onclick: () => askDelete(r, x) }, icon("x", "width:14px;height:14px")))));
+  const conf = S.ui.del && S.ui.del.repo === r.name ? el("div", { class: "confirm" },
+    `${S.ui.del.name} 파일을 ${isProxy ? "캐시에서 빼요. 다음 요청 때 원격에서 다시 받아요." : "지워요. 이 파일에 기대던 빌드는 실패해요. 되돌릴 수 없어요."}`,
+    el("div", { class: "inline", style: "margin-top:8px" },
+      el("button", { type: "button", class: "btn danger solid", "data-mut": "", onclick: (e) => act(e.currentTarget, () => send("assets.delete", { repo: r.name, path: S.ui.del.path }), isProxy ? "캐시에서 뺐어요." : "파일을 지웠어요.").then(() => { S.ui.del = null; renderSide(); }) }, isProxy ? "캐시에서 빼기" : "지우기"),
+      el("button", { type: "button", class: "btn", onclick: () => { S.ui.del = null; renderSide(); } }, "취소"))) : null;
+  return sec(null, crumb, conf, data.entries.length ? el("div", { class: "files" }, rows)
+    : el("div", { class: "empty" }, el("b", {}, isProxy ? "아직 캐시한 파일이 없어요" : "아직 파일이 없어요"), isProxy ? "클라이언트가 이 저장소로 받으면 여기에 쌓여요." : "올리기 탭이나 반입 메뉴에서 파일을 넣을 수 있어요."));
+}
+const originText = (x) => x.origin === "proxy" ? "원격에서 받음" : x.origin === "import" ? `${x.by} 반입` : `${x.by} 업로드`;
+function askDelete(r, x) { S.ui.del = { repo: r.name, path: x.path, name: x.name }; renderSide(); }
+
+function repoUpload(r) {
+  const k = `up.${r.name}.`;
+  const maven = r.format === "maven2";
+  const mode = maven ? draft(k + "mode", "coords") : "path";
+  const fileInput = el("input", { type: "file", class: "in", id: "upFile", onchange: (e) => { S.ui.file = e.target.files[0] || null; const f = S.ui.file; if (f && mode === "coords") guessCoords(k, f.name); if (f && mode === "path" && !S.draft[k + "path"]) S.draft[k + "path"] = f.name; renderSide(); } });
+  const fname = S.ui.file ? `${S.ui.file.name}, ${fmtBytes(S.ui.file.size)}` : null;
+  const target = uploadPath(k, mode);
+  const fields = mode === "coords" ? [
+    el("div", { class: "inline" }, field("그룹 ID", input(k + "g", { placeholder: "com.goatgan.billing" })), field("아티팩트 ID", input(k + "a", { placeholder: "billing-api" }))),
+    el("div", { class: "inline" }, field("버전", input(k + "v", { placeholder: "1.4.1" })), field("패키징", input(k + "p", {}, "jar")), field("분류자", input(k + "c", { placeholder: "sources" }))),
+    checkbox(k + "pom", "pom 파일이 없으면 만들어 넣기", true),
+  ] : [field("저장소 안 경로", input(k + "path", { placeholder: maven ? "com/goatgan/x/1.0/x-1.0.jar" : "tools/agent/agent-1.2.1.msi", spellcheck: "false" }))];
+  return [
+    sec(null,
+      maven ? el("div", { class: "seg", role: "radiogroup", "aria-label": "올리는 방식", style: "margin-bottom:14px" },
+        [["coords", "Maven 좌표로"], ["path", "경로를 직접"]].map(([v, l]) => el("button", { type: "button", role: "radio", "aria-checked": String(mode === v), onclick: () => { S.draft[k + "mode"] = v; renderSide(); } }, l))) : null,
+      field("파일", fileInput, fname),
+      ...fields,
+      target ? el("p", { class: "note mono", style: "overflow-wrap:anywhere" }, `/repository/${r.name}/${target}`) : null,
+      S.ui.upProg != null ? el("div", { class: "progress" }, el("i", { style: `width:${(S.ui.upProg * 100).toFixed(0)}%` })) : null,
+      el("div", { class: "inline", style: "margin-top:12px" },
+        el("button", { type: "button", class: "btn primary", "data-mut": "", disabled: !S.ui.file || !target || S.ui.upProg != null, onclick: () => doUpload(r, k, target) }, "올리기"))),
+    sec("묶음으로 넣기", el("p", { class: "note", style: "margin:0" }, "zip이나 서버 폴더에 든 파일을 한 번에 넣으려면 ", el("a", { href: `#/imports`, style: "color:var(--accent)" }, "반입 메뉴"), "를 써요.")),
+  ];
+}
+function guessCoords(k, name) {
+  const m = name.match(/^(.+?)-(\d[\w.\-]*?)(?:-(sources|javadoc|tests))?\.(jar|war|pom|zip|aar)$/);
+  if (!m) return;
+  if (!S.draft[k + "a"]) S.draft[k + "a"] = m[1];
+  if (!S.draft[k + "v"]) S.draft[k + "v"] = m[2];
+  S.draft[k + "c"] = m[3] || ""; S.draft[k + "p"] = m[4];
+}
+function uploadPath(k, mode) {
+  if (mode === "path") return (S.draft[k + "path"] || "").trim().replace(/^\/+/, "");
+  const g = (S.draft[k + "g"] || "").trim(), a = (S.draft[k + "a"] || "").trim(), v = (S.draft[k + "v"] || "").trim();
+  if (!g || !a || !v) return "";
+  const c = (S.draft[k + "c"] || "").trim(), p = (S.draft[k + "p"] || "jar").trim();
+  return `${g.replace(/\./g, "/")}/${a}/${v}/${a}-${v}${c ? "-" + c : ""}.${p}`;
+}
+async function doUpload(r, k, path) {
+  const f = S.ui.file;
+  S.ui.upProg = 0; renderSide();
+  try {
+    if (mock) await mock.httpPut(r.name, path, f.size, (p) => { S.ui.upProg = p; const bar = document.querySelector("#side .progress i"); if (bar) bar.style.width = `${(p * 100).toFixed(0)}%`; });
+    else await xhrPut(`/repository/${r.name}/${path}`, f, (p) => { S.ui.upProg = p; });
+    const pomWanted = S.draft[k + "mode"] !== "path" && r.format === "maven2" && draft(k + "pom", true) && !path.endsWith(".pom");
+    if (pomWanted && mock) {
+      const pom = path.replace(/\/[^/]+$/, "/") + path.split("/").slice(-3, -1).join("-") + ".pom";
+      if (!mock.files[r.name].has(pom)) await mock.httpPut(r.name, pom, 900, null).catch(() => {});
+    }
+    toast(`${path.split("/").pop()} 파일을 올렸어요.${pomWanted ? " pom도 같이 넣었어요." : ""}`);
+    S.ui.file = null; clearDraft(k + "path"); clearDraft(k + "v"); clearDraft(k + "c");
+  } catch (e) { toast(e.message || "올리지 못했어요.", true); }
+  S.ui.upProg = null; renderSide();
+}
+function xhrPut(url, file, onProgress) {
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest(); x.open("PUT", url); x.withCredentials = true;
+    x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    x.onload = () => x.status < 300 ? res() : rej({ message: x.status === 409 ? "같은 릴리스가 이미 있어서 다시 올릴 수 없어요." : `올리지 못했어요. 서버 응답 ${x.status}` });
+    x.onerror = () => rej({ message: "네트워크 오류로 올리지 못했어요." });
+    x.send(file);
+  });
+}
+
+function repoCache(r) {
+  const k = `cache.${r.name}.`;
+  const job = [...S.jobs.values()].filter((j) => j.repo === r.name && j.name === "cache.invalidate").pop();
+  const running = job && job.state === "running";
+  return [
+    sec("캐시 만료시키기",
+      field("경로", input(k + "prefix", { placeholder: "비워 두면 저장소 전체", spellcheck: "false" }), "이 경로로 시작하는 파일의 만료 시각을 지금으로 바꿔요. 파일은 지우지 않아요."),
+      S.ui.count && S.ui.count.repo === r.name ? el("div", { class: "confirm info" },
+        `${S.ui.count.prefix || "저장소 전체"}에서 ${fmtN(S.ui.count.assets)}개를 만료시켜요. 다음 요청 때 원격에서 다시 받아요.`,
+        el("div", { class: "inline", style: "margin-top:8px" },
+          el("button", { type: "button", class: "btn primary", "data-mut": "", onclick: (e) => act(e.currentTarget, () => send("cache.invalidate", { repo: r.name, prefix: S.ui.count.prefix })).then(() => { S.ui.count = null; renderSide(); }) }, "만료시키기"),
+          el("button", { type: "button", class: "btn", onclick: () => { S.ui.count = null; renderSide(); } }, "취소")))
+        : el("button", { type: "button", class: "btn", "data-mut": "", disabled: running, onclick: (e) => act(e.currentTarget, () => send("cache.count", { repo: r.name, prefix: (S.draft[k + "prefix"] || "").trim() })).then((d) => { if (d) { S.ui.count = { repo: r.name, prefix: (S.draft[k + "prefix"] || "").trim(), assets: d.assets }; renderSide(); } }) }, "대상 세기"),
+      running ? el("div", { style: "margin-top:12px;font-size:13px" }, `${fmtN(job.total)}개 중 ${fmtN(job.done)}개를 만료시켰어요.`, el("div", { class: "progress" }, el("i", { style: `width:${(job.done / job.total * 100).toFixed(1)}%` })),
+        el("button", { type: "button", class: "btn", style: "margin-top:8px", "data-mut": "", onclick: (e) => act(e.currentTarget, () => send("jobs.cancel", { jobId: job.id })) }, "멈추기")) : null),
+    sec("네거티브 캐시",
+      el("p", { class: "note", style: "margin:0 0 10px" }, `원격에 없다고 기억해 둔 경로가 ${fmtN(r.cache.negative)}개 있어요. 원격에 방금 올라온 파일을 받아야 하면 비워요.`),
+      el("button", { type: "button", class: "btn", "data-mut": "", disabled: !r.cache.negative, onclick: (e) => act(e.currentTarget, () => send("negativeCache.clear", { repo: r.name }), (d) => `네거티브 캐시 ${fmtN(d.removed)}개를 비웠어요.`) }, "비우기")),
+  ];
+}
+
+const PERM_LABEL = { read: "읽기", write: "쓰기", admin: "관리" };
+function effective(u, repo) {
+  if (u.role === "admin") return ["admin", "역할이 admin"];
+  const p = u.perms.find((x) => x.repo === repo);
+  if (p) return [p.perm, "직접 줌"];
+  return [u.role === "deployer" ? "write" : "read", `역할이 ${u.role}`];
+}
+function repoPerms(r) {
+  const k = `perm.${r.name}.`;
+  const users = [...S.users.values()];
+  const explicit = users.filter((u) => u.perms.some((p) => p.repo === r.name));
+  const rows = users.map((u) => {
+    const [perm, why] = effective(u, r.name);
+    const direct = u.perms.some((p) => p.repo === r.name);
+    return el("div", { class: "ev", style: "grid-template-columns:20px 1fr auto auto;align-items:center" },
+      el("span", { class: "av" }, u.username.slice(0, 2)),
+      el("span", {}, el("a", { href: `#/users/${encodeURIComponent(u.username)}` }, u.username), el("br"), el("small", { class: "muted" }, why)),
+      el("span", {}, PERM_LABEL[perm]),
+      direct ? el("button", { type: "button", class: "btn ghost", "data-mut": "", onclick: (e) => act(e.currentTarget, () => send("perms.revoke", { username: u.username, repo: r.name }), `${u.username}에게 따로 준 권한을 뺐어요.`) }, "빼기") : el("span"));
+  });
+  const candidates = users.filter((u) => u.role !== "admin");
+  return [
+    sec("사용자별 권한", rows, el("p", { class: "note" }, visibilityOf(r.settings) !== "private" ? "로그인하지 않아도 읽을 수 있어요." : "로그인해야 읽을 수 있어요.", " 역할에서 오는 권한은 사용자 화면에서 바꿔요.")),
+    sec("권한 따로 주기",
+      candidates.length ? [
+        el("div", { class: "inline" },
+          select(k + "user", candidates.map((u) => [u.username, u.username]), candidates[0].username),
+          select(k + "perm", [["read", "읽기"], ["write", "쓰기"], ["admin", "관리"]], "write"),
+          el("button", { type: "button", class: "btn", "data-mut": "", onclick: (e) => { const u = draft(k + "user"), p = draft(k + "perm"); act(e.currentTarget, () => send("perms.set", { username: u, repo: r.name, perm: p }), `${u}에게 ${PERM_LABEL[p]} 권한을 줬어요.`); } }, "주기")),
+        el("p", { class: "note" }, "토큰으로 접속하면 이 권한과 토큰 범위 중 좁은 쪽이 적용돼요."),
+      ] : el("p", { class: "note" }, "admin이 아닌 사용자가 없어요.")),
+  ];
+}
+
+function repoSettings(r) {
+  const k = `set.${r.name}.`;
+  const s = r.settings;
+  const parts = [];
+  if (r.kind === "proxy") {
+    parts.push(field("원격 주소", input(k + "url", { spellcheck: "false" }, s.proxy.url)));
+    parts.push(el("div", { class: "inline" }, field("원격 계정", input(k + "user", { autocomplete: "off" }, s.proxy.username || ""), "원격이 로그인을 요구할 때만"), field("비밀번호", input(k + "pw", { type: "password", autocomplete: "new-password", placeholder: "바꿀 때만 입력" }))));
+  }
+  if (r.kind === "group") {
+    const members = draft(k + "members", s.group.members.slice());
+    const cands = [...S.repos.values()].filter((x) => x.format === r.format && x.kind !== "group" && !members.includes(x.name));
+    const mv = (i, d) => { const m = members.slice(); [m[i], m[i + d]] = [m[i + d], m[i]]; S.draft[k + "members"] = m; renderSide(); };
+    parts.push(el("div", { class: "f" }, el("span", {}, "멤버"), el("small", {}, "위에서부터 차례로 찾고, 메타데이터는 모두 합쳐요."),
+      el("ol", { class: "members" }, members.map((m, i) => el("li", {}, el("span", {}, m),
+        el("button", { type: "button", class: "btn ghost", disabled: i === 0, "aria-label": `${m} 위로`, onclick: () => mv(i, -1) }, "위로"),
+        el("button", { type: "button", class: "btn ghost", disabled: i === members.length - 1, "aria-label": `${m} 아래로`, onclick: () => mv(i, 1) }, "아래로"),
+        el("button", { type: "button", class: "btn ghost", "aria-label": `${m} 빼기`, onclick: () => { S.draft[k + "members"] = members.filter((x) => x !== m); renderSide(); } }, "빼기")))),
+      cands.length ? el("div", { class: "inline" }, cands.map((c) => el("button", { type: "button", class: "btn", onclick: () => { S.draft[k + "members"] = members.concat(c.name); renderSide(); } }, icon("plus"), c.name))) : null));
+  }
+  parts.push(field("공개 범위", select(k + "vis", VISIBILITY, visibilityOf(s)), VIS_HINT));
+  if (r.kind === "hosted" && r.format === "maven2") parts.push(checkbox(k + "redeploy", "같은 릴리스 버전을 다시 올릴 수 있게 하기", s.ruleOverrides?.release?.write?.redeploy === "allow"));
+  const ro = { ...(s.ruleOverrides || {}) }; if (ro.release?.write?.redeploy) { delete ro.release; }
+  parts.push(field("룰 덮어쓰기", textarea(k + "rules", Object.keys(ro).length ? JSON.stringify(ro, null, 2) : ""), "형식 룰을 이 저장소에서만 바꿔요. 룰 id를 키로 쓰는 JSON이에요."));
+  if (S.ui.ruleErr) parts.push(el("p", { class: "err" }, S.ui.ruleErr));
+  parts.push(el("div", { class: "inline" },
+    el("button", { type: "button", class: "btn primary", "data-mut": "", onclick: (e) => saveRepo(e.currentTarget, r, k) }, "설정 저장"),
+    el("button", { type: "button", class: "btn", onclick: () => { clearDraft(k); S.ui.ruleErr = null; renderSide(); } }, "되돌리기")));
+
+  const delK = `del.${r.name}`;
+  const typed = draft(delK, "");
+  const danger = sec("저장소 삭제",
+    el("p", { class: "note", style: "margin:0 0 10px" }, r.kind === "group" ? "group만 지워요. 멤버 저장소와 파일은 그대로예요." : `파일 ${fmtN(r.cache.assets)}개, ${fmtBytes(r.cache.bytes)}가 함께 지워져요. 되돌릴 수 없어요.`),
+    field(`지우려면 ${r.name}을 그대로 적어 주세요`, input(delK, { autocomplete: "off", spellcheck: "false" })),
+    el("button", { type: "button", class: "btn danger solid", "data-mut": "", disabled: typed !== r.name, onclick: (e) => act(e.currentTarget, () => send("repo.delete", { name: r.name }), `${r.name} 저장소를 지웠어요.`) }, "저장소 삭제"));
+  return [sec(null, parts), repoState(r), danger];
+}
+/* 비활성화는 되돌릴 수 있지만 바로 클라이언트가 실패하니 한 번 더 눌러요. 설정 저장과 따로 repo.setActive를 보내요. */
+function repoState(r) {
+  const set = (active, done) => async (e) => {
+    const ok = await act(e.currentTarget, () => send("repo.setActive", { name: r.name, active }), done);
+    if (ok) { S.ui.disableAsk = null; renderSide(); }
+  };
+  const asking = S.ui.disableAsk === r.name;
+  return sec("저장소 상태",
+    el("p", { class: "note", style: "margin:0 0 10px" }, r.active
+      ? "비활성화하면 모든 요청을 거절하고 group에서도 읽지 않아요. 반입, 번들, 정리도 멈춰요. 설정과 파일은 그대로 남아요."
+      : "비활성 상태예요. 활성화하면 지금 설정 그대로 다시 응답해요."),
+    !r.active ? el("button", { type: "button", class: "btn primary", "data-mut": "", onclick: set(true, `${r.name} 저장소를 활성화했어요.`) }, "다시 활성화")
+      : asking ? el("div", { class: "inline" },
+        el("button", { type: "button", class: "btn danger solid", "data-mut": "", onclick: set(false, `${r.name} 저장소를 비활성화했어요.`) }, "비활성화하기"),
+        el("button", { type: "button", class: "btn", onclick: () => { S.ui.disableAsk = null; renderSide(); } }, "취소"))
+        : el("button", { type: "button", class: "btn danger", "data-mut": "", onclick: () => { S.ui.disableAsk = r.name; renderSide(); } }, "비활성화"));
+}
+async function saveRepo(btn, r, k) {
+  let ro = {};
+  const raw = (S.draft[k + "rules"] ?? (() => { const x = { ...(r.settings.ruleOverrides || {}) }; delete x.release; return Object.keys(x).length ? JSON.stringify(x) : ""; })()).trim();
+  if (raw) { try { ro = JSON.parse(raw); S.ui.ruleErr = null; } catch (e) { S.ui.ruleErr = `JSON을 읽지 못했어요. ${e.message}`; renderSide(); return; } }
+  const redeploy = k + "redeploy" in S.draft ? S.draft[k + "redeploy"] : r.settings.ruleOverrides?.release?.write?.redeploy === "allow";
+  if (r.kind === "hosted" && r.format === "maven2" && redeploy) ro.release = { write: { redeploy: "allow" } };
+  const s = { visibility: S.draft[k + "vis"] ?? visibilityOf(r.settings) };
+  if (Object.keys(ro).length) s.ruleOverrides = ro;
+  if (r.kind === "proxy") s.proxy = { url: (S.draft[k + "url"] ?? r.settings.proxy.url).trim(), username: (S.draft[k + "user"] ?? r.settings.proxy.username ?? "").trim(), password: S.draft[k + "pw"] || "" };
+  if (r.kind === "group") s.group = { members: S.draft[k + "members"] ?? r.settings.group.members };
+  const ok = await act(btn, () => send("repo.update", { name: r.name, settings: s }), "설정을 저장했어요.");
+  if (ok) { clearDraft(k); renderSide(); }
+}
+
+function repoClient(r) {
+  const url = repoUrl(r.name);
+  const snips = [];
+  if (r.format === "maven2") {
+    if (r.kind !== "hosted") snips.push(["이 저장소로 의존성 받기", "~/.m2/settings.xml", `<settings>
+  <mirrors>
+    <mirror>
+      <id>goatgan</id>
+      <mirrorOf>*</mirrorOf>
+      <url>${url}</url>
+    </mirror>
+  </mirrors>${visibilityOf(r.settings) !== "private" ? "" : `
+  <servers>
+    <server>
+      <id>goatgan</id>
+      <username>사용자 이름</username>
+      <password>goatgan_ 토큰</password>
+    </server>
+  </servers>`}
+</settings>`]);
+    if (r.kind === "hosted") snips.push(["이 저장소에 배포하기", "pom.xml", `<distributionManagement>
+  <${/snapshot/i.test(r.name) ? "snapshotRepository" : "repository"}>
+    <id>goatgan</id>
+    <url>${url}</url>
+  </${/snapshot/i.test(r.name) ? "snapshotRepository" : "repository"}>
+</distributionManagement>`], ["배포할 때 쓸 계정", "~/.m2/settings.xml", `<servers>
+  <server>
+    <id>goatgan</id>
+    <username>ci</username>
+    <password>goatgan_ 토큰</password>
+  </server>
+</servers>`]);
+    snips.push(["Gradle", "settings.gradle.kts", `dependencyResolutionManagement {
+  repositories {
+    maven {
+      url = uri("${url}")${visibilityOf(r.settings) !== "private" ? "" : `
+      credentials {
+        username = providers.gradleProperty("goatganUser").get()
+        password = providers.gradleProperty("goatganToken").get()
+      }`}
+    }
+  }
+}`]);
+  } else {
+    snips.push(["curl로 올리고 받기", "터미널", `curl -u 사용자:goatgan_토큰 -T agent.msi ${url}tools/agent/agent.msi
+curl -u 사용자:goatgan_토큰 -O ${url}tools/agent/agent.msi`]);
+  }
+  return snips.map(([t, where, code]) => sec(null, el("div", { class: "snip-h" }, el("span", {}, t, " ", el("span", { class: "muted" }, where)), el("button", { type: "button", class: "btn", onclick: () => copy(code, "설정") }, icon("copy", "width:14px;height:14px"), "복사")), el("pre", { class: "snip" }, code)));
+}
+
+/* 새 저장소 대화상자 */
+function openNewRepo() {
+  clearDraft("new.");
+  S.ui.newErr = null; S.ui.visTouched = false;
+  drawNewRepo();
+  $("dlg").showModal();
+  setTimeout(() => $("d-new_name")?.focus(), 0);
+}
+const defaultVisibility = (kind) => kind === "hosted" ? "private" : "public";
+function drawNewRepo() {
+  const d = $("dlg");
+  const kind = draft("new.kind", "hosted"), fmt = draft("new.format", "maven2");
+  const extra = [];
+  if (kind === "proxy") extra.push(field("원격 주소", input("new.url", { spellcheck: "false", placeholder: "https://" }, fmt === "maven2" ? "https://repo1.maven.org/maven2/" : "")));
+  if (kind === "group") {
+    const cands = [...S.repos.values()].filter((x) => x.format === fmt && x.kind !== "group");
+    const mem = draft("new.members", []);
+    extra.push(el("div", { class: "f" }, el("span", {}, "멤버"), el("small", {}, "고른 순서대로 찾아요."),
+      cands.length ? cands.map((c) => el("label", { class: "check" }, el("input", { type: "checkbox", checked: mem.includes(c.name), onchange: (e) => { S.draft["new.members"] = e.target.checked ? mem.concat(c.name) : mem.filter((x) => x !== c.name); drawNewRepo(); } }), c.name, el("span", { class: "muted" }, c.kind), mem.includes(c.name) ? el("span", { class: "muted", style: "margin-left:auto" }, `${mem.indexOf(c.name) + 1}번째`) : null))
+        : el("small", {}, `${fmt} 형식의 hosted나 proxy 저장소가 아직 없어요.`)));
+  }
+  d.replaceChildren(el("form", { method: "dialog", onsubmit: (e) => { e.preventDefault(); createRepo(e.submitter); } },
+    el("div", { class: "dlg-h" }, "새 저장소"),
+    el("div", { class: "dlg-b" },
+      field("이름", input("new.name", { placeholder: "maven-thirdparty", spellcheck: "false", autocomplete: "off" }), "주소에 들어가요. 소문자, 숫자, 점, 밑줄, 하이픈만 써요."),
+      el("div", { class: "inline", style: "align-items:flex-start" },
+        field("형식", el("select", { class: "in", id: "d-new_format", onchange: (e) => { S.draft["new.format"] = e.target.value; S.draft["new.members"] = []; delete S.draft["new.url"]; drawNewRepo(); } }, [["maven2", "maven2"], ["raw", "raw"]].map(([v, l]) => el("option", { value: v, selected: v === fmt ? "" : null }, l)))),
+        el("div", { class: "f" }, el("span", {}, "종류"), el("div", { class: "seg", role: "radiogroup", "aria-label": "종류" }, [["hosted", "hosted"], ["proxy", "proxy"], ["group", "group"]].map(([v, l]) => el("button", { type: "button", role: "radio", "aria-checked": String(kind === v), onclick: () => { S.draft["new.kind"] = v; if (!S.ui.visTouched) delete S.draft["new.vis"]; drawNewRepo(); } }, l))))),
+      el("p", { class: "note", style: "margin:-4px 0 12px" }, { hosted: "직접 올린 파일을 보관해요.", proxy: "원격 저장소에서 받은 파일을 캐시해요. 외부망이 끊겨도 캐시한 파일은 계속 내보내요.", group: "여러 저장소를 주소 하나로 묶어요." }[kind]),
+      ...extra,
+      field("공개 범위", select("new.vis", VISIBILITY, defaultVisibility(kind), () => { S.ui.visTouched = true; }), VIS_HINT),
+      S.ui.newErr ? el("p", { class: "err" }, S.ui.newErr) : null),
+    el("div", { class: "dlg-f" }, el("button", { type: "button", class: "btn", onclick: () => d.close() }, "취소"), el("button", { type: "submit", class: "btn primary", "data-mut": "" }, "저장소 만들기"))));
+}
+async function createRepo(btn) {
+  const kind = draft("new.kind"), fmt = draft("new.format"), name = (S.draft["new.name"] || "").trim();
+  const settings = { visibility: draft("new.vis", defaultVisibility(kind)) };
+  if (kind === "proxy") settings.proxy = { url: (S.draft["new.url"] ?? (fmt === "maven2" ? "https://repo1.maven.org/maven2/" : "")).trim() };
+  if (kind === "group") settings.group = { members: draft("new.members", []) };
+  btn && (btn.disabled = true);
+  try {
+    await send("repo.create", { name, format: fmt, kind, settings });
+    $("dlg").close(); toast(`${name} 저장소를 만들었어요.`);
+    go(`#/repos/${encodeURIComponent(name)}/${kind === "hosted" ? "upload" : "props"}`);
+  } catch (e) { S.ui.newErr = e.message; drawNewRepo(); }
+  finally { if (btn && btn.isConnected) btn.disabled = false; }
+}
+
+/* ---------- 실시간 요청 ---------- */
+PAGES.live = {
+  main() {
+    const f = S.liveFilter;
+    const chips = [["all", "전체"], ["fetch", "원격까지 간 요청"], ["error", "오류와 없음"], ["upload", "업로드"]]
+      .map(([k, l]) => el("button", { type: "button", class: "chip", "aria-pressed": String(f === k), onclick: () => { S.liveFilter = k; renderMain(); } }, l));
+    const rows = S.log.filter(liveMatch).slice(-200).reverse().map(liveRow);
+    return [
+      bar("실시간 요청", ...chips, el("span", { class: "end" }, el("button", { type: "button", class: "btn", id: "pauseBtn", "aria-pressed": String(S.livePaused), onclick: () => { S.livePaused = !S.livePaused; S.liveMissed = 0; renderMain(); } }, S.livePaused ? (S.liveMissed ? `새 요청 ${fmtN(S.liveMissed)}건 보기` : "이어 보기") : "멈추기"))),
+      scroll(el("table", { class: "t" }, el("thead", {}, el("tr", {}, el("th", {}, "시각"), el("th", {}, "저장소"), el("th", {}, "경로"), el("th", {}, "결과"), el("th", { class: "num" }, "상태"), el("th", { class: "num" }, "시간"))),
+        el("tbody", { id: "liveBody" }, rows)),
+        rows.length ? null : el("div", { class: "empty" }, el("b", {}, "아직 들어온 요청이 없어요"), "mvn이나 curl로 저장소를 부르면 여기에 쌓여요.")),
+    ];
+  },
+  side() {
+    const n = S.network;
+    const items = [...S.repos.values()];
+    const sum = Object.fromEntries(ORDER.map((k) => [k, 0]));
+    items.filter((r) => r.kind !== "group").forEach((r) => ORDER.forEach((k) => { sum[k] += r.stats?.[k] || 0; }));
+    const tot = ORDER.reduce((a, k) => a + sum[k], 0);
+    return [
+      pageTop("서버", "지금 상태"),
+      netSection(n),
+      sec("최근 5분, 저장소 기준", tot ? ORDER.map((k) => el("div", { class: "meter" }, el("span", { class: "st", style: `--c:${OUT[k].c}` }, OUT[k].label), el("i", { style: `--c:${OUT[k].c};width:${(sum[k] / tot * 100).toFixed(1)}%` }), el("span", { class: "num" }, fmtN(sum[k]))))
+        : el("p", { class: "note" }, "아직 요청이 없어요."),
+        tot ? el("p", { class: "note" }, `${Math.round((sum.hit + sum.stale) / tot * 100)}%는 원격에 가지 않고 끝났어요.`) : null),
+      sec("서버", el("dl", { class: "props" },
+        el("dt", {}, "이름"), el("dd", {}, S.hello ? `${S.hello.server.name}, ${S.hello.server.version}` : "-"),
+        el("dt", {}, "실행"), el("dd", {}, S.service ? (S.service.state === "draining" ? `멈추는 중, 남은 요청 ${S.service.inflight}개` : `${fmtAgo(S.service.startedAt).replace(" 전", "")}째`) : "-"))),
+    ];
+  },
+};
+function netSection(n) {
+  if (!n) return sec("외부망", el("p", { class: "note" }, "아직 확인하지 않았어요."));
+  const line = n.mode === "offline" ? "오프라인으로 고정했어요. 캐시에 있는 파일만 내보내요."
+    : n.mode === "online" ? (n.lastError ? `원격이 응답하지 않아요. ${n.lastError}` : "요청마다 원격을 확인해요.")
+    : n.offline ? `원격 확인이 두 번 연속 실패해서 끊었어요. 마지막 확인은 ${fmtAgo(n.lastProbe)}.`
+    : `${fmtAgo(n.lastProbe)}에 확인했고 원격이 응답해요.`;
+  return sec("외부망",
+    el("div", { class: "seg", role: "radiogroup", "aria-label": "네트워크 모드" },
+      [["online", "온라인"], ["auto", "자동"], ["offline", "오프라인"]].map(([v, l]) => el("button", { type: "button", role: "radio", "aria-checked": String(n.mode === v), "data-mut": "",
+        onclick: (e) => { if (n.mode !== v) act(e.currentTarget, () => send("network.setMode", { mode: v }), { online: "온라인으로 바꿨어요. 요청마다 원격을 확인해요.", auto: "자동으로 바꿨어요. 원격을 지금 한 번 확인했어요.", offline: "오프라인으로 바꿨어요. 캐시에 있는 파일만 내보내요." }[v]); } }, l))),
+    el("p", { class: "note", style: "margin-top:10px" }, el("span", { class: "st", style: `--c:${n.offline ? "var(--warn)" : n.lastError ? "var(--warn)" : "var(--ok)"}` }, line)),
+    n.mode === "auto" ? el("button", { type: "button", class: "btn", style: "margin-top:10px", "data-mut": "", onclick: (e) => act(e.currentTarget, () => send("network.probe"), (d) => d.offline ? "원격이 아직 응답하지 않아요." : "원격이 응답해요.") }, "지금 확인") : null);
+}
+function liveMatch(ev) {
+  if (ev.dropped) return true;
+  const f = S.liveFilter;
+  return f === "all" || (f === "fetch" && (ev.outcome === "fetch" || ev.outcome === "stale")) || (f === "error" && (ev.outcome === "error" || ev.outcome === "miss")) || (f === "upload" && ev.outcome === "upload");
+}
+function liveRow(ev) {
+  if (ev.dropped) return el("tr", { class: "dropped" }, el("td", {}, fmtClock(ev.at)), el("td", { colspan: 5 }, `요청 ${fmtN(ev.dropped)}건은 서버가 바빠서 여기 적지 못했어요. 저장소 숫자에는 들어가 있어요.`));
+  const o = OUT[ev.outcome];
+  return el("tr", {},
+    el("td", {}, fmtClock(ev.at)),
+    el("td", {}, ev.repo, ev.via ? el("span", { class: "via" }, ` ${ev.via}에서`) : null),
+    el("td", { class: "p", title: `${ev.method} ${ev.path}` }, ev.method === "GET" ? ev.path : `${ev.method} ${ev.path}`),
+    el("td", {}, el("span", { class: "st", style: `--c:${o.c}` }, o.label)),
+    el("td", { class: "num" }, String(ev.status)),
+    el("td", { class: "num" }, ev.ms >= 1000 ? `${(ev.ms / 1000).toFixed(1)}s` : `${ev.ms}ms`));
+}
+function onRequest(ev) {
+  S.log.push(ev); if (S.log.length > 400) S.log.splice(0, S.log.length - 400);
+  if (S.route.page !== "live" || !liveMatch(ev)) return;
+  if (S.livePaused) { if (!ev.dropped) { S.liveMissed++; const b = $("pauseBtn"); if (b) b.textContent = `새 요청 ${fmtN(S.liveMissed)}건 보기`; } return; }
+  const body = $("liveBody"); if (!body) return;
+  body.prepend(liveRow(ev));
+  while (body.rows.length > 200) body.lastChild.remove();
+  const empty = document.querySelector("#main .empty"); if (empty) empty.remove();
+}
+
+/* ---------- 반입 ---------- */
+const JOB_NAME = { "cache.invalidate": "캐시 만료", "import.dir": "서버 폴더 반입", "import.archive": "zip 반입" };
+PAGES.imports = {
+  main() {
+    const jobs = [...S.jobs.values()].reverse();
+    const rows = jobs.map((j) => el("div", { class: "row", style: "grid-template-columns:minmax(0,1fr) 140px 120px;cursor:default" },
+      el("span", { class: "name" }, `${JOB_NAME[j.name] || j.name}, ${j.repo}`, el("small", { class: "mono" }, j.detail)),
+      j.state === "running" ? el("span", {}, el("span", { class: "m" }, `${fmtN(j.done)} / ${fmtN(j.total)}`), el("div", { class: "progress" }, el("i", { style: `width:${(j.done / j.total * 100).toFixed(1)}%` })))
+        : el("span", { class: "st m", style: `--c:${j.state === "done" ? "var(--ok)" : "var(--idle)"}` }, j.state === "done" ? `${fmtN(j.total)}개 끝남` : `멈춤, ${fmtN(j.done)}개 처리`),
+      el("span", { class: "m num" }, j.state === "running" ? el("button", { type: "button", class: "btn", "data-mut": "", onclick: (e) => act(e.currentTarget, () => send("jobs.cancel", { jobId: j.id })) }, "멈추기") : fmtAgo(j.finishedAt || j.startedAt))));
+    return [bar("반입과 작업"), scroll(rows.length ? rows : el("div", { class: "empty" }, el("b", {}, "아직 작업이 없어요"), "오른쪽에서 zip 파일이나 서버 폴더를 저장소에 넣을 수 있어요. 캐시 만료도 여기에 함께 쌓여요."))];
+  },
+  side() {
+    const hosted = [...S.repos.values()].filter((r) => r.kind === "hosted");
+    if (!hosted.length) return [pageTop("반입", "새 반입"), sec(null, el("p", { class: "note" }, "반입할 hosted 저장소가 없어요. 저장소 메뉴에서 먼저 만들어 주세요."))];
+    const mode = draft("imp.mode", "archive");
+    return [
+      pageTop("반입", "새 반입", el("p", { class: "note", style: "margin:2px 0 0" }, "망 밖에서 받아 온 파일 묶음을 저장소에 넣어요.")),
+      sec(null,
+        field("넣을 저장소", select("imp.repo", hosted.map((r) => [r.name, `${r.name}, ${r.format}`]), hosted[0].name)),
+        el("div", { class: "seg", role: "radiogroup", "aria-label": "가져올 곳", style: "margin-bottom:14px" },
+          [["archive", "zip 파일"], ["dir", "서버 폴더"]].map(([v, l]) => el("button", { type: "button", role: "radio", "aria-checked": String(mode === v), onclick: () => { S.draft["imp.mode"] = v; renderSide(); } }, l))),
+        mode === "archive"
+          ? field("파일", el("input", { type: "file", class: "in", id: "impFile", accept: ".zip,.tar.gz,.tgz", onchange: (e) => { S.ui.impFile = e.target.files[0] || null; renderSide(); } }), S.ui.impFile ? `${S.ui.impFile.name}, ${fmtBytes(S.ui.impFile.size)}` : ".zip, .tar.gz, .tgz")
+          : field("서버의 폴더 경로", input("imp.dir", { placeholder: "/mnt/usb/m2/repository", spellcheck: "false" }), "USB나 공유 폴더를 서버에 붙인 경로예요."),
+        field("앞에서 뺄 폴더 수", input("imp.strip", { type: "number", min: "0" }, "0"), "묶음 안 경로가 repository/com/... 처럼 시작하면 1이에요."),
+        el("button", { type: "button", class: "btn primary", "data-mut": "", disabled: mode === "archive" ? !S.ui.impFile : !(S.draft["imp.dir"] || "").trim(), onclick: (e) => startImport(e.currentTarget, mode) }, "반입 시작")),
+    ];
+  },
+};
+async function startImport(btn, mode) {
+  const repo = draft("imp.repo"), strip = Number(draft("imp.strip", "0")) || 0;
+  const r = await act(btn, () => mode === "archive"
+    ? send("import.archive", { repo, uploadId: S.ui.impFile.name, strip })
+    : send("import.dir", { repo, dir: S.draft["imp.dir"].trim(), strip }), "반입을 시작했어요. 왼쪽 목록에서 진행을 볼 수 있어요.");
+  if (r) { S.ui.impFile = null; delete S.draft["imp.dir"]; renderSide(); }
+}
+
+/* ---------- 사용자 ---------- */
+PAGES.users = {
+  main() {
+    const users = [...S.users.values()];
+    const tokCount = (u) => [...S.tokens.values()].filter((t) => t.username === u).length;
+    const rows = users.map((u) => {
+      const on = S.route.id === u.username;
+      return el("div", { class: "row" + (on ? " on" : ""), style: "grid-template-columns:24px minmax(0,1fr) 90px 150px 70px", role: "link", tabindex: "0",
+        onclick: () => go(`#/users/${encodeURIComponent(u.username)}`), onkeydown: (e) => { if (e.key === "Enter") go(`#/users/${encodeURIComponent(u.username)}`); } },
+        el("span", { class: "av", style: "width:24px;height:24px;font-size:11px" }, u.username.slice(0, 2)),
+        el("span", { class: "name" }, u.username, u.username === S.hello?.user.name ? el("small", {}, "나") : null),
+        el("span", { class: "m" }, u.role),
+        el("span", { class: "m" }, u.perms.length ? `저장소 ${u.perms.length}개에 따로 권한` : "역할대로"),
+        el("span", { class: "m num" }, `토큰 ${tokCount(u.username)}`));
+    });
+    return [bar("사용자", el("span", { class: "end" }, el("button", { type: "button", class: "btn primary", "data-mut": "", onclick: openNewUser }, icon("plus"), "새 사용자"))), scroll(rows)];
+  },
+  side() {
+    const u = S.users.get(S.route.id);
+    if (!u) return el("div", { class: "empty" }, el("b", {}, "사용자를 골라 주세요"), "역할, 비밀번호, 저장소 권한, 토큰을 여기서 다뤄요.");
+    const me = u.username === S.hello?.user.name;
+    const k = `user.${u.username}.`;
+    const toks = [...S.tokens.values()].filter((t) => t.username === u.username);
+    const repos = [...S.repos.values()];
+    const permRows = u.perms.map((p) => el("div", { class: "ev", style: "grid-template-columns:1fr auto auto;align-items:center" },
+      el("a", { href: `#/repos/${encodeURIComponent(p.repo)}/perms` }, p.repo), el("span", {}, PERM_LABEL[p.perm]),
+      el("button", { type: "button", class: "btn ghost", "data-mut": "", onclick: (e) => act(e.currentTarget, () => send("perms.revoke", { username: u.username, repo: p.repo }), `${p.repo} 권한을 뺐어요.`) }, "빼기")));
+    const rest = repos.filter((r) => !u.perms.some((p) => p.repo === r.name));
+    return [
+      pageTop("사용자", u.username, el("p", { class: "note", style: "margin:2px 0 0" }, `${fmtDate(u.createdAt)}에 만들었어요.`)),
+      sec("역할",
+        el("div", { class: "seg", role: "radiogroup", "aria-label": "역할" }, ["admin", "deployer", "reader"].map((r) => el("button", { type: "button", role: "radio", "aria-checked": String(u.role === r), "data-mut": "", disabled: me && r !== "admin",
+          onclick: (e) => { if (u.role !== r) act(e.currentTarget, () => send("users.update", { username: u.username, role: r }), `${u.username}의 역할을 ${r}로 바꿨어요.`); } }, r))),
+        el("p", { class: "note" }, `${ROLE[u.role]}.`, me ? " 지금 로그인한 계정이라 admin에서 바꿀 수 없어요." : "")),
+      u.role === "admin" ? null : sec("저장소 권한",
+        permRows.length ? permRows : el("p", { class: "note", style: "margin:0 0 10px" }, "따로 준 권한이 없어서 역할대로 적용돼요."),
+        rest.length ? el("div", { class: "inline", style: "margin-top:8px" },
+          select(k + "repo", rest.map((r) => [r.name, r.name]), rest[0].name),
+          select(k + "perm", [["read", "읽기"], ["write", "쓰기"], ["admin", "관리"]], "read"),
+          el("button", { type: "button", class: "btn", "data-mut": "", onclick: (e) => { const r = draft(k + "repo"), p = draft(k + "perm"); act(e.currentTarget, () => send("perms.set", { username: u.username, repo: r, perm: p }), `${r}에 ${PERM_LABEL[p]} 권한을 줬어요.`).then(() => clearDraft(k + "repo")); } }, "주기")) : null),
+      sec(["토큰", el("a", { class: "btn ghost", href: `#/tokens/new/${encodeURIComponent(u.username)}` }, icon("plus"), "새 토큰")],
+        toks.length ? toks.map((t) => el("div", { class: "ev", style: "grid-template-columns:1fr auto" }, el("a", { href: `#/tokens/${t.id}` }, t.name, el("span", { class: "muted" }, `  ${t.scopes.join(", ")}`)), el("time", {}, expiryText(t))))
+          : el("p", { class: "note", style: "margin:0" }, "토큰이 없어요. CI나 빌드 서버에는 비밀번호 대신 토큰을 써요.")),
+      sec("비밀번호 바꾸기",
+        el("div", { class: "inline" }, input(k + "pw", { type: "password", autocomplete: "new-password", placeholder: "8자 이상" }),
+          el("button", { type: "button", class: "btn", "data-mut": "", disabled: (S.draft[k + "pw"] || "").length < 8, onclick: (e) => act(e.currentTarget, () => send("users.update", { username: u.username, password: S.draft[k + "pw"] }), "비밀번호를 바꿨어요.").then((ok) => { if (ok) { delete S.draft[k + "pw"]; renderSide(); } }) }, "바꾸기"))),
+      me ? null : sec("사용자 삭제",
+        el("p", { class: "note", style: "margin:0 0 10px" }, `토큰 ${toks.length}개도 함께 폐기돼요. 그 토큰을 쓰는 빌드는 바로 실패해요.`),
+        S.ui.delUser === u.username
+          ? el("div", { class: "inline" }, el("button", { type: "button", class: "btn danger solid", "data-mut": "", onclick: (e) => act(e.currentTarget, () => send("users.delete", { username: u.username }), `${u.username}을 지웠어요.`) }, `${u.username} 지우기`), el("button", { type: "button", class: "btn", onclick: () => { S.ui.delUser = null; renderSide(); } }, "취소"))
+          : el("button", { type: "button", class: "btn danger", "data-mut": "", onclick: () => { S.ui.delUser = u.username; renderSide(); } }, "사용자 삭제")),
+    ];
+  },
+};
+function openNewUser() {
+  clearDraft("nu."); S.ui.newErr = null;
+  const d = $("dlg");
+  const draw = () => d.replaceChildren(el("form", { method: "dialog", onsubmit: async (e) => {
+      e.preventDefault();
+      try { await send("users.create", { username: (S.draft["nu.name"] || "").trim(), password: S.draft["nu.pw"] || "", role: draft("nu.role", "reader") }); d.close(); toast(`${S.draft["nu.name"]} 사용자를 만들었어요.`); go(`#/users/${encodeURIComponent(S.draft["nu.name"].trim())}`); }
+      catch (err) { S.ui.newErr = err.message; draw(); }
+    } },
+    el("div", { class: "dlg-h" }, "새 사용자"),
+    el("div", { class: "dlg-b" },
+      field("아이디", input("nu.name", { autocomplete: "off", spellcheck: "false", placeholder: "build-server" })),
+      field("처음 비밀번호", input("nu.pw", { type: "password", autocomplete: "new-password", placeholder: "8자 이상" }), "사용자에게 따로 알려 주세요. 로그인한 뒤 바꿀 수 있어요."),
+      el("div", { class: "f" }, el("span", {}, "역할"), el("div", { class: "seg", role: "radiogroup", "aria-label": "역할" }, ["admin", "deployer", "reader"].map((r) => el("button", { type: "button", role: "radio", "aria-checked": String(draft("nu.role", "reader") === r), onclick: () => { S.draft["nu.role"] = r; draw(); } }, r))), el("small", {}, `${ROLE[draft("nu.role", "reader")]}.`)),
+      S.ui.newErr ? el("p", { class: "err" }, S.ui.newErr) : null),
+    el("div", { class: "dlg-f" }, el("button", { type: "button", class: "btn", onclick: () => d.close() }, "취소"), el("button", { type: "submit", class: "btn primary", "data-mut": "" }, "사용자 만들기"))));
+  draw(); d.showModal(); setTimeout(() => $("d-nu_name")?.focus(), 0);
+}
+
+/* ---------- 토큰 ---------- */
+function expiryText(t) {
+  if (!t.expiresAt) return "만료 없음";
+  return t.expiresAt < nowSec() ? `만료됨, ${fmtAgo(t.expiresAt)}` : `${fmtAgo(t.expiresAt)} 만료`;
+}
+const ROLE_MAX = { admin: ["read", "write", "admin"], deployer: ["read", "write"], reader: ["read"] };
+PAGES.tokens = {
+  main() {
+    const toks = [...S.tokens.values()].sort((a, b) => a.username.localeCompare(b.username) || b.createdAt - a.createdAt);
+    const rows = toks.map((t) => {
+      const on = String(t.id) === S.route.id;
+      const expired = t.expiresAt && t.expiresAt < nowSec();
+      return el("div", { class: "row" + (on ? " on" : ""), style: "grid-template-columns:minmax(0,1fr) 90px 150px 110px 100px", role: "link", tabindex: "0",
+        onclick: () => go(`#/tokens/${t.id}`), onkeydown: (e) => { if (e.key === "Enter") go(`#/tokens/${t.id}`); } },
+        el("span", { class: "name" }, t.name, el("small", {}, t.username)),
+        el("span", { class: "m" }, t.scopes.join(", ")),
+        el("span", { class: "m st", style: `--c:${expired ? "var(--bad)" : "var(--ok)"}` }, expiryText(t)),
+        el("span", { class: "m" }, t.lastUsedAt ? `${fmtAgo(t.lastUsedAt)} 사용` : "쓴 적 없음"),
+        el("span", { class: "m num" }, fmtDate(t.createdAt).replace(/^\d+년 /, "")));
+    });
+    return [bar("토큰", el("span", { class: "m muted", style: "font-size:12.5px" }, "토큰 값은 만들 때 한 번만 보여요."), el("span", { class: "end" }, el("a", { class: "btn primary", href: "#/tokens/new", "data-mut": "" }, icon("plus"), "새 토큰"))),
+      scroll(rows.length ? rows : el("div", { class: "empty" }, el("b", {}, "토큰이 없어요"), "CI나 빌드 서버에는 비밀번호 대신 토큰을 만들어 써요."))];
+  },
+  side() {
+    if (S.route.id === "new" || !S.route.id) return newTokenPanel(S.route.tab);
+    const t = S.tokens.get(Number(S.route.id));
+    if (!t) return el("div", { class: "empty" }, el("b", {}, "토큰이 없어요"), "이미 폐기됐을 수 있어요.");
+    const u = S.users.get(t.username);
+    const eff = u ? t.scopes.filter((s) => ROLE_MAX[u.role].includes(s)) : [];
+    const narrowed = u && eff.length < t.scopes.length;
+    return [
+      pageTop(`토큰 / ${t.username}`, t.name),
+      sec(null, el("dl", { class: "props" },
+        el("dt", {}, "사용자"), el("dd", {}, el("a", { class: "tag", href: `#/users/${encodeURIComponent(t.username)}` }, t.username), u ? el("span", { class: "muted" }, u.role) : null),
+        el("dt", {}, "범위"), el("dd", {}, t.scopes.map((s) => el("span", { class: "tag" }, s))),
+        el("dt", {}, "실제 권한"), el("dd", {}, narrowed ? `${eff.join(", ") || "없음"}. ${u.role} 역할이 더 좁아서 나머지 범위는 쓸 수 없어요.` : "범위 그대로예요. 저장소별 권한과 겹치는 만큼만 써요."),
+        el("dt", {}, "만든 날"), el("dd", {}, fmtDate(t.createdAt)),
+        el("dt", {}, "만료"), el("dd", {}, t.expiresAt ? `${fmtDate(t.expiresAt)}, ${expiryText(t)}` : "만료 없음"),
+        el("dt", {}, "마지막 사용"), el("dd", {}, t.lastUsedAt ? fmtAgo(t.lastUsedAt) : "쓴 적 없음"))),
+      sec("폐기",
+        el("p", { class: "note", style: "margin:0 0 10px" }, "폐기하면 이 토큰을 쓰는 빌드가 바로 401로 실패해요. 콘솔에 이 토큰으로 붙은 연결도 끊어요."),
+        S.ui.revoke === t.id
+          ? el("div", { class: "inline" }, el("button", { type: "button", class: "btn danger solid", "data-mut": "", onclick: (e) => act(e.currentTarget, () => send("tokens.revoke", { id: t.id }), `${t.name} 토큰을 폐기했어요.`).then((ok) => { if (ok !== undefined) go("#/tokens"); }) }, "폐기하기"), el("button", { type: "button", class: "btn", onclick: () => { S.ui.revoke = null; renderSide(); } }, "취소"))
+          : el("button", { type: "button", class: "btn danger", "data-mut": "", onclick: () => { S.ui.revoke = t.id; renderSide(); } }, "토큰 폐기")),
+    ];
+  },
+};
+function newTokenPanel(forUser) {
+  if (S.fresh) {
+    const f = S.fresh;
+    return [pageTop("토큰", `${f.name} 토큰을 만들었어요`),
+      sec(null,
+        el("div", { class: "secret" }, el("code", {}, f.token), el("button", { type: "button", class: "btn", onclick: () => copy(f.token, "토큰") }, icon("copy", "width:14px;height:14px"), "복사")),
+        el("p", { class: "note" }, "이 값은 지금만 보여요. 서버에는 해시만 남아서 다시 볼 수 없어요. 잃어버리면 폐기하고 새로 만들어 주세요."),
+        el("button", { type: "button", class: "btn", style: "margin-top:12px", onclick: () => { const id = f.id; S.fresh = null; go(`#/tokens/${id}`); } }, "다 적었어요"))];
+  }
+  const users = [...S.users.values()];
+  const k = "tok.";
+  if (forUser && S.draft[k + "user"] !== forUser && S.users.has(forUser) && !S.ui.tokUserSet) { S.draft[k + "user"] = forUser; S.ui.tokUserSet = true; }
+  const uname = draft(k + "user", users[0]?.username);
+  const u = S.users.get(uname);
+  const scopes = draft(k + "scopes", ["read"]);
+  const max = u ? ROLE_MAX[u.role] : [];
+  const tooWide = scopes.filter((s) => !max.includes(s));
+  return [
+    pageTop("토큰", "새 토큰", el("p", { class: "note", style: "margin:2px 0 0" }, "비밀번호 대신 빌드 도구에 넣는 값이에요.")),
+    sec(null,
+      field("사용자", select(k + "user", users.map((x) => [x.username, `${x.username}, ${x.role}`]), uname, () => renderSide())),
+      field("이름", input(k + "name", { placeholder: "jenkins", autocomplete: "off" }), "어디에 쓰는지 알 수 있게 지어 주세요."),
+      el("div", { class: "f" }, el("span", {}, "범위"),
+        ["read", "write", "admin"].map((s) => el("label", { class: "check", style: "margin-bottom:4px" }, el("input", { type: "checkbox", checked: scopes.includes(s), onchange: (e) => { S.draft[k + "scopes"] = e.target.checked ? scopes.concat(s) : scopes.filter((x) => x !== s); renderSide(); } }),
+          s, el("span", { class: "muted" }, { read: "받기", write: "올리기와 지우기", admin: "관리 API와 콘솔" }[s]))),
+        tooWide.length ? el("small", { style: "color:var(--warn)" }, `${uname}은 ${u.role}라서 ${tooWide.join(", ")} 범위는 효과가 없어요.`) : null),
+      field("만료", select(k + "exp", [["30", "30일"], ["90", "90일"], ["365", "1년"], ["0", "만료 없음"]], "90")),
+      el("button", { type: "button", class: "btn primary", "data-mut": "", disabled: !(S.draft[k + "name"] || "").trim() || !scopes.length, onclick: (e) => createToken(e.currentTarget) }, "토큰 만들기")),
+  ];
+}
+async function createToken(btn) {
+  const k = "tok.";
+  const name = S.draft[k + "name"].trim();
+  const r = await act(btn, () => send("tokens.create", { username: draft(k + "user"), name, scopes: draft(k + "scopes"), expiresInDays: Number(draft(k + "exp", "90")) || null }));
+  if (r) { S.fresh = { id: r.id, token: r.token, name }; clearDraft(k); S.ui.tokUserSet = false; renderSide(); }
+}
+
+/* ---------- 감사 기록 ---------- */
+const ACTION = {
+  "repo.create": (t) => `${t} 저장소를 만들었어요`, "repo.update": (t) => `${t} 설정을 바꿨어요`, "repo.delete": (t) => `${t} 저장소를 지웠어요`,
+  "repo.disable": (t) => `${t} 저장소를 비활성화했어요`, "repo.enable": (t) => `${t} 저장소를 활성화했어요`,
+  "asset.put": (t) => `${t.split("/").pop()} 파일을 올렸어요`, "asset.put.denied": (t) => `${t.split("/").pop()} 파일을 다시 올리려 해서 거절했어요`, "asset.delete": (t) => `${t.split("/").pop()} 파일을 지웠어요`,
+  "cache.evict": (t) => `${t.split("/").pop()} 파일을 캐시에서 뺐어요`, "cache.invalidate": (t) => `${t.replace(/\/$/, "")} 캐시를 만료시켰어요`, "cache.negative.clear": (t) => `${t} 네거티브 캐시를 비웠어요`,
+  "import.dir": (t) => `서버 폴더를 반입했어요, ${t}`, "import.archive": (t) => `zip을 반입했어요, ${t}`, "job.cancel": (t) => `${t} 작업을 멈췄어요`,
+  "user.create": (t) => `${t} 사용자를 만들었어요`, "user.delete": (t) => `${t} 사용자를 지웠어요`, "user.role": (t) => `${t.replace(": ", "의 역할을 ")}로 바꿨어요`, "user.password": (t) => `${t}의 비밀번호를 바꿨어요`,
+  "perm.set": (t) => `${t.replace(" / ", "에게 ").replace(": ", " ")} 권한을 줬어요`, "perm.revoke": (t) => `${t.replace(" / ", "에게서 ")} 권한을 뺐어요`,
+  "token.create": (t) => `${t.replace(" / ", "의 ")} 토큰을 만들었어요`, "token.revoke": (t) => `${t.replace(" / ", "의 ")} 토큰을 폐기했어요`,
+  "network.mode": (t) => `네트워크 모드를 ${t}로 바꿨어요`,
+};
+const auditText = (a) => (ACTION[a.action] ? ACTION[a.action](a.target) : `${a.action} ${a.target}`);
+const AUDIT_GROUPS = [["all", "전체"], ["repo", "저장소"], ["asset", "파일과 캐시"], ["access", "사용자와 토큰"], ["network", "네트워크"]];
+const auditGroup = (a) => a.action.startsWith("repo.") ? "repo" : /^(asset|cache|import|job)\./.test(a.action) ? "asset" : /^(user|perm|token)\./.test(a.action) ? "access" : "network";
+PAGES.audit = {
+  main() {
+    const q = (S.draft["audit.q"] || "").trim().toLowerCase();
+    const f = S.auditFilter;
+    const list = S.audit.filter((a) => (f === "all" || auditGroup(a) === f) && (!q || `${a.username} ${a.action} ${a.target}`.toLowerCase().includes(q))).slice(-300).reverse();
+    const rows = list.map((a) => {
+      const on = String(a.id) === S.route.id;
+      return el("div", { class: "row" + (on ? " on" : ""), style: "grid-template-columns:24px minmax(0,1fr) 140px", role: "link", tabindex: "0", onclick: () => go(`#/audit/${a.id}`), onkeydown: (e) => { if (e.key === "Enter") go(`#/audit/${a.id}`); } },
+        el("span", { class: "av", style: "width:24px;height:24px;font-size:11px" }, a.username.slice(0, 2)),
+        el("span", { class: "name", style: "font-weight:400" }, el("b", { style: "font-weight:500" }, a.username), " ", auditText(a)),
+        el("span", { class: "m num", title: new Date(a.at * 1000).toLocaleString("ko-KR") }, fmtAgo(a.at)));
+    });
+    const chips = AUDIT_GROUPS.map(([k, l]) => el("button", { type: "button", class: "chip", "aria-pressed": String(f === k), onclick: () => { S.auditFilter = k; renderMain(); } }, l));
+    return [bar("감사 기록", ...chips, el("span", { class: "end", style: "width:220px" }, input("audit.q", { placeholder: "사용자나 대상으로 찾기" }))),
+      scroll(rows.length ? rows : el("div", { class: "empty" }, el("b", {}, "맞는 기록이 없어요"), "찾는 말을 줄이거나 다른 분류를 골라 보세요."))];
+  },
+  side() {
+    const a = S.audit.find((x) => String(x.id) === S.route.id);
+    if (!a) return el("div", { class: "empty" }, el("b", {}, "기록을 골라 주세요"), "누가, 언제, 무엇을 바꿨는지 여기에 자세히 나와요.");
+    return [pageTop(`감사 기록 / ${a.action}`, auditText(a)),
+      sec(null, el("dl", { class: "props" },
+        el("dt", {}, "사용자"), el("dd", {}, S.users.has(a.username) ? el("a", { class: "tag", href: `#/users/${encodeURIComponent(a.username)}` }, a.username) : a.username),
+        el("dt", {}, "시각"), el("dd", {}, new Date(a.at * 1000).toLocaleString("ko-KR")),
+        el("dt", {}, "동작"), el("dd", { class: "mono" }, a.action),
+        el("dt", {}, "대상"), el("dd", { class: "mono" }, a.target))),
+      sec("원본", el("pre", { class: "snip" }, JSON.stringify(a, null, 2)))];
+  },
+};
+/* 검색 칸은 입력할 때마다 목록을 다시 그려요. */
+document.addEventListener("input", (e) => { if (e.target.id === "d-audit_q") renderMain(); if (e.target.id?.startsWith("d-del_")) renderSide(); if (/^d-(tok_name|user_.*_pw|imp_dir|up_.*)$/.test(e.target.id || "")) renderSide(); });
+
+/* ---------- 네트워크와 설정 ---------- */
+PAGES.settings = {
+  main() {
+    return [bar("네트워크와 설정"), scroll(el("div", { style: "max-width:640px" },
+      netSection(S.network),
+      sec("원격 확인", el("dl", { class: "props" },
+        el("dt", {}, "확인 주소"), el("dd", { class: "mono" }, "https://repo1.maven.org/maven2/"),
+        el("dt", {}, "확인 간격"), el("dd", {}, "60초, 두 번 연속 실패하면 끊어요")),
+        el("p", { class: "note" }, "확인 주소와 간격은 설정 파일 goatgan.yaml의 network 항목에서 바꿔요.")),
+      sec("서버", el("dl", { class: "props" },
+        el("dt", {}, "이름"), el("dd", {}, S.hello ? S.hello.server.name : "-"),
+        el("dt", {}, "버전"), el("dd", {}, S.hello ? S.hello.server.version : "-"),
+        el("dt", {}, "실행"), el("dd", {}, S.service ? `${fmtDate(S.service.startedAt)}부터` : "-"),
+        el("dt", {}, "콘솔 연결"), el("dd", {}, `WebSocket, goatgan.console.v1${realUrl ? "" : ", 모의 서버"}`))),
+      mock ? sec("모의 서버 조작",
+        el("p", { class: "note", style: "margin:0 0 10px" }, "프로토타입에서만 보여요. 연결이 끊기거나 서버가 다시 시작할 때 화면이 어떻게 바뀌는지 볼 수 있어요."),
+        el("div", { class: "inline", style: "flex-wrap:wrap" },
+          el("button", { type: "button", class: "btn", onclick: () => mock.dropAll() }, "연결 끊기"),
+          el("button", { type: "button", class: "btn", onclick: () => mock.restart() }, "서버 재시작"),
+          el("button", { type: "button", class: "btn", onclick: (e) => { mock.upstreamOk = !mock.upstreamOk; if (mock.net.mode === "auto") mock.probe(); e.currentTarget.textContent = mock.upstreamOk ? "원격 장애 켜기" : "원격 장애 끄기"; } }, mock.upstreamOk ? "원격 장애 켜기" : "원격 장애 끄기"),
+          el("button", { type: "button", class: "btn", onclick: () => mock.expireSession() }, "로그인 만료"))) : null))];
+  },
+  side: null,
+};
+
+/* =======================================================================
+ * 5. 찾기 창 (⌘K)
+ * ======================================================================= */
+const MENUS = [["live", "실시간 요청"], ["repos", "저장소"], ["imports", "반입"], ["users", "사용자"], ["tokens", "토큰"], ["audit", "감사 기록"], ["settings", "네트워크와 설정"]];
+let palSel = 0;
+function palItems() {
+  const q = $("palInput").value.trim().toLowerCase();
+  const items = [
+    ...MENUS.map(([k, l]) => ({ label: l, hint: "메뉴", href: `#/${k}` })),
+    { label: "새 저장소 만들기", hint: "동작", run: openNewRepo },
+    { label: "새 사용자 만들기", hint: "동작", run: openNewUser },
+    { label: "새 토큰 만들기", hint: "동작", href: "#/tokens/new" },
+    ...[...S.repos.values()].map((r) => ({ label: r.name, hint: `저장소, ${r.kind}`, href: `#/repos/${encodeURIComponent(r.name)}/props` })),
+    ...[...S.users.values()].map((u) => ({ label: u.username, hint: `사용자, ${u.role}`, href: `#/users/${encodeURIComponent(u.username)}` })),
+  ];
+  return q ? items.filter((x) => x.label.toLowerCase().includes(q) || x.hint.includes(q)) : items.slice(0, 10);
+}
+function drawPalette() {
+  const items = palItems(); palSel = Math.min(palSel, Math.max(0, items.length - 1));
+  $("palList").replaceChildren(...(items.length ? items.map((x, i) => el("li", { role: "option", "aria-selected": String(i === palSel), onmousemove: () => { if (palSel !== i) { palSel = i; drawPalette(); } }, onclick: () => runPal(x) }, x.label, el("small", {}, x.hint)))
+    : [el("li", { "aria-disabled": "true" }, "맞는 항목이 없어요.")]));
+}
+function runPal(x) { $("palette").close(); if (x.run) x.run(); else go(x.href); }
+function openPalette() { $("palInput").value = ""; palSel = 0; drawPalette(); $("palette").showModal(); $("palInput").focus(); }
+$("openPalette").addEventListener("click", openPalette);
+$("palInput").addEventListener("input", () => { palSel = 0; drawPalette(); });
+$("palInput").addEventListener("keydown", (e) => {
+  const items = palItems();
+  if (e.key === "ArrowDown") { palSel = Math.min(items.length - 1, palSel + 1); drawPalette(); e.preventDefault(); }
+  if (e.key === "ArrowUp") { palSel = Math.max(0, palSel - 1); drawPalette(); e.preventDefault(); }
+  if (e.key === "Enter" && items[palSel]) { runPal(items[palSel]); e.preventDefault(); }
+});
+$("palette").addEventListener("click", (e) => { if (e.target === $("palette")) $("palette").close(); });
+$("dlg").addEventListener("click", (e) => { if (e.target === $("dlg")) $("dlg").close(); });
+if (!/Mac|iPhone|iPad/.test(navigator.platform)) $("kbdHint").textContent = "Ctrl K";
+addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("palette").open ? $("palette").close() : openPalette(); } });
+
+/* 시작 */
+S.route = parseRoute(location.hash || "#/repos/maven-releases/props");
+render();
+connect();
+</script>
+</body>
+</html>

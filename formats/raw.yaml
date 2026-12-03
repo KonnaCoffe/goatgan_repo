@@ -1,0 +1,7 @@
+name: raw
+rules:
+  - id: file
+    match: '.*'
+    kind: file
+    cache: { ttl: never }
+    write: { redeploy: allow }

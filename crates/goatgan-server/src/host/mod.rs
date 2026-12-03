@@ -1,0 +1,288 @@
+//! Running Goatgan Repo under an OS service manager or in the foreground.
+//!
+//! Every stop request (SIGTERM/SIGINT, Windows Stop/Shutdown/Preshutdown) is
+//! turned into one [`CancellationToken`]; [`serve`] drains in-flight requests
+//! for `server.shutdownTimeout`, closes the database and returns.
+
+use std::future::IntoFuture;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use tokio_util::sync::CancellationToken;
+
+use crate::config::Config;
+
+pub mod eventlog;
+pub mod systemd;
+#[cfg(unix)]
+pub mod unix;
+#[cfg(windows)]
+pub mod windows;
+
+/// systemd unit name (Linux).
+pub const UNIT_NAME: &str = "goatgan";
+/// Service name in the Windows service control manager.
+pub const WINDOWS_SERVICE_NAME: &str = "Goatgan";
+pub const DISPLAY_NAME: &str = "Goatgan Repo";
+/// Folder under `%ProgramData%` for configuration, data and logs on Windows.
+/// Not the bare service name: the MSI rewrites this folder's ACL, so it must
+/// not land on another product's folder (docs/architecture.md 8.4).
+pub const WINDOWS_DIR_NAME: &str = "Goatgan Repo";
+pub const DESCRIPTION: &str =
+    "Goatgan Repo artifact repository (Maven, npm, NuGet proxy and hosting)";
+
+/// Lifecycle callbacks for the service manager in charge.
+pub trait Supervisor: Send + Sync {
+    /// The listener is bound and requests are being served.
+    fn ready(&self, _addr: &str) {}
+    /// A stop was requested; draining has begun.
+    fn stopping(&self) {}
+    /// Called about every second while draining (Windows raises its checkpoint).
+    fn draining(&self) {}
+}
+
+pub struct NoSupervisor;
+impl Supervisor for NoSupervisor {}
+
+/// Platform default location of the configuration file.
+pub fn default_config_path() -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        Some(PathBuf::from("/etc/goatgan/goatgan.yaml"))
+    } else if cfg!(windows) {
+        Some(program_data().join(WINDOWS_DIR_NAME).join("goatgan.yaml"))
+    } else {
+        None
+    }
+}
+
+/// Platform default data directory for an installed service.
+pub fn default_data_dir() -> PathBuf {
+    if cfg!(windows) {
+        program_data().join(WINDOWS_DIR_NAME).join("data")
+    } else {
+        PathBuf::from("/var/lib/goatgan")
+    }
+}
+
+pub fn program_data() -> PathBuf {
+    std::env::var_os("ProgramData").map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)
+}
+
+/// `--config` (or `GOATGAN_CONFIG`, via clap) → the platform default if it exists → none.
+pub fn resolve_config(cli: Option<PathBuf>) -> Option<PathBuf> {
+    cli.or_else(|| default_config_path().filter(|p| p.is_file()))
+}
+
+/// The configuration `goatgan service install` writes when none exists.
+/// Paths are single-quoted YAML so Windows backslashes stay literal.
+pub fn default_config_yaml(data_dir: &Path, listen: &str) -> String {
+    let data = data_dir.display().to_string().replace('\'', "''");
+    format!(
+        r#"# Goatgan Repo configuration. Relative paths are relative to this file.
+server:
+  listen: "{listen}"
+  # baseUrl: "https://repo.example.com"   # external URL when behind a reverse proxy
+  # trustedProxies: ["10.0.0.5"]          # proxies whose X-Forwarded-For names the client
+  shutdownTimeout: 30s
+data:
+  dir: '{data}'
+storage:
+  fsync: batch          # batch | always | never
+network:
+  mode: auto            # online | offline | auto
+  probeUrl: "https://repo1.maven.org/maven2/"
+  probeInterval: 60s
+repositories:           # created on first start only if absent
+  - {{ name: maven-central,  format: maven2, kind: proxy, proxy: {{ url: "https://repo1.maven.org/maven2/" }} }}
+  - {{ name: maven-releases, format: maven2, kind: hosted }}
+  - {{ name: maven-snapshots, format: maven2, kind: hosted }}
+  - name: maven-public
+    format: maven2
+    kind: group
+    group: {{ members: [maven-releases, maven-snapshots, maven-central] }}
+"#
+    )
+}
+
+/// Port of a listen address such as `:8081`, `0.0.0.0:80` or `[::]:443`.
+pub fn listen_port(listen: &str) -> Option<u16> {
+    listen.rsplit(':').next()?.parse().ok()
+}
+
+/// Asks a yes/no question on the terminal; anything but y/yes is no.
+pub fn confirm(question: &str) -> std::io::Result<bool> {
+    use std::io::Write;
+    print!("{question} [y/N] ");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(matches!(
+        line.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
+/// Prints whether the local `/health` endpoint answers.
+pub async fn print_health(cfg: &Config) {
+    let Some(port) = listen_port(&cfg.server.listen) else {
+        println!("health:  unknown listen address {:?}", cfg.server.listen);
+        return;
+    };
+    let url = format!("http://127.0.0.1:{port}/health");
+    let res = reqwest::Client::new()
+        .get(&url)
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await;
+    match res {
+        Ok(r) if r.status().is_success() => println!("health:  ok ({url})"),
+        Ok(r) => println!("health:  {} ({url})", r.status()),
+        Err(e) => println!("health:  not reachable ({url}): {e}"),
+    }
+}
+
+/// Logs to stderr, or to `<dir>/goatgan.log.YYYY-MM-DD` (daily) when a service has no console.
+/// Keep the returned guard alive until exit so buffered lines are written.
+pub fn init_logging(
+    file_dir: Option<&Path>,
+) -> anyhow::Result<Option<tracing_appender::non_blocking::WorkerGuard>> {
+    let filter =
+        || tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    match file_dir {
+        None => {
+            // No colour codes when a service manager (journald) captures the output.
+            use std::io::IsTerminal;
+            tracing_subscriber::fmt()
+                .with_env_filter(filter())
+                .with_ansi(std::io::stdout().is_terminal())
+                .init();
+            Ok(None)
+        }
+        Some(dir) => {
+            std::fs::create_dir_all(dir)?;
+            let appender = tracing_appender::rolling::Builder::new()
+                .rotation(tracing_appender::rolling::Rotation::DAILY)
+                .filename_prefix("goatgan.log")
+                .max_log_files(14)
+                .build(dir)?;
+            let (writer, guard) = tracing_appender::non_blocking(appender);
+            tracing_subscriber::fmt()
+                .with_env_filter(filter())
+                .with_ansi(false)
+                .with_writer(writer)
+                .init();
+            Ok(Some(guard))
+        }
+    }
+}
+
+/// Starts the server and runs it until `shutdown` is cancelled.
+///
+/// Order: storage and migrations → admin bootstrap → bind → `ready` → serve.
+/// On shutdown: stop accepting → drain up to `server.shutdownTimeout` → close the database.
+pub async fn serve(
+    cfg: &Config,
+    shutdown: CancellationToken,
+    sup: &dyn Supervisor,
+) -> anyhow::Result<()> {
+    // `goatgan bundle` refuses to open the data directory while this is held.
+    let _lock = crate::bundle::DataLock::acquire(&cfg.data.dir)?;
+    let svc = crate::build(cfg).await?;
+    let wanted = cfg.listen_addr();
+    let listener = tokio::net::TcpListener::bind(&wanted)
+        .await
+        .map_err(|e| anyhow::anyhow!("cannot listen on {wanted}: {e}"))?;
+    let addr = listener.local_addr()?.to_string();
+    tokio::spawn(svc.net.clone().run(shutdown.clone()));
+    tokio::spawn(crate::maintenance::run(svc.clone(), shutdown.clone()));
+    {
+        let svc = svc.clone();
+        tokio::spawn(async move {
+            if let Err(e) = svc.index_new_repos().await {
+                tracing::warn!(err = %e, "index projects of existing repositories");
+            }
+        });
+    }
+    #[cfg(unix)]
+    tokio::spawn(unix::reload_on_hangup(svc.clone(), shutdown.clone()));
+
+    let state = crate::http::AppState::new(svc.clone(), cfg);
+    let console = state.console.clone();
+    tokio::spawn(console.clone().run_stats(shutdown.clone()));
+    let app = crate::http::router(state);
+    let mut server = tokio::spawn(
+        axum::serve(
+            listener,
+            // The peer address throttles failed console logins.
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(shutdown.clone().cancelled_owned())
+        .into_future(),
+    );
+    tracing::info!(%addr, base_url = %cfg.server.base_url, repos = svc.repos().len(), "goatgan listening");
+    sup.ready(&addr);
+
+    tokio::select! {
+        // A stop right after start also ends the server (graceful shutdown):
+        // check the token first so that is not reported as a failure.
+        biased;
+        _ = shutdown.cancelled() => {}
+        res = &mut server => {
+            // The server stopped by itself: report it as a failure so the
+            // service manager's restart policy applies.
+            res??;
+            anyhow::bail!("server stopped unexpectedly");
+        }
+    }
+    tracing::info!(timeout = ?cfg.server.shutdown_timeout, "shutting down, draining in-flight requests");
+    sup.stopping();
+    console.draining();
+    let deadline = tokio::time::Instant::now() + cfg.server.shutdown_timeout;
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            res = &mut server => {
+                res??;
+                break;
+            }
+            _ = tokio::time::sleep_until(deadline) => {
+                tracing::warn!("shutdown timeout reached, closing remaining connections");
+                server.abort();
+                break;
+            }
+            _ = tick.tick() => {
+                sup.draining();
+                console.draining();
+            }
+        }
+    }
+    // Consoles watched the drain; now tell them the server is going away.
+    console.close_all().await;
+    svc.flush_access().await;
+    svc.db.close().await;
+    tracing::info!("stopped");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_parses_and_keeps_windows_paths() {
+        let yaml = default_config_yaml(Path::new(r"C:\ProgramData\Goatgan Repo\it's data"), ":8081");
+        let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(
+            cfg.data.dir,
+            PathBuf::from(r"C:\ProgramData\Goatgan Repo\it's data")
+        );
+        assert_eq!(cfg.repositories.len(), 4);
+    }
+
+    #[test]
+    fn ports() {
+        assert_eq!(listen_port(":8081"), Some(8081));
+        assert_eq!(listen_port("[::]:443"), Some(443));
+        assert_eq!(listen_port("localhost"), None);
+    }
+}

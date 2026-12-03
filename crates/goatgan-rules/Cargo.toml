@@ -1,0 +1,17 @@
+[package]
+name = "goatgan-rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "YAML ruleset engine for Goatgan Repo (first match, TTL, redeploy, merge)"
+
+[dependencies]
+regex = "1.13.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_yaml = "0.9.34"
+thiserror = "2.0.21"

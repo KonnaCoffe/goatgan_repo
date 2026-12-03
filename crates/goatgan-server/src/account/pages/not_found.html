@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/png" href="/console/brand/favicon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n>페이지를 찾지 못했어요 - Goatgan Repo</title>
+<style>
+/*{{style}}*/
+  .lost { text-align: center; }
+  .lost img { width: 220px; max-width: 70%; margin: 0 auto 8px; display: block; }
+</style>
+<script>
+window.GOATGAN_I18N_BASE = new URL('/i18n/', location.href).href;
+document.documentElement.className = 'i18n-wait';
+/*{{i18n}}*/
+</script>
+</head>
+<body>
+<main>
+  <section class="lost">
+    <img src="/console/brand/not-found.webp" alt="">
+    <h1 data-i18n>페이지를 찾지 못했어요</h1>
+    <p data-i18n>주소가 바뀌었거나 없는 페이지예요.</p>
+    <p><a href="/browse/" data-i18n>저장소 둘러보기</a></p>
+  </section>
+</main>
+<script>
+/*{{common}}*/
+</script>
+</body>
+</html>

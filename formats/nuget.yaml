@@ -1,0 +1,26 @@
+# Paths are stored asset paths in the NuGet V3 "flat container" layout (lowercase):
+#   <id>/index.json                       list of versions (generated / proxied)
+#   <id>/<version>/<id>.<version>.nupkg   the package
+#   <id>/<version>/<id>.nuspec            its manifest
+# For proxy repositories set the upstream URL to the remote *flat container*
+# (nuget.org: https://api.nuget.org/v3-flatcontainer/).
+name: nuget
+upstreamDefaults:
+  url: https://api.nuget.org/v3-flatcontainer/
+rules:
+  - id: nupkg
+    match: '[^/]+/[^/]+/[^/]+\.nupkg'
+    kind: package
+    cache: { ttl: never }
+    write: { redeploy: deny }
+  - id: nuspec
+    match: '[^/]+/[^/]+/[^/]+\.nuspec'
+    kind: nuspec
+    cache: { ttl: never }
+    write: { redeploy: deny }
+  - id: index
+    match: '[^/]+/index\.json'
+    kind: metadata
+    cache: { ttl: 10m, serveStaleOnError: true }
+    group: { merge: nuget-versions }
+    write: { redeploy: allow }

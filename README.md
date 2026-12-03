@@ -1,0 +1,166 @@
+<p align="center">
+  <img src="docs/brand/banner.png" alt="Goatgan Repo — the artifact storehouse for connected and air-gapped networks" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/KonnaCoffe/goatgan_repo/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/KonnaCoffe/goatgan_repo/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <img alt="Rust 2021" src="https://img.shields.io/badge/rust-2021-orange.svg?logo=rust">
+  <img alt="Platforms" src="https://img.shields.io/badge/platform-linux%20%7C%20windows%20%7C%20macOS-lightgrey.svg">
+  <img alt="Status" src="https://img.shields.io/badge/status-beta-yellow.svg">
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#client-setup">Client setup</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="README.ko.md">한국어</a>
+</p>
+
+**Goatgan Repo** is a lightweight, self-hosted artifact repository written in Rust.
+One binary serves Maven, npm, NuGet, Docker/OCI, Cargo and raw files as **hosted**, **proxy** and **group**
+repositories, and keeps working when the network is cut off: switch to offline mode, carry packages across an
+air gap as bundles, and keep building from what you have.
+
+## Why Goatgan?
+
+- **Built for air-gapped sites.** Online, offline and auto network modes, folder/zip/tar.gz imports, and
+  export/import bundles that move a repository's content between disconnected networks.
+- **One binary, no runtime.** SQLite metadata and content-addressed blobs (local disk or any S3-compatible store).
+  No JVM, no external database, no CDN: the admin console and fonts ship inside the binary.
+- **Rules, not code.** Each format's caching, TTL and redeploy policy is a small YAML ruleset you can override
+  per repository.
+- **Least-privilege tokens.** A token's rights are always the intersection of its owner's role and its scopes,
+  down to single repositories.
+- **Runs as a real service.** `goatgan service install` registers a systemd unit or a Windows service;
+  `.deb`, `.rpm` and `.msi` packages are provided.
+
+## Features
+
+| | |
+|---|---|
+| **Formats** | Maven 2, npm, NuGet v3, Docker / OCI registry, Cargo (sparse index), Raw |
+| **Hosted** | Uploads with validation, release redeploy protection (409), regenerated `maven-metadata.xml`, synthesized checksums |
+| **Proxy** | Fetch on first request and cache, TTL revalidation (ETag / Last-Modified), negative cache for 404s, serve stale when the upstream is down |
+| **Group** | Ordered lookup across members with merged metadata (Maven versions, npm packuments, NuGet registrations) |
+| **Network modes** | `online` / `offline` / `auto`, switchable at runtime |
+| **Air-gap bundles** | Export and import repository content between disconnected networks |
+| **Auth** | Basic (password or token) and Bearer tokens, roles and scoped tokens, `npm login`, `docker login` |
+| **Storage** | SQLite + sha256-addressed blobs with deduplication, local disk or S3-compatible, optional fsync |
+| **Browse** | Read-only `/browse/` pages for projects, versions and files, version badges, Markdown repository pages |
+| **Operations** | Admin console with live requests, audit log, cleanup policies, blob GC, Prometheus `/metrics`, OpenAPI |
+| **Languages** | Korean and English UI, with add-on language packs |
+
+## Quick start
+
+```bash
+git clone https://github.com/KonnaCoffe/goatgan_repo.git
+cd goatgan_repo
+cargo run --release -p goatgan-server -- --config configs/goatgan.example.yaml
+```
+
+Open <http://localhost:8081/>. On first start an `admin` user is created and its password is written to
+`configs/data/admin.password` (set `GOATGAN_ADMIN_PASSWORD` before the first start to choose it yourself).
+Relative paths in the config file, such as `data.dir`, are resolved from the folder the config file is in.
+
+<p align="center">
+  <img src="docs/images/console-login.png" alt="Goatgan Repo admin console sign-in" width="820">
+</p>
+
+## Install as a service
+
+```bash
+sudo cp target/release/goatgan /usr/local/bin/
+sudo goatgan service install --start   # systemd unit, goatgan user, start on boot
+goatgan service status
+sudo goatgan service uninstall         # keeps config and data (--purge removes them)
+```
+
+Packages do the same for you: `sudo apt install ./goatgan_*.deb` or `sudo dnf install ./goatgan-*.rpm`.
+On Windows, use the MSI or run `goatgan.exe service install --start` from an elevated terminal.
+The default config lives in `/etc/goatgan/goatgan.yaml` (Linux) or `%ProgramData%\Goatgan Repo\goatgan.yaml` (Windows).
+
+## Client setup
+
+Create a token (or use the **Tokens** page in the console):
+
+```bash
+curl -u admin:$(cat configs/data/admin.password) -H 'content-type: application/json' \
+  -d '{"name":"ci","scopes":["read","write"]}' http://localhost:8081/api/admin/tokens
+```
+
+Every repository lives at `http://<host>:8081/repository/<name>/`.
+
+<details>
+<summary><b>Maven</b></summary>
+
+Point a mirror in `~/.m2/settings.xml` at `http://localhost:8081/repository/maven-public/`, use the `goatgan_…`
+token as the server password, and deploy to `.../repository/maven-releases/`.
+</details>
+
+<details>
+<summary><b>npm</b></summary>
+
+```bash
+npm config set registry http://localhost:8081/repository/npm-public/
+npm login --registry http://localhost:8081/repository/npm-hosted/
+```
+</details>
+
+<details>
+<summary><b>Docker / OCI</b></summary>
+
+```bash
+docker login localhost:8081 -u <user>        # paste a goatgan_ token as the password
+docker push localhost:8081/<repository>/<image>:<tag>
+```
+</details>
+
+The **Browse** page (`/browse/`) shows copy-ready snippets for every format, including NuGet and Cargo.
+
+## Build from source
+
+```bash
+cargo build --release -p goatgan-server --bin goatgan
+cargo deb -p goatgan-server --no-build          # .deb  (cargo install cargo-deb)
+cargo generate-rpm -p crates/goatgan-server     # .rpm  (cargo install cargo-generate-rpm)
+cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo install cargo-wix)
+```
+
+## Project layout
+
+| Path | What it is |
+|---|---|
+| [`crates/goatgan-rules`](crates/goatgan-rules) | YAML ruleset engine (first match, TTL, redeploy, merge) |
+| [`crates/goatgan-storage`](crates/goatgan-storage) | `BlobStore` trait with local and S3 backends |
+| [`crates/goatgan-formats`](crates/goatgan-formats) | Format implementations; no HTTP, no database |
+| [`crates/goatgan-server`](crates/goatgan-server) | Config, SQLite, auth, HTTP API, console and the `goatgan` binary |
+| [`formats/`](formats) | Built-in rulesets |
+| [`docs/`](docs) | [Architecture](docs/architecture.md) (Korean), [console protocol](docs/control-ui.md) |
+
+## Roadmap
+
+Next up: built-in TLS, OpenTelemetry, per-repository storage, a container image,
+PostgreSQL, and an MCP endpoint for agents. See chapters 12–13 of [docs/architecture.md](docs/architecture.md).
+
+## Contributing
+
+Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first, and report
+security issues privately as described in [SECURITY.md](SECURITY.md).
+
+```bash
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+## License
+
+[MIT](LICENSE). Bundled fonts (Pretendard, Geist Mono) are under the SIL Open Font License; see
+[`crates/goatgan-server/console/fonts`](crates/goatgan-server/console/fonts).
+
+<p align="center">
+  <img src="docs/brand/docs.webp" alt="" width="160"><br>
+  <sub>Made with 🐐 for networks that can't reach the internet.</sub>
+</p>

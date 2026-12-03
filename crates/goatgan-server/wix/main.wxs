@@ -1,0 +1,141 @@
+<?xml version='1.0' encoding='windows-1252'?>
+<!--
+  Goatgan Repo MSI (WiX Toolset v3, built with cargo-wix):
+
+      cargo wix -p goatgan-server  (build command details: docs/architecture.md 8.5)
+
+  Registers the Goatgan service exactly like `goatgan service install`
+  (crates/goatgan-server/src/host/windows.rs). tests/packaging.rs checks that the
+  service settings below still match that code.
+
+  - Program Files\Goatgan Repo\bin\goatgan.exe, added to the system PATH.
+  - Service Goatgan ("Goatgan Repo"), automatic (delayed start), NT SERVICE\Goatgan,
+    restart after 5 s, 5 s, then 60 s on failure; started after install and upgrade.
+  - Event log source Goatgan (Application log), message file goatgan.exe.
+  - %ProgramData%\Goatgan Repo: SYSTEM and Administrators full control, NT SERVICE\Goatgan
+    modify, nothing for Users (admin.password and session.key live there).
+    The folder and goatgan.yaml are permanent: uninstall removes the program and
+    the service but keeps configuration, data (data\) and logs (logs\).
+  - Upgrades never overwrite goatgan.yaml (NeverOverwrite + Permanent).
+-->
+
+<?if $(sys.BUILDARCH) = x64 or $(sys.BUILDARCH) = arm64 ?>
+    <?define PlatformProgramFilesFolder = 'ProgramFiles64Folder' ?>
+<?else ?>
+    <?define PlatformProgramFilesFolder = 'ProgramFilesFolder' ?>
+<?endif ?>
+
+<Wix xmlns='http://schemas.microsoft.com/wix/2006/wi'>
+
+    <Product
+        Id='*'
+        Name='Goatgan Repo'
+        UpgradeCode='A88C9AA9-BD20-440D-9D5E-2B166358CEB8'
+        Manufacturer='Goatgan Repo'
+        Language='1033'
+        Codepage='1252'
+        Version='$(var.Version)'>
+
+        <!-- 500: MsiServiceConfig, MsiServiceConfigFailureActions and MsiLockPermissionsEx need Windows Installer 5. -->
+        <Package Id='*'
+            Keywords='Installer'
+            Description='Goatgan Repo artifact repository'
+            Manufacturer='Goatgan Repo'
+            InstallerVersion='500'
+            Languages='1033'
+            Compressed='yes'
+            InstallScope='perMachine'
+            SummaryCodepage='1252' />
+
+        <MajorUpgrade
+            Schedule='afterInstallInitialize'
+            DowngradeErrorMessage='A newer version of [ProductName] is already installed. Setup will now exit.' />
+
+        <Media Id='1' Cabinet='media1.cab' EmbedCab='yes' />
+
+        <Property Id='ARPNOMODIFY' Value='1' />
+
+        <Directory Id='TARGETDIR' Name='SourceDir'>
+            <Directory Id='$(var.PlatformProgramFilesFolder)' Name='PFiles'>
+                <Directory Id='APPLICATIONFOLDER' Name='Goatgan Repo'>
+                    <Directory Id='Bin' Name='bin'>
+                        <Component Id='Binary' Guid='153B1E8F-5706-4D0B-95B8-DF8F0B944810'>
+                            <File Id='GoatganExe' Name='goatgan.exe' DiskId='1'
+                                Source='$(var.CargoTargetBinDir)\goatgan.exe' KeyPath='yes' />
+
+                            <ServiceInstall Id='GoatganService'
+                                Name='Goatgan'
+                                DisplayName='Goatgan Repo'
+                                Description='Goatgan Repo artifact repository (Maven, npm, NuGet proxy and hosting)'
+                                Type='ownProcess'
+                                Start='auto'
+                                ErrorControl='normal'
+                                Account='NT SERVICE\Goatgan'
+                                Arguments='service run --config "[GOATGANDATADIR]goatgan.yaml"'
+                                Vital='yes'>
+                                <ServiceConfig
+                                    DelayedAutoStart='yes'
+                                    FailureActionsWhen='failedToStopOrReturnedError'
+                                    PreShutdownDelay='45000'
+                                    OnInstall='yes'
+                                    OnReinstall='yes' />
+                            </ServiceInstall>
+
+                            <!-- Stop before files are replaced or removed; unregister on uninstall
+                                 (a major upgrade uninstalls the old version first, then registers again). -->
+                            <ServiceControl Id='GoatganStop' Name='Goatgan' Stop='both' Remove='uninstall' Wait='yes' />
+                            <!-- Start after install and upgrade without failing the install if the
+                                 service cannot start (for example a port already in use). -->
+                            <ServiceControl Id='GoatganStart' Name='Goatgan' Start='install' Wait='no' />
+
+                            <!-- Event log source, as `goatgan service install` registers it
+                                 (host/eventlog.rs). The message table is linked into the exe. -->
+                            <RegistryKey Root='HKLM' Key='SYSTEM\CurrentControlSet\Services\EventLog\Application\Goatgan'
+                                ForceCreateOnInstall='yes' ForceDeleteOnUninstall='yes'>
+                                <RegistryValue Name='EventMessageFile' Type='expandable' Value='[#GoatganExe]' />
+                                <RegistryValue Name='TypesSupported' Type='integer' Value='7' />
+                            </RegistryKey>
+
+                            <Environment Id='Path' Name='PATH' Value='[Bin]' Action='set'
+                                Part='last' Permanent='no' System='yes' />
+                        </Component>
+                    </Directory>
+                </Directory>
+            </Directory>
+
+            <Directory Id='CommonAppDataFolder'>
+                <Directory Id='GOATGANDATADIR' Name='Goatgan Repo'>
+                    <!-- Protected DACL (no inherited Users access), same as the icacls call in
+                         windows::install. S-1-5-80-2895655817-... is the service SID of NT SERVICE\Goatgan
+                         (SHA-1 of "GOATGAN"), so the ACL can be set before the service exists. -->
+                    <Component Id='DataFolder' Guid='4FCC1ECA-E288-4D43-9B81-E8A4E633D996' Permanent='yes'>
+                        <CreateFolder>
+                            <PermissionEx Id='DataFolderAcl'
+                                Sddl='D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;S-1-5-80-2895655817-2569637246-3997756895-2969527587-1852112680)' />
+                        </CreateFolder>
+                    </Component>
+                    <Component Id='Config' Guid='9189F686-348F-4944-BBD5-3D7B0162675D' Permanent='yes' NeverOverwrite='yes'>
+                        <File Id='GoatganYaml' Name='goatgan.yaml' DiskId='1' Source='$(sys.SOURCEFILEDIR)goatgan.yaml' KeyPath='yes' />
+                    </Component>
+                </Directory>
+            </Directory>
+        </Directory>
+
+        <!-- Recovery actions. WiX 3.14's ServiceConfigFailureActions writes the action
+             names as text, which ICE102 rejects (MsiServiceConfigFailureActions wants
+             numbers), so sc.exe sets them after the service is registered. -->
+        <CustomAction Id='GoatganRecovery' Directory='Bin' Execute='deferred' Impersonate='no' Return='check'
+            ExeCommand='"[SystemFolder]sc.exe" failure Goatgan reset= 86400 actions= restart/5000/restart/5000/restart/60000' />
+        <InstallExecuteSequence>
+            <Custom Action='GoatganRecovery' After='InstallServices'>NOT REMOVE~="ALL"</Custom>
+        </InstallExecuteSequence>
+
+        <Feature Id='Complete' Title='Goatgan Repo' Level='1' Absent='disallow'>
+            <ComponentRef Id='Binary' />
+            <ComponentRef Id='DataFolder' />
+            <ComponentRef Id='Config' />
+        </Feature>
+
+    </Product>
+
+</Wix>

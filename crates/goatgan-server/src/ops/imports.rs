@@ -1,0 +1,354 @@
+//! Work that runs as a job: cache invalidation and imports.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::repo_active::require_active;
+use super::repos::{get, publish_upsert};
+use super::{bad, not_found, OpResult};
+use crate::config::RepoKind;
+use crate::importer::{self, Source, Stored};
+use crate::jobs::{Handle, Job};
+use crate::service::{Error, Repo, Service};
+
+const EXPIRE_BATCH: i64 = 500;
+
+/// Marks a proxy's cached files under `prefix` as expired, so the next
+/// request revalidates them upstream. Blobs stay.
+pub async fn cache_invalidate(
+    svc: &Arc<Service>,
+    who: &str,
+    repo: &str,
+    prefix: &str,
+) -> OpResult<u64> {
+    let r = get(svc, repo)?;
+    if r.kind != RepoKind::Proxy {
+        return Err(bad("only proxy repositories have a cache"));
+    }
+    require_active(&r)?;
+    let prefix = prefix.trim().trim_start_matches('/').to_string();
+    let total = svc.db.count_assets(r.id, &prefix).await? as u64;
+    if total == 0 {
+        return Err(not_found(format!("nothing cached under {prefix:?}")));
+    }
+    svc.audit(who, "cache.invalidate", &format!("{repo}/{prefix}"))
+        .await;
+    let h = svc
+        .jobs
+        .start("cache.invalidate", repo, &prefix, who, total);
+    let id = h.id;
+    let svc = svc.clone();
+    tokio::spawn(async move {
+        let mut done = 0;
+        let mut after = 0;
+        let outcome = loop {
+            if h.cancelled() {
+                break Ok(());
+            }
+            match svc.expire_batch(&r, &prefix, after, EXPIRE_BATCH).await {
+                Ok((n, Some(last))) => {
+                    done += n;
+                    after = last;
+                    h.progress(done, total);
+                }
+                Ok((_, None)) => break Ok(()),
+                Err(e) => break Err(e),
+            }
+        };
+        match outcome {
+            Ok(()) => h.finish(done, Ok(json!({ "expired": done }))),
+            Err(e) => {
+                tracing::error!(repo = %r.name, err = %e, "cache invalidation");
+                h.finish(done, Err("internal error".into()));
+            }
+        }
+    });
+    Ok(id)
+}
+
+/// Imports a folder on the server into a hosted repository.
+pub async fn import_dir(
+    svc: &Arc<Service>,
+    who: &str,
+    repo: &str,
+    dir: &str,
+    strip: usize,
+) -> OpResult<u64> {
+    let r = hosted(svc, repo)?;
+    let path = PathBuf::from(dir.trim());
+    if !path.is_absolute() {
+        return Err(bad("dir must be an absolute folder on the server"));
+    }
+    match tokio::fs::metadata(&path).await {
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => return Err(bad(format!("{} is not a folder", path.display()))),
+        Err(_) => return Err(not_found(format!("no folder {}", path.display()))),
+    }
+    svc.audit(who, "import.dir", &format!("{repo}: {}", path.display()))
+        .await;
+    let detail = path.display().to_string();
+    Ok(start_import(
+        svc,
+        who,
+        r,
+        "import.dir",
+        &detail,
+        Source::Dir(path),
+        strip,
+        None,
+    ))
+}
+
+pub(super) fn hosted(svc: &Service, repo: &str) -> OpResult<Arc<Repo>> {
+    let r = get(svc, repo)?;
+    if r.kind != RepoKind::Hosted {
+        return Err(bad("only hosted repositories accept imports"));
+    }
+    require_active(&r)?;
+    Ok(r)
+}
+
+/// Runs an import as a job on a blocking thread. `cleanup` is removed when
+/// the job ends (an uploaded archive).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn start_import(
+    svc: &Arc<Service>,
+    who: &str,
+    r: Arc<Repo>,
+    name: &str,
+    detail: &str,
+    src: Source,
+    strip: usize,
+    cleanup: Option<tempfile::TempPath>,
+) -> u64 {
+    let h = svc.jobs.start(name, &r.name, detail, who, 0);
+    let id = h.id;
+    let svc = svc.clone();
+    let rt = tokio::runtime::Handle::current();
+    tokio::spawn(async move {
+        let run = {
+            let (svc, r) = (svc.clone(), r.clone());
+            tokio::task::spawn_blocking(move || {
+                let res = import_blocking(&rt, &svc, &r, &src, strip, &h);
+                (res, h)
+            })
+        };
+        let (res, h) = match run.await {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!(err = %e, "import task panicked");
+                return;
+            }
+        };
+        drop(cleanup);
+        match res {
+            Ok(sum) => {
+                // Metadata for what made it in, even when cancelled midway.
+                if let Err(e) = svc.after_bulk(&r, &sum.paths).await {
+                    tracing::error!(repo = %r.name, err = %e, "format hooks after import");
+                }
+                publish_upsert(&svc, &r).await;
+                let done = sum.processed();
+                h.finish(done, Ok(serde_json::to_value(&sum).unwrap_or_default()));
+            }
+            Err(e) => h.finish(0, Err(e.to_string())),
+        }
+    });
+    id
+}
+
+fn import_blocking(
+    rt: &tokio::runtime::Handle,
+    svc: &Service,
+    r: &Arc<Repo>,
+    src: &Source,
+    strip: usize,
+    h: &Handle,
+) -> std::io::Result<importer::Summary> {
+    let total = importer::count(src)?;
+    h.progress(0, total);
+    let mut sink = |p: &str, body: &mut dyn std::io::Read| -> Stored {
+        let spooled = match svc.spool_sync(body) {
+            Ok(s) => s,
+            Err(e) => return Stored::Failed(e.to_string()),
+        };
+        match rt.block_on(svc.put_spooled(r, p, spooled, "import")) {
+            Ok(()) => Stored::Imported,
+            Err(Error::RedeployDenied) => Stored::Skipped,
+            Err(Error::Internal(e)) => {
+                tracing::error!(repo = %r.name, path = p, err = %e, "import");
+                Stored::Failed("internal error".into())
+            }
+            Err(e) => Stored::Failed(e.to_string()),
+        }
+    };
+    let mut tick = |s: &importer::Summary| {
+        h.progress(s.processed(), total);
+        !h.cancelled()
+    };
+    importer::run(src, strip, &mut sink, &mut tick)
+}
+
+/// Imports an archive received by `POST /api/admin/uploads`. The upload is
+/// used up, whatever the outcome.
+pub async fn import_archive(
+    svc: &Arc<Service>,
+    who: &str,
+    repo: &str,
+    upload_id: &str,
+    strip: usize,
+) -> OpResult<u64> {
+    let r = hosted(svc, repo)?;
+    let up = svc
+        .uploads
+        .take(upload_id.trim())
+        .ok_or_else(|| not_found("no such upload (it may have expired or been imported)"))?;
+    let detail = if up.name.is_empty() {
+        format!("{} upload", up.kind.as_str())
+    } else {
+        up.name.clone()
+    };
+    svc.audit(who, "import.archive", &format!("{repo}: {detail}"))
+        .await;
+    let src = Source::Archive(up.path.to_path_buf(), up.kind);
+    Ok(start_import(
+        svc,
+        who,
+        r,
+        "import.archive",
+        &detail,
+        src,
+        strip,
+        Some(up.path),
+    ))
+}
+
+/// Maven coordinates for [`upload_maven`].
+#[derive(Debug, Default, serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(rename_all = "camelCase")]
+pub struct MavenCoords {
+    pub group_id: String,
+    pub artifact_id: String,
+    pub version: String,
+    #[serde(default)]
+    pub packaging: String,
+    #[serde(default)]
+    pub classifier: String,
+    /// Also store a minimal pom when the version has none.
+    #[serde(default)]
+    pub generate_pom: bool,
+}
+
+/// `^[A-Za-z0-9_][A-Za-z0-9_.-]*$`.
+fn coord_ok(s: &str) -> bool {
+    let mut c = s.chars();
+    c.next()
+        .is_some_and(|f| f.is_ascii_alphanumeric() || f == '_')
+        && c.all(|x| x.is_ascii_alphanumeric() || matches!(x, '_' | '.' | '-'))
+}
+
+/// `^[A-Za-z0-9][A-Za-z0-9.]*$`.
+fn packaging_ok(s: &str) -> bool {
+    let mut c = s.chars();
+    c.next().is_some_and(|f| f.is_ascii_alphanumeric())
+        && c.all(|x| x.is_ascii_alphanumeric() || x == '.')
+}
+
+/// Places one file by Maven coordinates and, when
+/// asked, a minimal pom if the version has none. Returns the stored paths.
+pub async fn upload_maven<S, E>(
+    svc: &Service,
+    who: &str,
+    repo: &str,
+    mut c: MavenCoords,
+    body: S,
+) -> OpResult<Vec<String>>
+where
+    S: futures::Stream<Item = Result<bytes::Bytes, E>> + Unpin,
+    E: Into<anyhow::Error>,
+{
+    let r = hosted(svc, repo)?;
+    if r.format.name() != "maven2" {
+        return Err(bad("not a maven2 repository"));
+    }
+    if c.packaging.is_empty() {
+        c.packaging = "jar".into();
+    }
+    for (name, v) in [
+        ("groupId", &c.group_id),
+        ("artifactId", &c.artifact_id),
+        ("version", &c.version),
+    ] {
+        if !coord_ok(v) {
+            return Err(bad(format!("invalid {name}")));
+        }
+    }
+    if !packaging_ok(&c.packaging) || (!c.classifier.is_empty() && !coord_ok(&c.classifier)) {
+        return Err(bad("invalid packaging or classifier"));
+    }
+    let dir = format!(
+        "{}/{}/{}/",
+        c.group_id.replace('.', "/"),
+        c.artifact_id,
+        c.version
+    );
+    let base = format!("{}-{}", c.artifact_id, c.version);
+    let file = if c.classifier.is_empty() {
+        base.clone()
+    } else {
+        format!("{base}-{}", c.classifier)
+    };
+    let main = format!("{dir}{file}.{}", c.packaging);
+    svc.put(&r, &main, body, "upload").await?;
+    svc.audit(who, "asset.put", &format!("{repo}/{main}")).await;
+    let mut stored = vec![main];
+
+    let pom_path = format!("{dir}{base}.pom");
+    if c.generate_pom
+        && c.packaging != "pom"
+        && c.classifier.is_empty()
+        && svc.db.get_asset(r.id, &pom_path).await?.is_none()
+    {
+        let pom = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>{}</groupId>
+  <artifactId>{}</artifactId>
+  <version>{}</version>
+  <packaging>{}</packaging>
+  <description>Uploaded via the Goatgan Repo console</description>
+</project>
+"#,
+            c.group_id, c.artifact_id, c.version, c.packaging
+        );
+        let body = futures::stream::iter([Ok::<_, std::io::Error>(bytes::Bytes::from(pom))]);
+        match svc.put(&r, &pom_path, body, "upload").await {
+            Ok(()) => {
+                svc.audit(who, "asset.put", &format!("{repo}/{pom_path}"))
+                    .await;
+                stored.push(pom_path);
+            }
+            Err(Error::RedeployDenied) => {} // a pom arrived meanwhile; keep it
+            Err(e) => return Err(e.into()),
+        }
+    }
+    publish_upsert(svc, &r).await;
+    Ok(stored)
+}
+
+/// Stops a running job (audit `job.cancel`).
+pub async fn cancel_job(svc: &Service, who: &str, id: u64) -> OpResult<Job> {
+    let (job, stopped) = svc
+        .jobs
+        .cancel(id)
+        .ok_or_else(|| not_found(format!("no job {id}")))?;
+    if stopped {
+        svc.audit(who, "job.cancel", &format!("{} {}", job.name, job.repo))
+            .await;
+    }
+    Ok(job)
+}

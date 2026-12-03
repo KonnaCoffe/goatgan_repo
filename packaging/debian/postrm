@@ -1,0 +1,11 @@
+#!/bin/sh
+# goatgan postrm. The data directory /var/lib/goatgan and the goatgan user are
+# kept even on purge: they hold the repository contents.
+set -e
+
+#DEBHELPER#
+
+if [ "$1" = "purge" ] && [ -d /var/lib/goatgan ]; then
+    echo "goatgan: /var/lib/goatgan was kept; delete it yourself if the data is no longer needed"
+fi
+exit 0

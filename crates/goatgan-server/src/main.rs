@@ -1,0 +1,330 @@
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+use goatgan_server::config::Config;
+use goatgan_server::host;
+
+#[derive(Parser)]
+#[command(name = "goatgan", version, about = "Goatgan Repo artifact repository")]
+struct Cli {
+    /// Path to goatgan.yaml. Default: /etc/goatgan/goatgan.yaml (Linux) or
+    /// %ProgramData%\Goatgan Repo\goatgan.yaml (Windows) when it exists.
+    #[arg(long, short, global = true, env = "GOATGAN_CONFIG")]
+    config: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run in the foreground (the default).
+    Run,
+    /// Install and control Goatgan Repo as a system service (systemd or Windows service).
+    #[command(subcommand)]
+    Service(ServiceCommand),
+    /// Export or import an air-gap transfer bundle with the server stopped.
+    #[command(subcommand)]
+    Bundle(BundleCommand),
+}
+
+#[derive(Subcommand)]
+enum BundleCommand {
+    /// Write repository files into a bundle (tar, optionally split into parts).
+    Export {
+        /// Repository to export (repeatable). Default: every hosted and proxy repository.
+        #[arg(long = "repo", value_name = "NAME")]
+        repos: Vec<String>,
+        /// Only paths starting with this prefix, e.g. com/acme/.
+        #[arg(long, default_value = "")]
+        prefix: String,
+        /// Only files received since: Unix seconds, 2026-11-01[T09:00:00+09:00], or an age like 7d.
+        #[arg(long)]
+        since: Option<String>,
+        /// Largest part size, e.g. 4000M; default one part.
+        #[arg(long)]
+        split_size: Option<String>,
+        /// Base file name. Default: goatgan-bundle-<UTC time>.
+        #[arg(long)]
+        name: Option<String>,
+        /// Folder to write the parts to.
+        #[arg(long, short, default_value = ".")]
+        out: PathBuf,
+    },
+    /// Read a bundle (any part; the others must be in the same folder).
+    Import {
+        file: PathBuf,
+        /// Source repository to import (repeatable). Default: all in the bundle.
+        #[arg(long = "repo", value_name = "NAME")]
+        repos: Vec<String>,
+        /// Import a source repository under another name: SOURCE=TARGET (repeatable).
+        #[arg(long = "map", value_name = "SOURCE=TARGET")]
+        map: Vec<String>,
+        /// Create missing repositories as hosted repositories.
+        #[arg(long)]
+        create: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ServiceCommand {
+    /// Register the service, start it at boot, and write a default config if none exists.
+    Install {
+        /// Account the service runs as (Linux; created if missing).
+        #[arg(long, default_value = "goatgan")]
+        user: String,
+        /// Data directory for a newly written config.
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// Start the service right away.
+        #[arg(long)]
+        start: bool,
+    },
+    /// Stop and unregister the service. Configuration and data are kept unless --purge.
+    Uninstall {
+        /// Also delete the configuration and the data directory.
+        #[arg(long)]
+        purge: bool,
+        /// Do not ask before deleting with --purge.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Start the installed service.
+    Start,
+    /// Stop the service, letting in-flight requests finish.
+    Stop,
+    /// Stop, then start the service.
+    Restart,
+    /// Show the service state and whether /health answers.
+    Status,
+    /// Entry point used by the service manager (not for interactive use).
+    #[command(hide = true)]
+    Run,
+}
+
+fn main() -> std::process::ExitCode {
+    let cli = Cli::parse();
+    match dispatch(cli) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Runtime::new()?)
+}
+
+fn load(config: Option<PathBuf>) -> anyhow::Result<Config> {
+    Config::load(host::resolve_config(config).as_deref())
+}
+
+fn dispatch(cli: Cli) -> anyhow::Result<()> {
+    match cli.command.unwrap_or(Command::Run) {
+        Command::Run => {
+            let _log = host::init_logging(None)?;
+            let cfg = load(cli.config)?;
+            runtime()?.block_on(run_foreground(cfg))
+        }
+        Command::Service(cmd) => service(cmd, cli.config),
+        Command::Bundle(cmd) => {
+            let _log = host::init_logging(None)?;
+            let cfg = load(cli.config)?;
+            runtime()?.block_on(bundle(cmd, cfg))
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn run_foreground(cfg: Config) -> anyhow::Result<()> {
+    host::unix::run(cfg).await
+}
+
+#[cfg(windows)]
+async fn run_foreground(cfg: Config) -> anyhow::Result<()> {
+    let token = tokio_util::sync::CancellationToken::new();
+    let stop = token.clone();
+    tokio::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        stop.cancel();
+    });
+    host::serve(&cfg, token, &host::NoSupervisor).await
+}
+
+#[cfg(target_os = "linux")]
+fn service(cmd: ServiceCommand, config: Option<PathBuf>) -> anyhow::Result<()> {
+    use host::systemd;
+    match cmd {
+        ServiceCommand::Install {
+            user,
+            data_dir,
+            start,
+        } => systemd::install(systemd::InstallOptions {
+            config,
+            user,
+            data_dir,
+            start,
+        }),
+        ServiceCommand::Uninstall { purge, yes } => systemd::uninstall(purge, yes),
+        ServiceCommand::Start => systemd::control("start"),
+        ServiceCommand::Stop => systemd::control("stop"),
+        ServiceCommand::Restart => systemd::control("restart"),
+        ServiceCommand::Status => runtime()?.block_on(systemd::status()),
+        ServiceCommand::Run => {
+            let _log = host::init_logging(None)?; // stderr goes to journald
+            let cfg = load(config)?;
+            runtime()?.block_on(host::unix::run(cfg))
+        }
+    }
+}
+
+#[cfg(windows)]
+fn service(cmd: ServiceCommand, config: Option<PathBuf>) -> anyhow::Result<()> {
+    use host::windows;
+    match cmd {
+        ServiceCommand::Install {
+            data_dir, start, ..
+        } => windows::install(windows::InstallOptions {
+            config,
+            data_dir,
+            start,
+        }),
+        ServiceCommand::Uninstall { purge, yes } => windows::uninstall(purge, yes),
+        ServiceCommand::Start => windows::control("start"),
+        ServiceCommand::Stop => windows::control("stop"),
+        ServiceCommand::Restart => windows::control("restart"),
+        ServiceCommand::Status => runtime()?.block_on(windows::status()),
+        ServiceCommand::Run => {
+            let config = host::resolve_config(config)
+                .ok_or_else(|| anyhow::anyhow!("--config is required"))?;
+            windows::run_service(config)
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn service(cmd: ServiceCommand, config: Option<PathBuf>) -> anyhow::Result<()> {
+    match cmd {
+        // Lets the service code path be exercised during development.
+        ServiceCommand::Run => {
+            let _log = host::init_logging(None)?;
+            runtime()?.block_on(host::unix::run(load(config)?))
+        }
+        _ => anyhow::bail!(
+            "installing as a service is supported on Linux (systemd) and Windows; on this system run `goatgan run` under your own supervisor"
+        ),
+    }
+}
+
+/// Prints progress on one terminal line.
+struct Meter(std::sync::Mutex<std::time::Instant>);
+
+impl goatgan_server::bundle::Progress for Meter {
+    fn progress(&self, done: u64, total: u64) {
+        let mut last = self.0.lock().unwrap();
+        if done < total && last.elapsed() < std::time::Duration::from_millis(500) {
+            return;
+        }
+        *last = std::time::Instant::now();
+        eprint!("\r{done}/{total} files");
+        if done >= total {
+            eprintln!();
+        }
+    }
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+async fn bundle(cmd: BundleCommand, cfg: Config) -> anyhow::Result<()> {
+    use goatgan_server::bundle::{export, import, DataLock};
+    let _lock = DataLock::acquire(&cfg.data.dir)?;
+    let svc = goatgan_server::build(&cfg).await?;
+    let meter = Meter(std::sync::Mutex::new(std::time::Instant::now()));
+    let op = |e: goatgan_server::ops::OpError| anyhow::anyhow!(e.message);
+    let res = match cmd {
+        BundleCommand::Export {
+            repos,
+            prefix,
+            since,
+            split_size,
+            name,
+            out,
+        } => {
+            let now = goatgan_server::db::now_unix();
+            let args = goatgan_server::ops::bundles::ExportArgs {
+                repos,
+                prefix,
+                since: since.map(serde_json::Value::String),
+                split_size: split_size.map(serde_json::Value::String),
+                name,
+            };
+            let plan = export::plan(
+                &svc,
+                args.options(now).map_err(op)?,
+                &cfg.server.base_url,
+                &out,
+                now,
+            )
+            .await
+            .map_err(op)?;
+            svc.audit(
+                "cli",
+                "bundle.export",
+                &format!("{}: {}", plan.base(), plan.repos().join(", ")),
+            )
+            .await;
+            eprintln!(
+                "writing {} ({} files) to {}",
+                plan.part_files().join(", "),
+                plan.files(),
+                out.display()
+            );
+            let rt = tokio::runtime::Handle::current();
+            let svc2 = svc.clone();
+            let r =
+                tokio::task::spawn_blocking(move || export::write(&rt, &svc2, &plan, &out, &meter))
+                    .await??
+                    .expect("not cancelled");
+            serde_json::to_value(&r)?
+        }
+        BundleCommand::Import {
+            file,
+            repos,
+            map,
+            create,
+        } => {
+            let mut m = std::collections::BTreeMap::new();
+            for kv in map {
+                let (k, v) = kv
+                    .split_once('=')
+                    .ok_or_else(|| anyhow::anyhow!("--map takes SOURCE=TARGET, got {kv:?}"))?;
+                m.insert(k.trim().to_string(), v.trim().to_string());
+            }
+            let opts = import::ImportOptions {
+                repos,
+                map: m,
+                create,
+            };
+            let mut prep = import::prepare(&svc, "cli", &file, opts)
+                .await
+                .map_err(op)?;
+            svc.audit("cli", "bundle.import", &file.display().to_string())
+                .await;
+            let rt = tokio::runtime::Handle::current();
+            let svc2 = svc.clone();
+            let mut prep = tokio::task::spawn_blocking(move || {
+                import::run(&rt, &svc2, &mut prep, &meter);
+                prep
+            })
+            .await?;
+            import::finish(&svc, &mut prep).await;
+            serde_json::to_value(&prep.summary)?
+        }
+    };
+    println!("{}", serde_json::to_string_pretty(&res)?);
+    svc.db.close().await;
+    Ok(())
+}

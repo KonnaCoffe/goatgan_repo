@@ -1,0 +1,22 @@
+# Paths are stored asset paths of a Cargo sparse registry:
+#   1/<n>, 2/<nn>, 3/<n>/<nnn>, <ab>/<cd>/<name>   index files (one JSON line per version, lowercase name)
+#   crates/<name>/<name>-<version>.crate           packages (requested as api/v1/crates/<name>/<version>/download)
+# config.json and the publish / yank API are answered by the format itself.
+# For proxy repositories set the upstream URL to the remote sparse index
+# (crates.io: https://index.crates.io/). Downloads for index.crates.io come from
+# static.crates.io; any other upstream must serve them at api/v1/crates/ below its URL.
+name: cargo
+upstreamDefaults:
+  url: https://index.crates.io/
+rules:
+  - id: crate
+    match: 'crates/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+-[^/]+\.crate'
+    kind: package
+    cache: { ttl: never }
+    write: { redeploy: deny }
+  - id: index
+    match: '1/[a-z0-9_-]|2/[a-z0-9_-]{2}|3/[a-z0-9_-]/[a-z0-9_-]{3}|[a-z0-9_-]{2}/[a-z0-9_-]{2}/[a-z0-9_-]{4,64}'
+    kind: index
+    cache: { ttl: 10m, serveStaleOnError: true }
+    group: { merge: cargo-index }
+    write: { redeploy: allow }

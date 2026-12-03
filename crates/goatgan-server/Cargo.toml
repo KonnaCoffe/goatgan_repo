@@ -1,0 +1,118 @@
+[package]
+name = "goatgan-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Goatgan Repo: a self-hosted artifact repository for connected and air-gapped networks"
+
+[[bin]]
+name = "goatgan"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+argon2 = "0.6.0"
+async-trait = "0.1.92"
+aws-lc-rs = "1.19.0"
+axum = { version = "0.8.9", features = ["ws"] }
+base64 = "0.23.1"
+bytes = "1.12.2"
+chrono = "0.4.45"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+flate2 = "1.1.11"
+futures = "0.3.34"
+getrandom = "0.4.3"
+hex = "0.4.3"
+goatgan-formats = { version = "0.1.0", path = "../goatgan-formats" }
+goatgan-rules = { version = "0.1.0", path = "../goatgan-rules" }
+goatgan-storage = { version = "0.1.0", path = "../goatgan-storage" }
+lettre = { version = "0.11.24", default-features = false, features = ["aws-lc-rs", "builder", "hostname", "rustls-platform-verifier", "smtp-transport", "tokio1-rustls"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+serde_yaml = "0.9.34"
+sha2 = "0.11.1"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
+tar = "0.4.46"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["full"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tracing = "0.1.44"
+tracing-appender = "0.2.5"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "preserve_order", "preserve_path_order"] }
+zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+http-body-util = "0.1.5"
+object_store = { version = "0.14.2", default-features = false }
+reqwest = { version = "0.13.5", default-features = false, features = ["stream"] }
+md-5 = "0.11.0"
+sha1 = "0.11.0"
+tokio-util = "0.7.20"
+tower = "0.5.3"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"
+
+[target."cfg(windows)".dependencies]
+windows-service = "0.8.1"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_EventLog", "Win32_System_Registry"] }
+
+[build-dependencies]
+embed-resource = "3.0.12"
+
+# Installation packages. Build commands: docs/architecture.md 8.5.
+# packaging/linux/goatgan.{service,yaml} and wix/goatgan.yaml are checked by tests/packaging.rs.
+
+[package.metadata.deb]
+name = "goatgan"
+maintainer = "TaehoHan"
+copyright = "Goatgan Repo contributors"
+section = "net"
+priority = "optional"
+depends = "$auto, passwd, init-system-helpers"
+extended-description = """\
+A single-binary artifact repository for air-gapped sites: Maven, npm and NuGet \
+hosted, proxy and group repositories. Runs as the systemd service goatgan."""
+maintainer-scripts = "../../packaging/debian/"
+assets = [
+    ["target/release/goatgan", "usr/bin/", "755"],
+    ["../../packaging/linux/goatgan.yaml", "etc/goatgan/goatgan.yaml", "640"],
+    ["../../README.md", "usr/share/doc/goatgan/README.md", "644"],
+]
+# Files under /etc are conffiles automatically: upgrades keep local edits.
+
+[package.metadata.deb.systemd-units]
+unit-scripts = "../../packaging/linux/"
+unit-name = "goatgan"
+enable = true
+start = true
+restart-after-upgrade = true
+
+[package.metadata.generate-rpm]
+name = "goatgan"
+summary = "Goatgan Repo artifact repository"
+assets = [
+    { source = "target/release/goatgan", dest = "/usr/bin/goatgan", mode = "755" },
+    { source = "../../packaging/linux/goatgan.service", dest = "/usr/lib/systemd/system/goatgan.service", mode = "644" },
+    { source = "../../packaging/linux/goatgan.yaml", dest = "/etc/goatgan/goatgan.yaml", mode = "640", user = "root", group = "goatgan", config = "noreplace" },
+    { source = "../../README.md", dest = "/usr/share/doc/goatgan/README.md", mode = "644", doc = true },
+]
+pre_install_script = "../../packaging/rpm/pre-install.sh"
+post_install_script = "../../packaging/rpm/post-install.sh"
+pre_uninstall_script = "../../packaging/rpm/pre-uninstall.sh"
+post_uninstall_script = "../../packaging/rpm/post-uninstall.sh"
+
+[package.metadata.generate-rpm.requires]
+systemd = "*"
+shadow-utils = "*"

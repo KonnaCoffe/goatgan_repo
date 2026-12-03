@@ -1,0 +1,26 @@
+name: maven2
+upstreamDefaults:
+  url: https://repo1.maven.org/maven2/
+rules:
+  # Checksums/signatures follow the policy of the file they describe.
+  - id: checksum
+    match: '.*\.(md5|sha1|sha256|sha512|asc)'
+    kind: checksum
+    cache: { ttl: inherit }
+    write: { redeploy: allow }
+  - id: metadata
+    match: '(.*/)?maven-metadata\.xml'
+    kind: metadata
+    cache: { ttl: 10m, serveStaleOnError: true }
+    group: { merge: maven-metadata }
+    write: { redeploy: allow }
+  - id: snapshot
+    match: '.*-SNAPSHOT/.*'
+    kind: snapshot
+    cache: { ttl: 10m, serveStaleOnError: true }
+    write: { redeploy: allow }
+  - id: release
+    match: '.*'
+    kind: release
+    cache: { ttl: never }
+    write: { redeploy: deny }

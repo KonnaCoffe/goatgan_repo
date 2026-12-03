@@ -1,0 +1,165 @@
+<p align="center">
+  <img src="docs/brand/banner.png" alt="Goatgan Repo — 인터넷이 닿는 곳에도, 망분리된 곳에도 같은 아티팩트 저장소" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/KonnaCoffe/goatgan_repo/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/KonnaCoffe/goatgan_repo/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <img alt="Rust 2021" src="https://img.shields.io/badge/rust-2021-orange.svg?logo=rust">
+  <img alt="Platforms" src="https://img.shields.io/badge/platform-linux%20%7C%20windows%20%7C%20macOS-lightgrey.svg">
+  <img alt="Status" src="https://img.shields.io/badge/status-beta-yellow.svg">
+</p>
+
+<p align="center">
+  <a href="#빠르게-시작하기">빠르게 시작하기</a> ·
+  <a href="#기능">기능</a> ·
+  <a href="#클라이언트-설정">클라이언트 설정</a> ·
+  <a href="docs/architecture.md">설계 문서</a> ·
+  <a href="CONTRIBUTING.md">기여하기</a> ·
+  <a href="README.md">English</a>
+</p>
+
+**Goatgan Repo**는 Rust로 만든 가벼운 설치형 아티팩트 저장소예요.
+바이너리 하나로 Maven, npm, NuGet, Docker/OCI, Cargo, Raw 파일을 **hosted**, **proxy**, **group** 저장소로 제공하고,
+외부망이 끊겨도 멈추지 않아요. 오프라인 모드로 바꾸고, 망분리 번들로 패키지를 옮기고, 가진 것으로 계속 빌드해요.
+
+## 왜 Goatgan인가요?
+
+- **망분리 환경을 먼저 생각했어요.** online·offline·auto 네트워크 모드, 폴더·zip·tar.gz 반입,
+  끊긴 망 사이에서 저장소 내용을 옮기는 번들 내보내기·가져오기가 있어요.
+- **바이너리 하나, 런타임 없음.** SQLite 메타데이터와 sha256 주소 블롭(로컬 디스크 또는 S3 호환 저장소)을 써요.
+  JVM도, 외부 DB도, CDN도 필요 없어요. 관리 콘솔과 글꼴까지 바이너리에 들어 있어요.
+- **코드가 아니라 룰로.** 포맷마다 캐시·TTL·재배포 정책이 작은 YAML 룰셋이고, 저장소별로 덮어쓸 수 있어요.
+- **필요한 만큼만 주는 토큰.** 토큰 권한은 언제나 소유자 역할과 토큰 스코프의 교집합이고, 저장소 하나 단위까지 좁혀요.
+- **진짜 서비스로 돌아요.** `goatgan service install`이 systemd 유닛이나 Windows 서비스로 등록해요.
+  `.deb`, `.rpm`, `.msi` 패키지도 있어요.
+
+## 기능
+
+| | |
+|---|---|
+| **포맷** | Maven 2, npm, NuGet v3, Docker / OCI 레지스트리, Cargo(sparse index), Raw |
+| **hosted** | 업로드 검증, release 재배포 거부(409), `maven-metadata.xml` 자동 재생성, 체크섬 합성 |
+| **proxy** | 첫 요청 때 가져와 캐시, TTL 재검증(ETag / Last-Modified), 404 네거티브 캐시, 원격 장애 시 stale 제공 |
+| **group** | 순서대로 조회하고 메타데이터 병합(Maven 버전, npm packument, NuGet registration) |
+| **네트워크 모드** | `online` / `offline` / `auto`, 실행 중에 바꿔요 |
+| **망분리 번들** | 끊긴 망 사이에서 저장소 내용을 내보내고 가져와요 |
+| **인증** | Basic(비밀번호 또는 토큰), Bearer 토큰, 역할과 스코프 토큰, `npm login`, `docker login` |
+| **저장** | SQLite + sha256 주소 블롭(중복 제거), 로컬 디스크 또는 S3 호환, fsync 선택 |
+| **둘러보기** | 읽기 전용 `/browse/` 화면(프로젝트·버전·파일), 버전 배지, Markdown 저장소 소개 |
+| **운영** | 실시간 요청을 보는 관리 콘솔, 감사 기록, 정리 정책, 블롭 GC, Prometheus `/metrics`, OpenAPI |
+| **화면 언어** | 한국어·영어, 언어 팩으로 더하기 |
+
+## 빠르게 시작하기
+
+```bash
+git clone https://github.com/KonnaCoffe/goatgan_repo.git
+cd goatgan_repo
+cargo run --release -p goatgan-server -- --config configs/goatgan.example.yaml
+```
+
+<http://localhost:8081/>을 열어요. 첫 실행 때 `admin` 사용자가 만들어지고 비밀번호는 `configs/data/admin.password`에
+저장돼요(첫 실행 전에 `GOATGAN_ADMIN_PASSWORD`로 정해도 돼요). 설정 파일 안의 상대 경로(`data.dir` 등)는
+설정 파일이 있는 폴더 기준이에요.
+
+<p align="center">
+  <img src="docs/images/console-login.ko.png" alt="Goatgan Repo 관리 콘솔 로그인 화면" width="820">
+</p>
+
+## 서비스로 설치
+
+```bash
+sudo cp target/release/goatgan /usr/local/bin/
+sudo goatgan service install --start   # systemd 유닛 등록, goatgan 사용자 생성, 부팅 시 자동 시작
+goatgan service status
+sudo goatgan service uninstall         # 설정과 데이터는 남겨요 (--purge로 삭제)
+```
+
+패키지로 설치하면 위 과정을 패키지가 대신해요: `sudo apt install ./goatgan_*.deb`, `sudo dnf install ./goatgan-*.rpm`.
+Windows에서는 MSI로 설치하거나 관리자 터미널에서 `goatgan.exe service install --start`를 실행해요.
+기본 설정은 `/etc/goatgan/goatgan.yaml`(Linux) 또는 `%ProgramData%\Goatgan Repo\goatgan.yaml`(Windows)에 있어요.
+
+## 클라이언트 설정
+
+토큰을 만들어요(콘솔의 **토큰** 화면에서도 돼요).
+
+```bash
+curl -u admin:$(cat configs/data/admin.password) -H 'content-type: application/json' \
+  -d '{"name":"ci","scopes":["read","write"]}' http://localhost:8081/api/admin/tokens
+```
+
+모든 저장소 주소는 `http://<호스트>:8081/repository/<이름>/`이에요.
+
+<details>
+<summary><b>Maven</b></summary>
+
+`~/.m2/settings.xml`의 mirror를 `http://localhost:8081/repository/maven-public/`로 두고, server 비밀번호에
+`goatgan_…` 토큰을 넣어요. 배포 대상은 `.../repository/maven-releases/`예요.
+</details>
+
+<details>
+<summary><b>npm</b></summary>
+
+```bash
+npm config set registry http://localhost:8081/repository/npm-public/
+npm login --registry http://localhost:8081/repository/npm-hosted/
+```
+</details>
+
+<details>
+<summary><b>Docker / OCI</b></summary>
+
+```bash
+docker login localhost:8081 -u <사용자>       # 비밀번호 자리에 goatgan_ 토큰
+docker push localhost:8081/<저장소>/<이미지>:<태그>
+```
+</details>
+
+**둘러보기** 화면(`/browse/`)에서 NuGet, Cargo를 포함한 모든 포맷의 설정 조각을 복사할 수 있어요.
+
+## 소스에서 빌드
+
+```bash
+cargo build --release -p goatgan-server --bin goatgan
+cargo deb -p goatgan-server --no-build          # .deb  (cargo install cargo-deb)
+cargo generate-rpm -p crates/goatgan-server     # .rpm  (cargo install cargo-generate-rpm)
+cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo install cargo-wix)
+```
+
+패키지가 하는 일과 주의할 점(glibc 버전 등)은 [docs/architecture.md](docs/architecture.md) 8.5절에 있어요.
+
+## 프로젝트 구조
+
+| 경로 | 내용 |
+|---|---|
+| [`crates/goatgan-rules`](crates/goatgan-rules) | YAML 룰셋 엔진(first match, TTL, redeploy, merge) |
+| [`crates/goatgan-storage`](crates/goatgan-storage) | `BlobStore` trait과 로컬·S3 구현 |
+| [`crates/goatgan-formats`](crates/goatgan-formats) | 포맷 구현. HTTP와 DB를 몰라요 |
+| [`crates/goatgan-server`](crates/goatgan-server) | 설정, SQLite, 인증, HTTP API, 콘솔, `goatgan` 바이너리 |
+| [`formats/`](formats) | 내장 룰셋 |
+| [`docs/`](docs) | [설계와 계획](docs/architecture.md), [콘솔 프로토콜](docs/control-ui.md) |
+
+## 로드맵
+
+다음은 내장 TLS, OpenTelemetry, 저장소별 storage, 컨테이너 이미지, PostgreSQL,
+에이전트용 MCP 엔드포인트예요. [docs/architecture.md](docs/architecture.md) 12~13장에 있어요.
+
+## 기여하기
+
+이슈와 풀 리퀘스트를 환영해요. 먼저 [CONTRIBUTING.md](CONTRIBUTING.md)를 읽어 주시고,
+보안 문제는 [SECURITY.md](SECURITY.md)에 적힌 대로 비공개로 알려 주세요.
+
+```bash
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+## 라이선스
+
+[MIT](LICENSE). 함께 들어 있는 글꼴(Pretendard, Geist Mono)은 SIL Open Font License를 따라요.
+[`crates/goatgan-server/console/fonts`](crates/goatgan-server/console/fonts)를 보세요.
+
+<p align="center">
+  <img src="docs/brand/docs.webp" alt="" width="160"><br>
+  <sub>인터넷이 닿지 않는 망을 위해 🐐가 만들었어요.</sub>
+</p>

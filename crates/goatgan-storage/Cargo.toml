@@ -1,0 +1,28 @@
+[package]
+name = "goatgan-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Content-addressed blob storage for Goatgan Repo (local disk and S3)"
+
+[dependencies]
+async-trait = "0.1.92"
+bytes = "1.12.2"
+futures = "0.3.34"
+hex = "0.4.3"
+object_store = { version = "0.14.2", default-features = false, features = ["aws"] }
+serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.11.1"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["fs", "io-util", "rt", "macros"] }
+tokio-util = { version = "0.7.20", features = ["io"] }
+
+[dev-dependencies]
+serde_yaml = "0.9"
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }

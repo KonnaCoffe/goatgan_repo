@@ -1,0 +1,616 @@
+//! `goatgan.yaml`. Every key is optional.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+
+use crate::account::settings::{EmailConfig, SecurityConfig};
+use crate::visibility::Visibility;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Config {
+    pub server: ServerConfig,
+    pub data: DataConfig,
+    pub storage: StorageConfig,
+    pub network: NetworkConfig,
+    pub formats: FormatsConfig,
+    pub i18n: I18nConfig,
+    pub repositories: Vec<RepoConfig>,
+    pub maintenance: MaintenanceConfig,
+    pub metrics: MetricsConfig,
+    /// Password rules and the first-administrator page.
+    pub security: SecurityConfig,
+    /// SMTP for password reset mail; without it only admins reset passwords.
+    pub email: Option<EmailConfig>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            server: ServerConfig::default(),
+            data: DataConfig {
+                dir: PathBuf::from("./data"),
+            },
+            storage: StorageConfig::default(),
+            network: NetworkConfig::default(),
+            formats: FormatsConfig::default(),
+            i18n: I18nConfig::default(),
+            repositories: Vec::new(),
+            maintenance: MaintenanceConfig::default(),
+            metrics: MetricsConfig::default(),
+            security: SecurityConfig::default(),
+            email: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ServerConfig {
+    pub listen: String,
+    pub base_url: String,
+    /// `base_url` was not configured and is the `http://localhost:<port>` guess.
+    #[serde(skip)]
+    pub base_url_guessed: bool,
+    /// How long in-flight requests may run after a stop request.
+    #[serde(deserialize_with = "duration")]
+    pub shutdown_timeout: Duration,
+    /// Reverse proxies (addresses or CIDR blocks) whose `X-Forwarded-For` is
+    /// believed; see [`crate::client_addr`]. Empty: nobody's.
+    pub trusted_proxies: Vec<crate::client_addr::IpNet>,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            listen: ":8081".into(),
+            base_url: String::new(),
+            base_url_guessed: false,
+            shutdown_timeout: Duration::from_secs(30),
+            trusted_proxies: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct DataConfig {
+    pub dir: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fsync {
+    /// The skeleton treats batch like never; batched background flushing comes later.
+    #[default]
+    Batch,
+    Always,
+    Never,
+}
+
+/// Where blobs live. The database and spool files stay under `data.dir` either way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StorageType {
+    /// `data.dir/blobs`.
+    #[default]
+    Local,
+    /// An S3-compatible bucket (`storage.s3`).
+    S3,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct StorageConfig {
+    #[serde(rename = "type")]
+    pub kind: StorageType,
+    /// Local storage only.
+    pub fsync: Fsync,
+    pub s3: goatgan_storage::S3Config,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkMode {
+    Online,
+    Offline,
+    #[default]
+    Auto,
+}
+
+impl NetworkMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Online => "online",
+            Self::Offline => "offline",
+            Self::Auto => "auto",
+        }
+    }
+}
+
+impl std::str::FromStr for NetworkMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "online" => Ok(Self::Online),
+            "offline" => Ok(Self::Offline),
+            "auto" => Ok(Self::Auto),
+            _ => Err(format!(
+                "network mode must be online, offline or auto, not {s:?}"
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NetworkConfig {
+    pub mode: NetworkMode,
+    pub probe_url: String,
+    #[serde(deserialize_with = "duration")]
+    pub probe_interval: Duration,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            mode: NetworkMode::Auto,
+            probe_url: "https://repo1.maven.org/maven2/".into(),
+            probe_interval: Duration::from_secs(60),
+        }
+    }
+}
+
+fn duration<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
+    let s = String::deserialize(d)?;
+    goatgan_rules::parse_duration(&s).map_err(serde::de::Error::custom)
+}
+
+/// Like `duration`, with `""` (or `0s`) meaning "off".
+fn opt_duration<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Duration>, D::Error> {
+    let s = String::deserialize(d)?;
+    if s.trim().is_empty() {
+        return Ok(None);
+    }
+    let v = goatgan_rules::parse_duration(s.trim()).map_err(serde::de::Error::custom)?;
+    Ok((!v.is_zero()).then_some(v))
+}
+
+/// Background upkeep (docs/architecture.md chapter 10).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MaintenanceConfig {
+    /// How often download times collected in memory are written to the database.
+    #[serde(deserialize_with = "duration")]
+    pub access_flush: Duration,
+    pub gc: GcConfig,
+}
+
+impl Default for MaintenanceConfig {
+    fn default() -> Self {
+        Self {
+            access_flush: Duration::from_secs(30),
+            gc: GcConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GcConfig {
+    /// Run blob GC this often; empty = only when started by hand.
+    #[serde(deserialize_with = "opt_duration")]
+    pub every: Option<Duration>,
+    /// Stored blobs the database does not know are left alone until this old.
+    #[serde(deserialize_with = "duration")]
+    pub min_age: Duration,
+    /// Spool (`data.dir/tmp`) and store temporary files older than this are removed.
+    #[serde(deserialize_with = "duration")]
+    pub spool_max_age: Duration,
+}
+
+impl Default for GcConfig {
+    fn default() -> Self {
+        Self {
+            every: None,
+            min_age: Duration::from_secs(3600),
+            spool_max_age: Duration::from_secs(24 * 3600),
+        }
+    }
+}
+
+/// `GET /metrics`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MetricsConfig {
+    /// Serve metrics without credentials (for a scraper on a trusted network).
+    /// Otherwise an admin's password or token is needed.
+    pub anonymous: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FormatsConfig {
+    pub extra_dir: Option<PathBuf>,
+}
+
+/// Language packs for the web pages (`crate::i18n`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct I18nConfig {
+    /// `*.json` packs read at startup: new languages, or overrides of
+    /// built-in messages. A missing folder adds nothing.
+    pub extra_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum RepoKind {
+    Hosted,
+    Proxy,
+    Group,
+}
+
+impl RepoKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Hosted => "hosted",
+            Self::Proxy => "proxy",
+            Self::Group => "group",
+        }
+    }
+}
+
+/// Settings stored per repository (the `config_json` column).
+#[derive(Debug, Clone, Default, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RepoSettings {
+    /// Written as `anonymousRead` and, for hidden, `visibility`.
+    #[serde(flatten, with = "crate::visibility::keys")]
+    #[schema(value_type = crate::visibility::VisibilityKeys)]
+    pub visibility: Visibility,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<ProxySettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupSettings>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub rule_overrides: HashMap<String, serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<CleanupPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub docker: Option<DockerSettings>,
+    /// The repository's introduction in Markdown, shown on its browse page
+    /// (`/browse/`). Raw HTML in it is shown as text.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub page: String,
+}
+
+/// Longest `settings.page`, in bytes.
+pub const MAX_PAGE: usize = 64 << 10;
+
+/// Settings of a Docker repository (`settings.docker`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerSettings {
+    /// A host name (`docker.example.com`, optionally `:port`) that serves this
+    /// repository at the registry root: `docker pull docker.example.com/app:1`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub domain: String,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// A repository's cleanup policy (`settings.cleanup`). Rules left at zero or
+/// empty are off; a file goes when any rule picks it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct CleanupPolicy {
+    /// Remove files nobody downloaded (or stored) for this many days.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub unused_days: u32,
+    /// Keep this many newest builds of each snapshot version (maven2).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub keep_snapshots: u32,
+    /// Remove the least recently downloaded files until the repository is at
+    /// most this big (`10G`, `500M`, bytes).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub max_size: String,
+    /// Run on its own this often (`24h`); empty = only when started by hand.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub every: String,
+}
+
+impl CleanupPolicy {
+    /// `max_size` in bytes (`None` = off).
+    pub fn max_bytes(&self) -> Result<Option<u64>, String> {
+        let t = self.max_size.trim();
+        if t.is_empty() {
+            return Ok(None);
+        }
+        crate::bundle::parse_size(t).map(Some)
+    }
+
+    /// `every` (`None` = manual only).
+    pub fn interval(&self) -> Result<Option<Duration>, String> {
+        let t = self.every.trim();
+        if t.is_empty() {
+            return Ok(None);
+        }
+        let d = goatgan_rules::parse_duration(t)?;
+        if d < Duration::from_secs(1) {
+            return Err(format!("cleanup.every {t:?} is too short"));
+        }
+        Ok(Some(d))
+    }
+
+    /// Whether any rule is on.
+    pub fn any(&self) -> bool {
+        self.unused_days > 0 || self.keep_snapshots > 0 || !self.max_size.trim().is_empty()
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        self.max_bytes()?;
+        self.interval()?;
+        if !self.any() {
+            return Err("cleanup needs unusedDays, keepSnapshots or maxSize".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(default)]
+pub struct ProxySettings {
+    pub url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub username: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub password: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(default)]
+pub struct GroupSettings {
+    pub members: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RepoConfig {
+    pub name: String,
+    pub format: String,
+    pub kind: RepoKind,
+    #[serde(flatten)]
+    pub settings: RepoSettings,
+}
+
+impl Config {
+    pub fn load(path: Option<&Path>) -> anyhow::Result<Self> {
+        let mut cfg = match path {
+            Some(p) => {
+                let text =
+                    std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?;
+                let mut cfg: Config = serde_yaml::from_str(&text)
+                    .with_context(|| format!("parse {}", p.display()))?;
+                // Services start in / or System32, so relative paths in the file
+                // are relative to the file, not to the working directory.
+                let base = std::path::absolute(p)?
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_default();
+                cfg.resolve_relative(&base);
+                cfg
+            }
+            None => Config::default(),
+        };
+        cfg.apply_env()?;
+        if cfg.server.base_url.is_empty() {
+            let port = cfg.server.listen.rsplit(':').next().unwrap_or("8081");
+            cfg.server.base_url = format!("http://localhost:{port}");
+            cfg.server.base_url_guessed = true;
+        }
+        cfg.server.base_url = cfg.server.base_url.trim_end_matches('/').to_string();
+        Ok(cfg)
+    }
+
+    fn resolve_relative(&mut self, base: &Path) {
+        if self.data.dir.is_relative() {
+            self.data.dir = clean_join(base, &self.data.dir);
+        }
+        if let Some(d) = self.formats.extra_dir.as_mut().filter(|d| d.is_relative()) {
+            *d = clean_join(base, d);
+        }
+        if let Some(d) = self.i18n.extra_dir.as_mut().filter(|d| d.is_relative()) {
+            *d = clean_join(base, d);
+        }
+    }
+
+    fn apply_env(&mut self) -> anyhow::Result<()> {
+        let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        if let Some(v) = env("GOATGAN_LISTEN") {
+            self.server.listen = v;
+        }
+        if let Some(v) = env("GOATGAN_DATA_DIR") {
+            self.data.dir = v.into();
+        }
+        if let Some(v) = env("GOATGAN_NETWORK_MODE") {
+            self.network.mode = v.parse().map_err(anyhow::Error::msg)?;
+        }
+        if let Some(v) = env("GOATGAN_STORAGE_TYPE") {
+            self.storage.kind =
+                serde_yaml::from_str(&v).context("GOATGAN_STORAGE_TYPE must be local or s3")?;
+        }
+        if let Some(v) = env("GOATGAN_FSYNC") {
+            self.storage.fsync =
+                serde_yaml::from_str(&v).context("GOATGAN_FSYNC must be batch, always or never")?;
+        }
+        Ok(())
+    }
+
+    /// `:8081` → `0.0.0.0:8081`, as Go's listener accepts.
+    pub fn listen_addr(&self) -> String {
+        let l = &self.server.listen;
+        if l.starts_with(':') {
+            format!("0.0.0.0{l}")
+        } else {
+            l.clone()
+        }
+    }
+}
+
+/// Joins without leaving `./` segments behind (`/etc/goatgan` + `./data` → `/etc/goatgan/data`).
+fn clean_join(base: &Path, rel: &Path) -> PathBuf {
+    let mut out = base.to_path_buf();
+    for c in rel.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_the_example_config() {
+        let cfg: Config =
+            serde_yaml::from_str(include_str!("../../../configs/goatgan.example.yaml")).unwrap();
+        assert_eq!(cfg.network.probe_interval, Duration::from_secs(60));
+        let group = cfg
+            .repositories
+            .iter()
+            .find(|r| r.name == "maven-public")
+            .unwrap();
+        assert_eq!(group.kind, RepoKind::Group);
+        assert_eq!(cfg.storage.kind, StorageType::Local);
+        assert_eq!(cfg.storage.fsync, Fsync::Batch);
+        assert_eq!(
+            group.settings.group.as_ref().unwrap().members[0],
+            "maven-releases"
+        );
+    }
+
+    #[test]
+    fn trusted_proxies() {
+        let cfg: Config = serde_yaml::from_str(
+            "server:\n  trustedProxies: [\"10.0.0.0/8\", \"192.0.2.7\", \"fd00::/8\"]\n",
+        )
+        .unwrap();
+        let p = &cfg.server.trusted_proxies;
+        assert_eq!(p.len(), 3);
+        assert!(p[0].contains("10.9.8.7".parse().unwrap()));
+        let err = serde_yaml::from_str::<Config>("server:\n  trustedProxies: [\"proxy.lan\"]\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("proxy.lan"), "{err}");
+    }
+
+    #[test]
+    fn storage_type_and_s3() {
+        let cfg: Config = serde_yaml::from_str(
+            r#"
+storage:
+  type: s3
+  s3:
+    endpoint: "http://minio:9000"
+    bucket: goatgan
+    region: us-east-1
+    prefix: blobs
+    pathStyle: true
+    accessKeyId: goatgan
+    secretAccessKey: secret
+"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.storage.kind, StorageType::S3);
+        assert_eq!(cfg.storage.s3.bucket, "goatgan");
+        assert_eq!(cfg.storage.s3.path_style, Some(true));
+        assert!(serde_yaml::from_str::<Config>("storage: { type: nfs }").is_err());
+    }
+
+    #[test]
+    fn maintenance_and_cleanup_settings() {
+        let cfg: Config = serde_yaml::from_str(
+            r#"
+maintenance: { accessFlush: 5s, gc: { every: 24h, minAge: 30m } }
+metrics: { anonymous: true }
+repositories:
+  - name: central
+    format: maven2
+    kind: proxy
+    proxy: { url: "https://repo1.maven.org/maven2/" }
+    cleanup: { unusedDays: 90, maxSize: 50G, every: 24h }
+"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.maintenance.access_flush, Duration::from_secs(5));
+        assert_eq!(cfg.maintenance.gc.every, Some(Duration::from_secs(86400)));
+        assert_eq!(cfg.maintenance.gc.min_age, Duration::from_secs(1800));
+        assert_eq!(cfg.maintenance.gc.spool_max_age, Duration::from_secs(86400));
+        assert!(cfg.metrics.anonymous);
+        let c = cfg.repositories[0].settings.cleanup.clone().unwrap();
+        assert_eq!(c.unused_days, 90);
+        assert_eq!(c.max_bytes(), Ok(Some(50 << 30)));
+        assert_eq!(c.interval(), Ok(Some(Duration::from_secs(86400))));
+        assert!(c.check().is_ok());
+        assert_eq!(
+            serde_json::to_value(&c).unwrap(),
+            serde_json::json!({ "unusedDays": 90, "maxSize": "50G", "every": "24h" })
+        );
+        assert!(CleanupPolicy::default().check().is_err());
+        let bad = CleanupPolicy {
+            keep_snapshots: 2,
+            max_size: "lots".into(),
+            ..Default::default()
+        };
+        assert!(bad.check().is_err());
+        assert!(serde_json::from_str::<CleanupPolicy>(r#"{"unusedDayz": 1}"#).is_err());
+        assert_eq!(Config::default().maintenance.gc.every, None);
+    }
+
+    #[test]
+    fn relative_paths_follow_the_config_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("goatgan.yaml");
+        std::fs::write(&file, "data: { dir: ./data }\nformats: { extraDir: ../formats.d }\nserver: { shutdownTimeout: 5s }\n").unwrap();
+        let cfg = Config::load(Some(&file)).unwrap();
+        assert_eq!(
+            cfg.data.dir,
+            std::path::absolute(dir.path()).unwrap().join("data")
+        );
+        assert_eq!(
+            cfg.formats.extra_dir.unwrap(),
+            std::path::absolute(dir.path())
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("formats.d")
+        );
+        assert_eq!(cfg.server.shutdown_timeout, Duration::from_secs(5));
+
+        // `/srv/goatgan` is drive-relative on Windows, not absolute.
+        let abs = if cfg!(windows) {
+            r"C:\srv\goatgan"
+        } else {
+            "/srv/goatgan"
+        };
+        std::fs::write(&file, format!("data: {{ dir: '{abs}' }}\n")).unwrap();
+        assert_eq!(
+            Config::load(Some(&file)).unwrap().data.dir,
+            PathBuf::from(abs)
+        );
+    }
+}

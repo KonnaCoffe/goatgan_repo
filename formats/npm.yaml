@@ -1,0 +1,18 @@
+# Paths here are *stored asset paths* (see Format::asset_path in the npm format):
+#   <package>/packument.json      the package document served at GET /<package>
+#   <package>/-/<file>.tgz        tarballs, same path as on the registry
+name: npm
+upstreamDefaults:
+  url: https://registry.npmjs.org/
+rules:
+  - id: tarball
+    match: '.+/-/[^/]+\.tgz'
+    kind: tarball
+    cache: { ttl: never }
+    write: { redeploy: deny }
+  - id: packument
+    match: '.+/packument\.json'
+    kind: packument
+    cache: { ttl: 10m, serveStaleOnError: true }
+    group: { merge: npm-packument }
+    write: { redeploy: allow }

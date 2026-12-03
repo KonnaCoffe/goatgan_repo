@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/png" href="/console/brand/favicon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n>npm 로그인 - Goatgan Repo</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; background: #f4f5f7; color: #1d2330; margin: 0; }
+  main { max-width: 380px; margin: 12vh auto; background: #fff; padding: 28px; border-radius: 10px;
+         box-shadow: 0 2px 12px rgba(0,0,0,.08); }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  p { margin: 0 0 14px; color: #4a5266; }
+  label { display: block; font-size: 13px; margin: 12px 0 4px; }
+  input { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #c8ccd6; border-radius: 6px; font: inherit; }
+  button { margin-top: 18px; width: 100%; padding: 9px; border: 0; border-radius: 6px; background: #2f5bd3; color: #fff; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .6; }
+  .msg { margin-top: 14px; font-size: 14px; }
+  .err { color: #b3261e; }
+  .ok { color: #1b7a3a; }
+  [hidden] { display: none; }
+  code { background: #eef0f4; padding: 1px 4px; border-radius: 4px; }
+  html.i18n-wait main { visibility: hidden; }
+  select.lang { position: fixed; top: 10px; right: 12px; padding: 3px 6px; border: 1px solid #c8ccd6; border-radius: 6px;
+                background: #fff; color: #4a5266; font: 13px system-ui, sans-serif; cursor: pointer; }
+</style>
+<script>
+/* 이 화면은 /npm/login/<id>에 있어요. 번역은 두 단계 위의 i18n/에서 받아요. */
+window.GOATGAN_I18N_BASE = new URL('../../i18n/', location.href).href;
+document.documentElement.className = 'i18n-wait';
+/*{{i18n}}*/
+</script>
+</head>
+<body data-state="{{state}}">
+<main>
+  <section id="pending">
+    <h1 data-i18n>npm 로그인</h1>
+    <p data-n="{{age}}" data-i18n-rich="저장소 {repo}에서 {client}가 {n}분 전에 시작한 {cmd}이에요. 직접 시작한 게 아니면 이 창을 닫으세요."><code data-slot="repo">{{repo}}</code><code data-slot="client">{{client}}</code><code data-slot="cmd">npm login</code></p>
+    <form id="form">
+      <label for="username" data-i18n>사용자 이름</label>
+      <input id="username" name="username" autocomplete="username" required autofocus>
+      <label for="password" data-i18n>비밀번호</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit" id="submit" data-i18n>로그인하고 토큰 발급</button>
+    </form>
+    <div class="msg" id="msg" role="status"></div>
+  </section>
+  <section id="expired" hidden>
+    <h1 data-i18n>npm 로그인</h1>
+    <p data-i18n-rich="이 로그인은 없거나 만료됐어요. 터미널에서 {cmd}을 다시 실행하세요."><code data-slot="cmd">npm login</code></p>
+  </section>
+</main>
+<script>
+(function () {
+  function byId(id) { return document.getElementById(id); }
+
+  /* data-i18n-rich 문구는 {이름} 자리에 data-slot="이름"인 자식 요소를 넣어요. data-n으로 복수형을 골라요. */
+  function drawRich() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-i18n-rich]'), function (el) {
+      if (!el.slots) {
+        el.slots = {};
+        Array.prototype.forEach.call(el.querySelectorAll('[data-slot]'), function (s) { el.slots[s.dataset.slot] = s; });
+      }
+      var params = el.dataset.n == null ? undefined : { n: Number(el.dataset.n) };
+      var parts = String(tr(el.dataset.i18nRich, params)).split(/\{(\w+)\}/);
+      el.replaceChildren.apply(el, parts.map(function (p, i) {
+        return i % 2 ? (el.slots[p] || '{' + p + '}') : document.createTextNode(p);
+      }));
+    });
+  }
+
+  /* 안내는 글을 만드는 함수로 기억해 두었다가 언어를 바꾸면 다시 그려요. */
+  var msg = byId('msg'), message = null;
+  function say(cls, text) {
+    msg.className = 'msg' + (cls ? ' ' + cls : '');
+    message = text;
+    msg.textContent = text ? text() : '';
+  }
+
+  function redraw() {
+    drawRich();
+    if (message) msg.textContent = message();
+  }
+  function reveal() { document.documentElement.classList.remove('i18n-wait'); }
+  document.body.appendChild(I18N.switcher('lang'));
+  redraw();
+  I18N.onChange(redraw);
+  I18N.ready.then(function () { I18N.apply(document); redraw(); }).then(reveal, reveal);
+  setTimeout(reveal, 2000);
+
+  var expired = document.body.getAttribute('data-state') !== 'pending';
+  byId('pending').hidden = expired;
+  byId('expired').hidden = !expired;
+  if (expired) return;
+  var form = byId('form'), btn = byId('submit');
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    btn.disabled = true;
+    say('', null);
+    fetch(location.pathname, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'goatgan' },
+      body: JSON.stringify({ username: form.username.value, password: form.password.value })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (b) { return { r: r, b: b }; });
+    }).then(function (x) {
+      if (x.r.ok) {
+        form.hidden = true;
+        var user = x.b.username;
+        say('ok', function () { return tr("{user}(으)로 로그인했어요. 터미널로 돌아가세요. 이 창은 닫아도 돼요.", { user: user }); });
+        return;
+      }
+      btn.disabled = false;
+      var status = x.r.status, wait = Number(x.r.headers.get('Retry-After')), error = x.b.error || status;
+      say('err', function () {
+        if (status === 401) return tr("사용자 이름이나 비밀번호가 틀렸어요.");
+        if (status === 429) return wait > 0 ? tr("실패가 많아요. {n}초 뒤에 다시 하세요.", { n: wait }) : tr("실패가 많아요. 잠시 뒤에 다시 하세요.");
+        if (status === 404) return tr("로그인이 만료됐어요. 터미널에서 npm login을 다시 실행하세요.");
+        return tr("로그인하지 못했어요: {error}", { error: error });
+      });
+    }, function () {
+      btn.disabled = false;
+      say('err', function () { return tr("서버에 연결하지 못했어요."); });
+    });
+  });
+})();
+</script>
+</body>
+</html>

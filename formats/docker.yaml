@@ -1,0 +1,39 @@
+# Docker / OCI images. Clients use the OCI Distribution API at /v2/<repository>/<image>/...
+# Paths here are *stored asset paths* (see goatgan-formats/src/docker.rs):
+#   <image>/_blobs/sha256/<hex>       layers and image configs
+#   <image>/_manifests/sha256/<hex>   manifests and indexes by digest
+#   <image>/_tags/<tag>               the manifest a tag points to (same bytes, so the same blob)
+#   <image>/_taglist.json             tag list (generated for hosted, upstream tags/list for proxies)
+#   <image>/_referrers/sha256/<hex>   referrers index of a subject (proxies only; hosted answers from the database)
+# Image name components never start with "_", so the markers cannot clash with a name.
+# For proxies set the upstream URL to the registry root, e.g. https://registry-1.docker.io
+name: docker
+upstreamDefaults:
+  url: https://registry-1.docker.io
+rules:
+  - id: blob
+    match: '.+/_blobs/sha256/[0-9a-f]{64}'
+    kind: blob
+    cache: { ttl: never }
+    write: { redeploy: deny }
+  - id: manifest
+    match: '.+/_manifests/sha256/[0-9a-f]{64}'
+    kind: manifest
+    cache: { ttl: never }
+    write: { redeploy: deny }
+  - id: tag
+    match: '.+/_tags/[A-Za-z0-9_][A-Za-z0-9._-]{0,127}'
+    kind: tag
+    cache: { ttl: 10m, serveStaleOnError: true }
+    write: { redeploy: allow }
+  - id: taglist
+    match: '.+/_taglist\.json'
+    kind: metadata
+    cache: { ttl: 10m, serveStaleOnError: true }
+    group: { merge: oci-tags }
+    write: { redeploy: allow }
+  - id: referrers
+    match: '.+/_referrers/sha256/[0-9a-f]{64}'
+    kind: metadata
+    cache: { ttl: 10m, serveStaleOnError: true }
+    write: { redeploy: allow }

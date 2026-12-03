@@ -1,0 +1,369 @@
+//! Creating, changing and deleting repositories while the server runs, and
+//! deleting files from them.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::json;
+
+use super::{bad, conflict, not_found, OpResult};
+use crate::config::{DockerSettings, RepoKind, RepoSettings};
+use crate::console::views;
+use crate::events::Topic;
+use crate::service::{valid_path, Repo, Service};
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewRepo {
+    pub name: String,
+    pub format: String,
+    pub kind: RepoKind,
+    #[serde(default)]
+    pub settings: RepoSettings,
+}
+
+pub fn get(svc: &Service, name: &str) -> OpResult<Arc<Repo>> {
+    svc.repo(name)
+        .ok_or_else(|| not_found(format!("no repository {name:?}")))
+}
+
+/// Letters, digits, `.`, `_`, `-`; at most 64; not starting with a dot.
+pub fn valid_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 64
+        && !n.starts_with('.')
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+pub async fn create(svc: &Service, who: &str, n: NewRepo) -> OpResult<Arc<Repo>> {
+    let _g = svc.admin_lock.lock().await;
+    if !valid_name(&n.name) {
+        return Err(bad(
+            "invalid repository name (use letters, digits, '.', '_', '-')",
+        ));
+    }
+    if svc.repo(&n.name).is_some() {
+        return Err(conflict(format!("repository {:?} already exists", n.name)));
+    }
+    let format = svc
+        .format(&n.format)
+        .ok_or_else(|| bad(format!("unknown format {:?}", n.format)))?;
+    let settings = normalize(svc, &n.name, &n.format, n.kind, n.settings)?;
+    let json = serde_json::to_string(&settings).map_err(anyhow::Error::from)?;
+    // Validated above, so building cannot fail on the overrides.
+    let probe = Repo::new(0, n.name.clone(), n.kind, format.clone(), settings, 0, true)
+        .map_err(|e| bad(e.to_string()))?;
+    let (id, created_at) = match svc
+        .db
+        .create_repo(&n.name, &n.format, n.kind.as_str(), &json)
+        .await
+    {
+        Ok(v) => v,
+        // A repository left in the database whose format is no longer loaded.
+        Err(e) if e.to_string().contains("UNIQUE") => {
+            return Err(conflict(format!("repository {:?} already exists", n.name)))
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let r = svc.put_repo(Repo {
+        id,
+        created_at,
+        ..probe
+    });
+    let what = format!("{}: {} {}", r.name, r.format.name(), r.kind.as_str());
+    svc.audit(who, "repo.create", &what).await;
+    publish_upsert(svc, &r).await;
+    Ok(r)
+}
+
+/// Replaces a repository's settings. Name, format and kind stay. An empty
+/// upstream password or token keeps the stored one; `clear_secret` removes them.
+pub async fn update(
+    svc: &Service,
+    who: &str,
+    name: &str,
+    settings: RepoSettings,
+    clear_secret: bool,
+) -> OpResult<Arc<Repo>> {
+    let _g = svc.admin_lock.lock().await;
+    let old = get(svc, name)?;
+    let mut settings = normalize(svc, name, old.format.name(), old.kind, settings)?;
+    if let (Some(new), Some(prev)) = (settings.proxy.as_mut(), old.settings.proxy.as_ref()) {
+        if clear_secret {
+            new.password.clear();
+            new.token.clear();
+        } else {
+            if new.password.is_empty() && new.username == prev.username {
+                new.password = prev.password.clone();
+            }
+            if new.token.is_empty() {
+                new.token = prev.token.clone();
+            }
+        }
+    }
+    let r = Repo::new(
+        old.id,
+        old.name.clone(),
+        old.kind,
+        old.format.clone(),
+        settings,
+        old.created_at,
+        old.active,
+    )
+    .map_err(|e| bad(e.to_string()))?;
+    let json = serde_json::to_string(&r.settings).map_err(anyhow::Error::from)?;
+    svc.db.update_repo_config(r.id, &json).await?;
+    let r = svc.put_repo(r);
+    svc.audit(who, "repo.update", &r.name).await;
+    publish_upsert(svc, &r).await;
+    Ok(r)
+}
+
+/// Deletes a repository and everything stored in it. A repository that a
+/// group lists as a member cannot be deleted until it is taken out.
+pub async fn delete(svc: &Service, who: &str, name: &str) -> OpResult<()> {
+    let _g = svc.admin_lock.lock().await;
+    let r = get(svc, name)?;
+    let users: Vec<String> = svc
+        .repos()
+        .iter()
+        .filter(|g| {
+            g.settings
+                .group
+                .as_ref()
+                .is_some_and(|s| s.members.iter().any(|m| m == name))
+        })
+        .map(|g| g.name.clone())
+        .collect();
+    if !users.is_empty() {
+        return Err(conflict(format!(
+            "repository {name:?} is a member of {}",
+            users.join(", ")
+        )));
+    }
+    let granted = svc.db.users_with_grant(r.id).await?;
+    svc.remove_repo(name);
+    if let Err(e) = svc.purge_repo(&r).await {
+        // Keep serving it rather than leave a half-deleted repository unreachable.
+        svc.put_repo(Repo::new(
+            r.id,
+            r.name.clone(),
+            r.kind,
+            r.format.clone(),
+            r.settings.clone(),
+            r.created_at,
+            r.active,
+        )?);
+        return Err(e.into());
+    }
+    svc.audit(who, "repo.delete", name).await;
+    svc.events
+        .publish(Topic::Repos, json!({ "op": "delete", "name": name }));
+    for u in granted {
+        super::publish_user(svc, &u).await;
+    }
+    Ok(())
+}
+
+/// Deletes one file, or a whole folder when `path` ends with `/`. On a proxy
+/// this only drops the cached copy (audit `cache.evict`).
+pub async fn delete_assets(svc: &Service, who: &str, repo: &str, path: &str) -> OpResult<u64> {
+    let r = get(svc, repo)?;
+    if r.kind == RepoKind::Group {
+        return Err(bad("a group stores no files; delete from its members"));
+    }
+    let removed = if let Some(folder) = path.strip_suffix('/') {
+        if !valid_path(folder) {
+            return Err(bad("invalid folder path"));
+        }
+        let n = svc.delete_prefix(&r, path).await?;
+        if n == 0 {
+            return Err(not_found(format!("nothing under {path:?}")));
+        }
+        n
+    } else {
+        if !valid_path(path) {
+            return Err(bad("invalid path"));
+        }
+        if r.kind == RepoKind::Proxy {
+            svc.evict(&r, path).await?;
+        } else {
+            svc.delete(&r, path).await?;
+        }
+        1
+    };
+    let action = if r.kind == RepoKind::Proxy {
+        "cache.evict"
+    } else {
+        "asset.delete"
+    };
+    svc.audit(who, action, &format!("{repo}/{path}")).await;
+    publish_upsert(svc, &r).await;
+    Ok(removed)
+}
+
+/// Tells consoles a repository's definition or contents changed.
+pub async fn publish_upsert(svc: &Service, r: &Repo) {
+    match views::repo_view(svc, r).await {
+        Ok(v) => svc
+            .events
+            .publish(Topic::Repos, json!({ "op": "upsert", "repo": v })),
+        Err(e) => tracing::warn!(repo = %r.name, err = %e, "repository view"),
+    }
+}
+
+/// Checks settings against the kind and drops the parts other kinds use.
+fn normalize(
+    svc: &Service,
+    name: &str,
+    format: &str,
+    kind: RepoKind,
+    mut s: RepoSettings,
+) -> OpResult<RepoSettings> {
+    match kind {
+        RepoKind::Proxy => {
+            s.group = None;
+            let p = s
+                .proxy
+                .as_mut()
+                .filter(|p| !p.url.trim().is_empty())
+                .ok_or_else(|| bad("proxy.url is required"))?;
+            p.url = p.url.trim().to_string();
+            match reqwest::Url::parse(&p.url) {
+                Ok(u) if matches!(u.scheme(), "http" | "https") && u.has_host() => {}
+                _ => return Err(bad("proxy.url must be an http(s) URL")),
+            }
+        }
+        RepoKind::Group => {
+            s.proxy = None;
+            let members = s
+                .group
+                .as_ref()
+                .map(|g| g.members.clone())
+                .unwrap_or_default();
+            if members.is_empty() {
+                return Err(bad("a group needs members"));
+            }
+            let mut seen = HashSet::new();
+            for m in &members {
+                if !seen.insert(m) {
+                    return Err(bad(format!("member {m:?} is listed twice")));
+                }
+                if m == name {
+                    return Err(bad("a group cannot contain itself"));
+                }
+                let r = svc
+                    .repo(m)
+                    .ok_or_else(|| bad(format!("member {m:?} does not exist")))?;
+                if r.format.name() != format {
+                    return Err(bad(format!(
+                        "member {m:?} has format {}, not {format}",
+                        r.format.name()
+                    )));
+                }
+                if reaches(svc, m, name) {
+                    return Err(bad(format!("member {m:?} would make a cycle")));
+                }
+            }
+        }
+        RepoKind::Hosted => {
+            s.proxy = None;
+            s.group = None;
+        }
+    }
+    if let Some(c) = &s.cleanup {
+        crate::service::cleanup_check(kind, c).map_err(|e| bad(format!("cleanup: {e}")))?;
+    }
+    s.docker = docker_settings(svc, name, format, s.docker.take())?;
+    if s.page.len() > crate::config::MAX_PAGE {
+        return Err(bad(format!(
+            "settings.page is longer than {} KiB",
+            crate::config::MAX_PAGE >> 10
+        )));
+    }
+    if s.page.trim().is_empty() {
+        s.page.clear();
+    }
+    let f = svc
+        .format(format)
+        .ok_or_else(|| bad(format!("unknown format {format:?}")))?;
+    let ov = crate::service::parse_overrides(&s).map_err(|e| bad(e.to_string()))?;
+    f.rules()
+        .with_overrides(&ov)
+        .map_err(|e| bad(format!("ruleOverrides: {e}")))?;
+    Ok(s)
+}
+
+/// Whether group `from` (transitively) lists `target`.
+fn reaches(svc: &Service, from: &str, target: &str) -> bool {
+    let mut stack = vec![from.to_string()];
+    let mut seen = HashSet::new();
+    while let Some(n) = stack.pop() {
+        if n == target {
+            return true;
+        }
+        if !seen.insert(n.clone()) {
+            continue;
+        }
+        if let Some(g) = svc.repo(&n).and_then(|r| r.settings.group.clone()) {
+            stack.extend(g.members);
+        }
+    }
+    false
+}
+
+/// Checks `settings.docker`: Docker repositories only, and a domain belongs to
+/// one repository. An empty domain drops the block.
+fn docker_settings(
+    svc: &Service,
+    name: &str,
+    format: &str,
+    d: Option<DockerSettings>,
+) -> OpResult<Option<DockerSettings>> {
+    let Some(mut d) = d else {
+        return Ok(None);
+    };
+    if format != "docker" {
+        return Err(bad("settings.docker is only for docker repositories"));
+    }
+    d.domain = d.domain.trim().to_ascii_lowercase();
+    if d.domain.is_empty() {
+        return Ok(None);
+    }
+    if !crate::oci::valid_domain(&d.domain) {
+        return Err(bad(format!(
+            "docker.domain {:?} is not a host name (host or host:port)",
+            d.domain
+        )));
+    }
+    if let Some(other) = svc.repos().into_iter().find(|r| {
+        r.name != name
+            && r.settings
+                .docker
+                .as_ref()
+                .is_some_and(|o| o.domain == d.domain)
+    }) {
+        return Err(conflict(format!(
+            "docker.domain {} is already used by {}",
+            d.domain, other.name
+        )));
+    }
+    Ok(Some(d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        for ok in ["maven-releases", "a", "npm_1.x"] {
+            assert!(valid_name(ok), "{ok}");
+        }
+        for bad in ["", ".hidden", "a/b", "한글", &"x".repeat(65)] {
+            assert!(!valid_name(bad), "{bad}");
+        }
+    }
+}

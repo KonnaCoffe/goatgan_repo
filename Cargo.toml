@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["The Goatgan Repo Authors"]
+repository = "https://github.com/KonnaCoffe/goatgan_repo"
+homepage = "https://github.com/KonnaCoffe/goatgan_repo"
+readme = "README.md"
+keywords = ["artifact-repository", "maven", "npm", "docker-registry", "air-gapped"]
+categories = ["web-programming::http-server", "development-tools"]

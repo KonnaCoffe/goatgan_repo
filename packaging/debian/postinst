@@ -1,0 +1,26 @@
+#!/bin/sh
+# goatgan postinst: service account, config permissions, data directory.
+# cargo-deb puts the systemd snippet (enable, start, restart on upgrade) at the marker
+# below, after the account exists. Do not write the marker anywhere else in this file.
+set -e
+
+if [ "$1" = "configure" ]; then
+    if ! getent passwd goatgan >/dev/null; then
+        useradd --system --user-group --home-dir /var/lib/goatgan --no-create-home \
+            --shell /usr/sbin/nologin --comment "Goatgan Repo" goatgan
+    fi
+    # The config may hold upstream credentials: root writes it, the service reads it.
+    chown root:goatgan /etc/goatgan/goatgan.yaml
+    chmod 0640 /etc/goatgan/goatgan.yaml
+    if [ ! -d /var/lib/goatgan ]; then
+        install -d -o goatgan -g goatgan -m 0750 /var/lib/goatgan
+    fi
+fi
+
+#DEBHELPER#
+
+if [ "$1" = "configure" ] && [ -z "$2" ]; then
+    echo "goatgan: listening on :8081; the admin password is in /var/lib/goatgan/admin.password"
+    echo "goatgan: settings: /etc/goatgan/goatgan.yaml, logs: journalctl -u goatgan"
+fi
+exit 0

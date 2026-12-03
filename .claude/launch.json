@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "goatgan",
+      "runtimeExecutable": "cargo",
+      "runtimeArgs": ["run", "-p", "goatgan-server", "--", "--config", "configs/goatgan.example.yaml"],
+      "port": 8081
+    }
+  ]
+}

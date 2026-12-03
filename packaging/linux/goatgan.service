@@ -1,0 +1,38 @@
+# Installed by the goatgan package. Override with `systemctl edit goatgan`.
+[Unit]
+Description=Goatgan Repo artifact repository (Maven, npm, NuGet proxy and hosting)
+Documentation=https://github.com/KonnaCoffe/goatgan_repo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/goatgan service run --config /etc/goatgan/goatgan.yaml
+ExecReload=/bin/kill -HUP $MAINPID
+User=goatgan
+Group=goatgan
+StateDirectory=goatgan
+StateDirectoryMode=0750
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=60s
+TimeoutStopSec=45s
+KillSignal=SIGTERM
+LimitNOFILE=65536
+UMask=0027
+CapabilityBoundingSet=
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/goatgan
+
+[Install]
+WantedBy=multi-user.target
