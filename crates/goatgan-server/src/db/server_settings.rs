@@ -43,3 +43,14 @@ impl Db {
         Ok(())
     }
 }
+
+impl Db {
+    /// Versions of the migrations applied to this database (`0001_init.sql` is 1).
+    pub async fn applied_migrations(&self) -> anyhow::Result<Vec<i64>> {
+        Ok(sqlx::query_scalar(
+            "SELECT version FROM _sqlx_migrations WHERE success = 1 ORDER BY version",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+}

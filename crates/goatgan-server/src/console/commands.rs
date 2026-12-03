@@ -1,7 +1,6 @@
 //! Console commands. Each one runs the same service code as its REST
 //! counterpart and writes the same audit action.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
@@ -12,7 +11,7 @@ use super::Console;
 use crate::auth::Principal;
 use crate::config::{NetworkMode, RepoKind, RepoSettings};
 use crate::ops::{self, bad, forbidden, OpResult};
-use crate::service::{valid_path, Repo, Service};
+use crate::service::{Repo, Service};
 
 type Result<T> = OpResult<T>;
 
@@ -313,12 +312,7 @@ pub(super) async fn run(console: &Console, who: &Principal, name: &str, a: Value
                 prefix: String,
             }
             let A { repo, prefix } = args(a)?;
-            let r = repo_of(svc, &repo)?;
-            if r.kind == RepoKind::Group {
-                return Err(bad("a group stores no files; browse its members"));
-            }
-            let prefix = folder(&prefix)?;
-            list(svc, &r, &prefix).await
+            ops::repos::list_folder(svc, &repo, &prefix).await
         }
         "cache.count" => {
             #[derive(Deserialize)]
@@ -346,27 +340,27 @@ pub(super) async fn run(console: &Console, who: &Principal, name: &str, a: Value
                 repo: String,
             }
             let A { repo } = args(a)?;
-            let r = repo_of(svc, &repo)?;
-            let targets: Vec<Arc<Repo>> = match r.kind {
-                RepoKind::Proxy => vec![r.clone()],
-                // A group remembers nothing itself; its proxy members do.
-                RepoKind::Group => r
-                    .settings
-                    .group
-                    .iter()
-                    .flat_map(|g| &g.members)
-                    .filter_map(|m| svc.repo(m))
-                    .filter(|m| m.kind == RepoKind::Proxy)
-                    .collect(),
-                RepoKind::Hosted => return Err(bad("hosted repositories have no negative cache")),
-            };
-            let mut removed = 0;
-            for t in &targets {
-                removed += svc.db.clear_negative(t.id).await?;
-            }
-            svc.audit(me, "cache.negative.clear", &r.name).await;
-            ops::repos::publish_upsert(svc, &r).await;
+            let removed = ops::repos::clear_negative(svc, me, &repo).await?;
             Ok(json!({ "removed": removed }))
+        }
+        "update.status" => {
+            let _: Empty = args(a)?;
+            Ok(serde_json::to_value(ops::update::status(svc).await?)
+                .map_err(anyhow::Error::from)?)
+        }
+        "update.apply" | "update.cancel" => {
+            if who.token_id.is_some() {
+                return Err(forbidden(
+                    "tokens cannot install updates; sign in with a password",
+                ));
+            }
+            let st = if name == "update.apply" {
+                ops::update::apply(svc, who, args(a)?).await?
+            } else {
+                let _: Empty = args(a)?;
+                ops::update::cancel(svc, me).await?
+            };
+            Ok(serde_json::to_value(st).map_err(anyhow::Error::from)?)
         }
         _ => Err(bad(format!("unknown command {name:?}"))),
     }
@@ -378,67 +372,4 @@ struct Empty {}
 
 fn repo_of(svc: &Service, name: &str) -> Result<Arc<Repo>> {
     ops::repos::get(svc, name)
-}
-
-/// `""` or `a/b` or `a/b/` → `""` or `a/b/`.
-fn folder(prefix: &str) -> Result<String> {
-    let p = prefix.trim().trim_end_matches('/');
-    if p.is_empty() {
-        return Ok(String::new());
-    }
-    if !valid_path(p) {
-        return Err(bad("invalid folder path"));
-    }
-    Ok(format!("{p}/"))
-}
-
-/// One folder level: sub-folders with their file count and size, then files.
-async fn list(svc: &Service, r: &Repo, prefix: &str) -> Result<Value> {
-    #[derive(Default)]
-    struct Dir {
-        count: u64,
-        size: i64,
-    }
-    let mut dirs: BTreeMap<String, Dir> = BTreeMap::new();
-    let mut files = Vec::new();
-    for a in svc.db.list_assets(r.id, prefix).await? {
-        let rest = &a.path[prefix.len()..];
-        match rest.split_once('/') {
-            Some((d, _)) => {
-                let e = dirs.entry(d.to_string()).or_default();
-                e.count += 1;
-                e.size += a.size;
-            }
-            None => files.push(json!({
-                "name": rest,
-                "dir": false,
-                "path": a.path,
-                "size": a.size,
-                "origin": a.origin,
-                "at": a.cached_at,
-                "expiresAt": a.expires_at,
-            })),
-        }
-    }
-    let mut entries: Vec<Value> = dirs
-        .into_iter()
-        .map(|(name, d)| {
-            json!({ "name": name, "dir": true, "path": format!("{prefix}{name}"), "count": d.count, "size": d.size })
-        })
-        .collect();
-    entries.extend(files);
-    Ok(json!({ "prefix": prefix, "entries": entries }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn folders() {
-        assert_eq!(folder("").ok(), Some(String::new()));
-        assert_eq!(folder(" com/acme/ ").ok(), Some("com/acme/".into()));
-        assert!(folder("../etc").is_err());
-        assert!(folder("a//b").is_err());
-    }
 }

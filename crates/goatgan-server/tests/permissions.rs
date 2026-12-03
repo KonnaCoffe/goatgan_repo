@@ -448,6 +448,14 @@ fn routes() -> Vec<Route> {
             SYSTEM
         ),
         route!(
+            "GET",
+            "/api/admin/update",
+            "/api/admin/update",
+            none,
+            [["system:read"]],
+            SYSTEM
+        ),
+        route!(
             "PUT",
             "/api/admin/server/firewall",
             "/api/admin/server/firewall",
@@ -609,6 +617,11 @@ const OTHER: &[(&str, &str)] = &[
     // The console's password login and logout (tests/console.rs).
     ("POST", "/api/admin/login"),
     ("POST", "/api/admin/logout"),
+    // Installing updates: an administrator signed in with a password, never
+    // a token (tests/update.rs).
+    ("PUT", "/api/admin/update/packages/{file}"),
+    ("POST", "/api/admin/update/apply"),
+    ("DELETE", "/api/admin/update/apply"),
     // The document itself is public.
     ("GET", "/api/openapi.json"),
     // Self-service and first setup, outside the management API

@@ -17,6 +17,7 @@ pub mod firewall;
 pub mod systemd;
 #[cfg(unix)]
 pub mod unix;
+pub mod update;
 #[cfg(windows)]
 pub mod windows;
 
@@ -239,6 +240,11 @@ pub async fn serve(
     let addr = listener.local_addr()?.to_string();
     tokio::spawn(svc.net.clone().run(shutdown.clone()));
     tokio::spawn(crate::maintenance::run(svc.clone(), shutdown.clone()));
+    crate::ops::update::report_outcome(&svc).await;
+    tokio::spawn(crate::ops::update::run_background(
+        svc.clone(),
+        shutdown.clone(),
+    ));
     {
         let svc = svc.clone();
         tokio::spawn(async move {

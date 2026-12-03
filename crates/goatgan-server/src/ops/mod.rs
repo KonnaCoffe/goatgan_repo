@@ -13,6 +13,7 @@ pub mod repo_active;
 pub mod repos;
 pub mod rules;
 pub mod server;
+pub mod update;
 pub mod users;
 
 use axum::http::StatusCode;
@@ -71,6 +72,12 @@ impl From<anyhow::Error> for OpError {
     fn from(e: anyhow::Error) -> Self {
         tracing::error!(err = %format!("{e:#}"), "admin operation failed");
         Self::new(Code::Internal, "internal error")
+    }
+}
+
+impl From<std::io::Error> for OpError {
+    fn from(e: std::io::Error) -> Self {
+        anyhow::Error::from(e).into()
     }
 }
 

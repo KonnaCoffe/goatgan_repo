@@ -5,6 +5,10 @@ set -e
 
 #DEBHELPER#
 
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    systemctl disable goatgan-update.path >/dev/null 2>&1 || true
+fi
+
 if [ "$1" = "purge" ] && [ -d /var/lib/goatgan ]; then
     echo "goatgan: /var/lib/goatgan was kept; delete it yourself if the data is no longer needed"
 fi

@@ -42,6 +42,9 @@ enum Command {
         #[arg(long)]
         base_url: Option<String>,
     },
+    /// Replace this installation with a newer release, checking its signature
+    /// first, and put the old one back if it does not start.
+    Update(UpdateArgs),
     /// Set a new password for a user who lost theirs. The user's console
     /// sessions end. Works with the server stopped or running.
     ResetPassword {
@@ -49,6 +52,44 @@ enum Command {
         /// Read the password from the first line of standard input instead of asking.
         #[arg(long)]
         password_stdin: bool,
+    },
+}
+
+#[derive(clap::Args)]
+#[command(args_conflicts_with_subcommands = true)]
+struct UpdateArgs {
+    #[command(subcommand)]
+    action: Option<UpdateAction>,
+    /// Only tell whether a newer release exists.
+    #[arg(long)]
+    check: bool,
+    /// The release to install. Default: the latest.
+    #[arg(long, value_name = "X.Y.Z")]
+    version: Option<String>,
+    /// An update package already here (goatgan-<version>-<os>-<arch>.update), e.g. on a closed network.
+    #[arg(long, conflicts_with_all = ["check", "version"])]
+    file: Option<PathBuf>,
+    /// Do not ask before replacing.
+    #[arg(long, short)]
+    yes: bool,
+    /// Allow --version to name an older release.
+    #[arg(long)]
+    allow_downgrade: bool,
+}
+
+#[derive(Subcommand)]
+enum UpdateAction {
+    /// Put back the binary and database from before the last update.
+    Rollback,
+    /// Entry point of the update helper (not for interactive use).
+    #[command(hide = true)]
+    Apply {
+        /// Apply the console's request in <data.dir>/update.
+        #[arg(long)]
+        staged: bool,
+        /// The installed binary to replace. Default: this one.
+        #[arg(long)]
+        exe: Option<PathBuf>,
     },
 }
 
@@ -168,6 +209,10 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             let cfg = load(cli.config)?;
             runtime()?.block_on(setup(cfg, username, password_stdin, listen, base_url))
         }
+        Command::Update(args) => {
+            let cfg = load(cli.config)?;
+            runtime()?.block_on(update(cfg, args))
+        }
         Command::ResetPassword {
             username,
             password_stdin,
@@ -175,6 +220,96 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             let cfg = load(cli.config)?;
             runtime()?.block_on(reset_password(cfg, username, password_stdin))
         }
+    }
+}
+
+async fn update(cfg: Config, args: UpdateArgs) -> anyhow::Result<()> {
+    use goatgan_server::host::update::{self as up, Target};
+    use goatgan_server::update::{self, remote};
+
+    let exe = || -> anyhow::Result<PathBuf> { Ok(std::env::current_exe()?.canonicalize()?) };
+    match args.action {
+        Some(UpdateAction::Rollback) => {
+            let b = up::rollback(&cfg, &Target::of(exe()?)).await?;
+            println!("back to {} (database from {})", b.from, b.dir.display());
+            return Ok(());
+        }
+        Some(UpdateAction::Apply {
+            staged,
+            exe: target,
+        }) => {
+            anyhow::ensure!(staged, "give --staged");
+            let target = match target {
+                Some(p) => p,
+                None => exe()?,
+            };
+            return up::apply_request(&cfg, target).await;
+        }
+        None => {}
+    }
+    let keys = update::release_keys()?;
+    let current = update::current_version();
+    let source = cfg.update.source.clone();
+    if args.check {
+        let r = update::source::release(&source, None, &keys).await?;
+        if r.version > current {
+            println!(
+                "{} is available (running {current}); install it with: goatgan update",
+                r.version
+            );
+        } else {
+            println!("{current} is the latest release");
+        }
+        return Ok(());
+    }
+    let work = remote::Dirs::new(&cfg.data.dir)
+        .root
+        .join(format!("cli-{}", std::process::id()));
+    std::fs::create_dir_all(&work)?;
+    let result = async {
+        let file = match args.file {
+            Some(f) => f,
+            None => {
+                let wanted = args
+                    .version
+                    .as_deref()
+                    .map(semver::Version::parse)
+                    .transpose()?;
+                let r = update::source::release(&source, wanted.as_ref(), &keys).await?;
+                let dest = work.join(update::package_name(&r.version.to_string()));
+                println!("downloading {} from {source}", r.version);
+                r.download(&dest).await?;
+                dest
+            }
+        };
+        let pkg = update::package::open(&file, &work.join("package"), &keys)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        update::check_upgrade(&pkg.manifest, &current, args.allow_downgrade)?;
+        let target = Target::of(exe()?);
+        println!(
+            "{current} → {} ({} install{}, binary {})",
+            pkg.manifest.version,
+            target.kind.as_str(),
+            if target.service { ", service" } else { "" },
+            target.exe.display()
+        );
+        if !args.yes && !host::confirm("Replace it now? The service stops while it is replaced.")? {
+            println!("nothing changed");
+            return Ok(None);
+        }
+        let o = up::apply(&cfg, &target, &pkg, "cli").await?;
+        remote::write_json(&remote::Dirs::new(&cfg.data.dir).result(), &o)?;
+        Ok::<_, anyhow::Error>(Some(o))
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(&work);
+    match result? {
+        Some(o) if o.ok => {
+            println!("{}", o.message);
+            Ok(())
+        }
+        Some(o) => anyhow::bail!("{}", o.message),
+        None => Ok(()),
     }
 }
 

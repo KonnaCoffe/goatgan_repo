@@ -22,6 +22,7 @@ pub mod i18n;
 pub mod importer;
 pub mod jobs;
 pub mod maintenance;
+pub mod mcp;
 pub mod metrics;
 pub mod network;
 pub mod npm_api;
@@ -35,6 +36,8 @@ pub mod server_api;
 pub mod service;
 pub mod throttle;
 pub mod token_vault;
+pub mod update;
+pub mod update_api;
 pub mod uploads;
 pub mod visibility;
 
@@ -207,6 +210,8 @@ pub async fn build(cfg: &Config) -> anyhow::Result<Arc<Service>> {
     svc.set_site(Site {
         data_dir: cfg.data.dir.clone(),
         formats_dir: cfg.formats.extra_dir.clone(),
+        update: cfg.update.clone(),
+        config_path: cfg.path.clone(),
     });
     Ok(svc)
 }

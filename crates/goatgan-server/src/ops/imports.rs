@@ -225,6 +225,77 @@ pub async fn import_archive(
     ))
 }
 
+/// Most paths one [`prefetch`] takes.
+pub const PREFETCH_MAX: usize = 1000;
+
+/// Has a proxy fetch `paths` from its upstream into the cache, as a
+/// `cache.prefetch` job. Its result lists what was fetched, what the upstream
+/// does not have, and what failed.
+pub async fn prefetch(
+    svc: &Arc<Service>,
+    who: &str,
+    repo: &str,
+    paths: Vec<String>,
+) -> OpResult<u64> {
+    let r = get(svc, repo)?;
+    if r.kind != RepoKind::Proxy {
+        return Err(bad("only proxy repositories fetch from an upstream"));
+    }
+    require_active(&r)?;
+    if svc.net.offline() {
+        return Err(super::OpError::new(
+            super::Code::Unavailable,
+            "the server is offline; nothing can be fetched",
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut list = Vec::new();
+    for p in paths {
+        let p = p.trim().trim_start_matches('/').to_string();
+        if !crate::service::valid_path(&p) {
+            return Err(bad(format!("invalid path {p:?}")));
+        }
+        if seen.insert(p.clone()) {
+            list.push(p);
+        }
+    }
+    if list.is_empty() {
+        return Err(bad("give at least one path"));
+    }
+    if list.len() > PREFETCH_MAX {
+        return Err(bad(format!("at most {PREFETCH_MAX} paths at a time")));
+    }
+    let total = list.len() as u64;
+    svc.audit(who, "cache.prefetch", &format!("{repo}: {total} paths"))
+        .await;
+    let h = svc.jobs.start("cache.prefetch", repo, "", who, total);
+    let id = h.id;
+    let svc = svc.clone();
+    tokio::spawn(async move {
+        let mut done = 0;
+        let (mut fetched, mut missing, mut failed) = (0u64, Vec::new(), Vec::new());
+        for p in list {
+            if h.cancelled() {
+                break;
+            }
+            // A proxy stores the file before serving it, so the body can go.
+            match svc.get(&r, &p).await {
+                Ok(_) => fetched += 1,
+                Err(Error::NotFound) => missing.push(p),
+                Err(e) => failed.push(json!({ "path": p, "error": e.to_string() })),
+            }
+            done += 1;
+            h.progress(done, total);
+        }
+        publish_upsert(&svc, &r).await;
+        h.finish(
+            done,
+            Ok(json!({ "fetched": fetched, "missing": missing, "failed": failed })),
+        );
+    });
+    Ok(id)
+}
+
 /// Maven coordinates for [`upload_maven`].
 #[derive(Debug, Default, serde::Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]

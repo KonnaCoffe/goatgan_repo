@@ -29,6 +29,8 @@ pub struct AppState {
     pub console: Arc<Console>,
     pub npm_logins: Arc<crate::npm_api::WebLogins>,
     pub i18n: Arc<crate::i18n::Packs>,
+    /// `mcp.destructive`: `/mcp` offers the tools that delete files.
+    pub mcp_destructive: bool,
 }
 
 impl AppState {
@@ -46,6 +48,7 @@ impl AppState {
             console,
             npm_logins,
             i18n: Arc::new(i18n),
+            mcp_destructive: cfg.mcp.destructive,
         }
     }
 }
@@ -54,7 +57,7 @@ pub fn router(state: AppState) -> Router {
     // The console's WebSocket stays out of the in-flight count: an open console
     // must not hold up a graceful shutdown.
     let counted = Router::new()
-        .route("/health", get(|| async { "ok" }))
+        .route("/health", get(health))
         .route(
             "/repository/{repo}/{*path}",
             get(repo_get).put(repo_put).delete(repo_delete),
@@ -67,6 +70,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::cleanup_api::routes())
         .merge(crate::repo_active_api::routes())
         .merge(crate::server_api::routes())
+        .merge(crate::update_api::routes())
         .merge(crate::console::ticket_routes())
         .merge(crate::oci::routes())
         .merge(crate::console::login::routes())
@@ -77,6 +81,8 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(counted)
         .merge(crate::console::ws_routes())
+        // Outside the in-flight count like the console's WebSocket.
+        .merge(crate::mcp::routes(&state))
         // Outside the in-flight count, so a scrape does not count itself.
         .merge(crate::metrics::routes())
         .merge(crate::console::assets::routes())
@@ -89,6 +95,20 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn(crate::console::login::browser_guard))
         .layer(middleware::from_fn_with_state(state.clone(), client_scope))
         .with_state(state)
+}
+
+/// `ok`, or with `?verbose` `{ status, version }` (an update waits for its version here).
+async fn health(axum::extract::RawQuery(q): axum::extract::RawQuery) -> Response {
+    let verbose = q.is_some_and(|q| {
+        q.split('&')
+            .any(|p| p == "verbose" || p.starts_with("verbose="))
+    });
+    if verbose {
+        Json(serde_json::json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }))
+            .into_response()
+    } else {
+        "ok".into_response()
+    }
 }
 
 /// Makes the request's client address ([`crate::client_addr::current`])

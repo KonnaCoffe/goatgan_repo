@@ -298,6 +298,9 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | `tokens.revoke` | `{ id }` | `{}` | 그 토큰으로 붙은 콘솔 연결은 `4401`로 닫아요. 보관한 값도 함께 지워요 |
 | `cleanup.preview` | `{ repo, policy? }` | 정리 계획 `{ repo, policy, stored, remove, unused, snapshots, maxSize, sample }` | 아무것도 지우지 않아요. `policy`를 주면 저장된 정책 대신 써요([architecture.md](architecture.md) 10.1). 정책이 없거나 저장소 종류에 맞지 않으면 `bad_request` |
 | `cleanup.run` | `{ repo, policy? }` | `{ jobId }` | 정리를 작업으로 실행해요. 결과는 `{ removed, bytes, skipped, … }`. 같은 저장소가 이미 돌고 있으면 `conflict` |
+| `update.status` | `{}` | `{ current, remote, helper, installKind, service, staged, scheduled, applying, last, latest }` | 지금 버전, 원격 업데이트를 쓸 수 있는지(`remote`, `helper`), 올라온 패키지, 예약, 적용 중인 요청, 마지막 결과([architecture.md](architecture.md) 14.5). REST `GET /api/admin/update` |
+| `update.apply` | `{ version, at?, password }` | `update.status`와 같아요 | 올라온 패키지를 지금 또는 `at`(Unix 초)에 적용해요. 비밀번호로 로그인한 콘솔만 되고(토큰 연결은 `forbidden`), 자기 비밀번호를 다시 넣어요. `update.remote`가 꺼졌거나 도우미가 없으면 `unavailable`, 실행 중인 작업이 있거나 이미 적용 중이면 `conflict`, 올라온 버전과 다르면 `not_found` |
+| `update.cancel` | `{}` | `update.status`와 같아요 | 예약을 취소하고 올라온 패키지를 지워요. 이미 적용 중이면 `conflict` |
 | `gc.run` | `{ dryRun? }` | `{ jobId }` | 블롭 GC([architecture.md](architecture.md) 10.3). `dryRun`이면 세기만 해요. 이미 돌고 있으면 `conflict` |
 | `blobs.verify` | `{}` | `{ jobId }` | 모든 블롭을 다시 읽어 sha256 주소와 맞춰 봐요([architecture.md](architecture.md) 3.5). 결과는 `{ scanned, bytes, corrupt, missing, bad }`, 고치거나 지우지 않아요. REST는 `POST /api/admin/blobs/verify`, 감사 기록 `blobs.verify`(대상 없음). 이미 돌고 있으면 `conflict` |
 | `rules.reload` | `{}` | `{ formats, custom, repos, enabled }` | `formats.extraDir`의 사용자 룰셋을 다시 읽고 저장소마다 룰과 `ruleOverrides`를 다시 적용해요. [architecture.md](architecture.md) 8.3의 SIGHUP, REST `POST /api/admin/rules/reload`와 같은 동작이에요. 룰셋이 틀렸거나 덮어쓰기가 맞지 않으면 `bad_request`, 쓰고 있는 룰셋이 없어졌으면 `conflict`이고 이때는 아무것도 바뀌지 않아요. `custom`은 사용자 룰셋 이름, `enabled`는 다시 살아난 저장소예요 |
@@ -336,6 +339,9 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | `jobs.cancel` | `job.cancel` | `작업이름 저장소` |
 | `cleanup.run` | `cleanup.run` (주기 실행은 사용자 `system`) | 저장소 이름 |
 | `gc.run` | `gc.run` (주기 실행은 사용자 `system`) | 빈 값, 미리보기는 `dry-run` |
+| MCP `libraries.prefetch` | `cache.prefetch` | `저장소: N paths` |
+| 업데이트 올리기, `update.apply`, `update.cancel` | `update.upload`, 지금은 `update.request`·예약은 `update.schedule`, `update.cancel` | `버전 (파일 이름)`, 버전 |
+| 업데이트 결과(서버가 다시 시작할 때) | `update.applied`, `update.rolledBack`, `update.failed` (요청한 사용자) | `이전 → 새 버전: 메시지` |
 | `bundle.export`, `bundle.import`, `bundle.delete` | 명령 이름 그대로. REST 올리기는 `bundle.upload` | `이름: 저장소들`, `파일 from 원본 서버 → 대상 저장소들`, 파일 이름 |
 | `users.create`, `users.delete` | `user.create`, `user.delete` | `사용자: 역할`, 사용자 이름 |
 | `users.update` | 역할은 `user.role`, 비밀번호는 `user.password`, 표시 이름·이메일은 `user.profile` | `사용자: 역할`, 사용자 이름, `사용자: 바뀐 칸` |
@@ -363,6 +369,8 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | `GET·POST /api/admin/users`, `PUT·DELETE /api/admin/users/{user}` | `users.*` |
 | `PUT·DELETE /api/admin/users/{user}/permissions/{repo}` | `perms.set`(본문 `{ perm }`), `perms.revoke` |
 | `GET·POST /api/admin/users/{user}/tokens`, `DELETE …/tokens/{id}` | `tokens.create`, `tokens.revoke` |
+| `GET /api/admin/update`, `POST·DELETE /api/admin/update/apply` | `update.status`, `update.apply`, `update.cancel` (비밀번호로 로그인한 admin, 콘솔 세션이나 Basic) |
+| `PUT /api/admin/update/packages/{file}` | 업데이트 패키지 올리기(201 `{ version, notes, newMigrations, file, uploadedAt }`, 거절은 400, [architecture.md](architecture.md) 14.5) |
 | `GET /api/admin/audit?limit=&before=&user=&action=&target=&since=&until=` | `audit.query`와 같은 거르기(`action`은 여러 번). 응답은 배열 그대로 최신순 `[{ id, at, username, action, target }]`, `limit` 기본 100·최대 500, `before`는 이 `id`보다 앞선 기록 |
 
 작업을 시작하는 REST 호출(`invalidate`, `import`, `bundles/export`, `bundles/import`, `cleanup`, `gc`)과 `GET /api/admin/jobs/{id}`에 `?wait=true`를 붙이면 작업이 끝날 때까지
@@ -427,6 +435,8 @@ goatgan-server/console/   index.html, console.css, console.js, 글꼴
 | 명령 `server.*`, `/api/admin/server/endpoint`, `/api/admin/server/firewall` | `src/ops/server.rs`, `src/server_api.rs`, `src/endpoint.rs`, `src/host/firewall.rs` |
 | 명령 `rules.reload`, `POST /api/admin/rules/reload`, Unix SIGHUP | `src/ops/rules.rs`. 성공하면 `repos`의 `upsert`와 감사 `rules.reload`를 보내요 |
 | 명령 `audit.query`, `GET /api/admin/audit`의 거르기 (7.1절) | `src/ops/audit.rs`, `Db::audit_page`, 색인 `audit_log_username_id`(`migrations/0001_init.sql`) |
+| 명령 `update.*`, `/api/admin/update…` | `src/ops/update.rs`, `src/update_api.rs`, `src/update/`, 교체는 `src/host/update.rs` |
+| MCP `/mcp` ([architecture.md](architecture.md) 13장) | `src/mcp.rs` |
 | OpenAPI 문서 `GET /api/openapi.json` (5.5절) | `src/openapi.rs`(utoipa), 검사는 `tests/openapi.rs` |
 | 콘솔 화면 (2장, 5.4절) | `console/console.js`, `console/console.css`, `console/index.html` |
 | 화면 파일과 글꼴 내장 (3.4절) | `src/console/assets.rs` |

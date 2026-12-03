@@ -1,11 +1,11 @@
 //! Creating, changing and deleting repositories while the server runs, and
 //! deleting files from them.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{bad, conflict, not_found, OpResult};
 use crate::config::{DockerSettings, RepoKind, RepoSettings};
@@ -204,6 +204,88 @@ pub async fn delete_assets(svc: &Service, who: &str, repo: &str, path: &str) -> 
     Ok(removed)
 }
 
+/// Forgets the upstream misses a proxy remembers; for a group, those of its
+/// proxy members. Returns how many entries were removed.
+pub async fn clear_negative(svc: &Service, who: &str, repo: &str) -> OpResult<u64> {
+    let r = get(svc, repo)?;
+    let targets: Vec<Arc<Repo>> = match r.kind {
+        RepoKind::Proxy => vec![r.clone()],
+        // A group remembers nothing itself; its proxy members do.
+        RepoKind::Group => r
+            .settings
+            .group
+            .iter()
+            .flat_map(|g| &g.members)
+            .filter_map(|m| svc.repo(m))
+            .filter(|m| m.kind == RepoKind::Proxy)
+            .collect(),
+        RepoKind::Hosted => return Err(bad("hosted repositories have no negative cache")),
+    };
+    let mut removed = 0;
+    for t in &targets {
+        removed += svc.db.clear_negative(t.id).await?;
+    }
+    svc.audit(who, "cache.negative.clear", &r.name).await;
+    publish_upsert(svc, &r).await;
+    Ok(removed)
+}
+
+/// `""` or `a/b` or `a/b/` → `""` or `a/b/`.
+pub fn folder(prefix: &str) -> OpResult<String> {
+    let p = prefix.trim().trim_end_matches('/');
+    if p.is_empty() {
+        return Ok(String::new());
+    }
+    if !valid_path(p) {
+        return Err(bad("invalid folder path"));
+    }
+    Ok(format!("{p}/"))
+}
+
+/// One folder level of a hosted or proxy repository: sub-folders with their
+/// file count and size, then files.
+pub async fn list_folder(svc: &Service, repo: &str, prefix: &str) -> OpResult<Value> {
+    #[derive(Default)]
+    struct Dir {
+        count: u64,
+        size: i64,
+    }
+    let r = get(svc, repo)?;
+    if r.kind == RepoKind::Group {
+        return Err(bad("a group stores no files; browse its members"));
+    }
+    let prefix = folder(prefix)?;
+    let mut dirs: BTreeMap<String, Dir> = BTreeMap::new();
+    let mut files = Vec::new();
+    for a in svc.db.list_assets(r.id, &prefix).await? {
+        let rest = &a.path[prefix.len()..];
+        match rest.split_once('/') {
+            Some((d, _)) => {
+                let e = dirs.entry(d.to_string()).or_default();
+                e.count += 1;
+                e.size += a.size;
+            }
+            None => files.push(json!({
+                "name": rest,
+                "dir": false,
+                "path": a.path,
+                "size": a.size,
+                "origin": a.origin,
+                "at": a.cached_at,
+                "expiresAt": a.expires_at,
+            })),
+        }
+    }
+    let mut entries: Vec<Value> = dirs
+        .into_iter()
+        .map(|(name, d)| {
+            json!({ "name": name, "dir": true, "path": format!("{prefix}{name}"), "count": d.count, "size": d.size })
+        })
+        .collect();
+    entries.extend(files);
+    Ok(json!({ "prefix": prefix, "entries": entries }))
+}
+
 /// Tells consoles a repository's definition or contents changed.
 pub async fn publish_upsert(svc: &Service, r: &Repo) {
     match views::repo_view(svc, r).await {
@@ -356,6 +438,14 @@ fn docker_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders() {
+        assert_eq!(folder("").ok(), Some(String::new()));
+        assert_eq!(folder(" com/acme/ ").ok(), Some("com/acme/".into()));
+        assert!(folder("../etc").is_err());
+        assert!(folder("a//b").is_err());
+    }
 
     #[test]
     fn names() {

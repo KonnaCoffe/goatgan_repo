@@ -3,6 +3,9 @@ name: Release
 # A pushed tag vX.Y.Z builds the packages and attaches them to the GitHub release of that tag
 # (created if missing). "Run workflow" with a tag rebuilds and replaces the files of an existing
 # release. Pull requests that touch packaging build everything without publishing.
+# Update packages and SHA256SUMS are signed with the RELEASE_SIGNING_KEY secret (an Ed25519
+# private key in PEM; its public key is crates/goatgan-server/update/release-keys.pem).
+# Pull requests sign with a throwaway key.
 on:
   push:
     tags: ["v*"]
@@ -17,6 +20,7 @@ on:
       - packaging/**
       - crates/goatgan-server/wix/**
       - crates/goatgan-server/Cargo.toml
+      - crates/goatgan-server/update/**
 
 env:
   CARGO_TERM_COLOR: always
@@ -188,8 +192,51 @@ jobs:
           name: macos
           path: dist/*
 
-  publish:
+  updates:
     needs: [version, linux, windows, macos]
+    runs-on: ubuntu-latest
+    env:
+      V: ${{ needs.version.outputs.version }}
+      PUBLISH: ${{ needs.version.outputs.publish }}
+      RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Signing key
+        run: |
+          key="$RUNNER_TEMP/release-key.pem"
+          if [ -n "$RELEASE_SIGNING_KEY" ]; then
+            printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::the RELEASE_SIGNING_KEY secret is not set"
+            exit 1
+          else
+            openssl genpkey -algorithm ed25519 -out "$key"
+          fi
+          chmod 600 "$key"
+          echo "KEY=$key" >> "$GITHUB_ENV"
+      - name: Update packages (one per platform, holding that platform's release files)
+        run: |
+          mkdir updates
+          packaging/update-package.sh "$KEY" updates "$V" linux x86_64 \
+            "dist/goatgan-$V-linux-x86_64.tar.gz" dist/*.deb dist/*.rpm
+          packaging/update-package.sh "$KEY" updates "$V" windows x86_64 \
+            "dist/goatgan-$V-windows-x86_64.zip" "dist/goatgan-$V-windows-x86_64.msi"
+          packaging/update-package.sh "$KEY" updates "$V" macos universal \
+            "dist/goatgan-$V-macos-universal.tar.gz"
+          for f in updates/*.update; do tar -tvf "$f"; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: updates
+          path: updates/*
+
+  publish:
+    needs: [version, linux, windows, macos, updates]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -203,9 +250,16 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Checksums
+      - name: Signed checksums
         working-directory: dist
-        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          sha256sum * > SHA256SUMS && cat SHA256SUMS
+          key="$RUNNER_TEMP/release-key.pem"
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key" && chmod 600 "$key"
+          openssl pkeyutl -sign -inkey "$key" -rawin -in SHA256SUMS -out SHA256SUMS.sig
+          rm "$key"
       - name: Attach to the release
         run: |
           if ! gh release view "$TAG" > /dev/null 2>&1; then
