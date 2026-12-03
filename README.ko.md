@@ -68,6 +68,21 @@ cargo run --release -p goatgan-server -- --config configs/goatgan.example.yaml
   <img src="docs/images/console-login.ko.png" alt="Goatgan Repo 관리 콘솔 로그인 화면" width="820">
 </p>
 
+## 내려받기
+
+[릴리스](https://github.com/KonnaCoffe/goatgan_repo/releases)마다 아래 파일과 `SHA256SUMS`가 올라가요.
+
+| 파일 | 대상 |
+|---|---|
+| `goatgan_<버전>-1_amd64.deb`, `goatgan-<버전>-1.x86_64.rpm` | glibc 2.28 이상인 Linux x86_64(Debian 10, Ubuntu 20.04, RHEL/Rocky 8 이후). systemd 서비스로 설치해요 |
+| `goatgan-<버전>-windows-x86_64.msi` | Windows x64. Windows 서비스로 설치해요 |
+| `goatgan-<버전>-linux-x86_64.tar.gz`, `goatgan-<버전>-windows-x86_64.zip` | 설치 프로그램 없이 같은 바이너리만 |
+| `goatgan-<버전>-macos-universal.tar.gz` | Apple silicon과 Intel macOS |
+
+압축 파일에는 바이너리, `README.md`, `LICENSE`, 예시 `goatgan.yaml`이 들어 있어요. 풀고 `./goatgan --config goatgan.yaml`로
+실행해요. macOS 바이너리는 서명하지 않아서, 먼저 `xattr -d com.apple.quarantine goatgan`으로 내려받은 파일 표시를 지워요.
+`goatgan service install`은 Linux(systemd)와 Windows만 지원하므로 macOS에서는 서버를 터미널에서 직접 실행해요.
+
 ## 서비스로 설치
 
 ```bash

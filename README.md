@@ -72,6 +72,22 @@ Relative paths in the config file, such as `data.dir`, are resolved from the fol
   <img src="docs/images/console-login.png" alt="Goatgan Repo admin console sign-in" width="820">
 </p>
 
+## Download
+
+Each [release](https://github.com/KonnaCoffe/goatgan_repo/releases) has these files, plus `SHA256SUMS`:
+
+| File | For |
+|---|---|
+| `goatgan_<version>-1_amd64.deb`, `goatgan-<version>-1.x86_64.rpm` | Linux x86_64 with glibc 2.28 or later (Debian 10, Ubuntu 20.04, RHEL/Rocky 8 and newer), installed as a systemd service |
+| `goatgan-<version>-windows-x86_64.msi` | Windows x64, installed as a Windows service |
+| `goatgan-<version>-linux-x86_64.tar.gz`, `goatgan-<version>-windows-x86_64.zip` | The same binaries without an installer |
+| `goatgan-<version>-macos-universal.tar.gz` | macOS on Apple silicon and Intel |
+
+An archive holds the binary, `README.md`, `LICENSE` and a sample `goatgan.yaml`. Unpack it and run
+`./goatgan --config goatgan.yaml`. The macOS binary is not signed, so remove the download quarantine first with
+`xattr -d com.apple.quarantine goatgan`. `goatgan service install` supports Linux (systemd) and Windows only, so on
+macOS the server runs in the foreground.
+
 ## Install as a service
 
 ```bash
