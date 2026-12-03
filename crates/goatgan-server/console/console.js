@@ -331,6 +331,7 @@ function jobDoneText(j) {
   if (j.name === "bundle.export") return r.parts?.length ? tr("번들 {name}을 만들었어요. 파일 {count}개, {size}예요.", { ...cnt(r.files), name: r.name, size: fmtBytes(r.bytes) }) : tr("내보낼 파일이 없어서 번들을 만들지 않았어요.");
   if (j.name === "bundle.import") return join(tr("번들을 가져왔어요. 새로 넣은 파일은 {count}개예요.", cnt(r.imported || 0)), r.unchanged && tr("{count}개는 이미 있었어요.", cnt(r.unchanged)), r.failed && tr("{count}개는 넣지 못했어요.", cnt(r.failed)));
   if (j.name === "cache.invalidate") return tr("{repo} 캐시 {count}개를 만료시켰어요. 다음 요청 때 원격에서 다시 받아요.", { ...cnt(r.expired ?? j.total), repo: j.repo });
+  if (j.name === "cache.prefetch") return join(tr("{repo}에 원격 파일 {count}개를 미리 받았어요.", { ...cnt(r.fetched || 0), repo: j.repo }), r.missing?.length && tr("{count}개는 원격에 없었어요.", cnt(r.missing.length)), r.failed?.length && tr("{count}개는 받지 못했어요.", cnt(r.failed.length)));
   if (j.name === "cleanup.run") return r.removed ? join(tr("{repo}에서 파일 {count}개, {size}를 정리했어요.", { ...cnt(r.removed), repo: j.repo, size: fmtBytes(r.bytes) }), r.skipped && tr("{count}개는 그 사이에 바뀌어서 남겼어요.", cnt(r.skipped))) : tr("{repo}에서 정리할 파일이 없었어요.", { repo: j.repo });
   if (j.name === "blobs.verify") { const bad = (r.corrupt || 0) + (r.missing || 0); return bad ? tr("블롭 {count}개를 검증했어요. {bad}개가 망가졌어요. 네트워크와 설정에서 확인해 주세요.", { ...cnt(r.scanned), bad: fmtN(bad) }) : tr("블롭 {count}개를 검증했어요. 모두 주소와 내용이 같아요.", cnt(r.scanned)); }
   if (j.name === "gc") return r.dryRun ? tr("블롭 GC를 미리 봤어요. {size}를 회수할 수 있어요.", { size: fmtBytes(r.reclaimedBytes || 0) }) : tr("블롭 GC로 {size}를 회수했어요.", { size: fmtBytes(r.reclaimedBytes || 0) });
@@ -1449,7 +1450,7 @@ function onRequest(ev) {
 }
 
 /* ---------- 반입 ---------- */
-const JOB_NAME = { "cache.invalidate": "캐시 만료", "cleanup.run": "정리", gc: "블롭 GC", "blobs.verify": "블롭 검증", "import.dir": "서버 폴더 반입", "import.archive": "zip 반입", "bundle.export": "번들 내보내기", "bundle.import": "번들 가져오기" };
+const JOB_NAME = { "cache.invalidate": "캐시 만료", "cache.prefetch": "미리 받기", "cleanup.run": "정리", gc: "블롭 GC", "blobs.verify": "블롭 검증", "import.dir": "서버 폴더 반입", "import.archive": "zip 반입", "bundle.export": "번들 내보내기", "bundle.import": "번들 가져오기" };
 const jobName = (j) => JOB_NAME[j.name] ? tr(JOB_NAME[j.name]) : j.name;
 const isBundleJob = (j) => j.name.startsWith("bundle.");
 const jobCount = (j) => j.result?.imported ?? j.result?.expired ?? j.result?.removed ?? j.result?.files ?? j.total;
@@ -1992,7 +1993,9 @@ const ACTION = {
   "repo.create": (t) => tr("{repo} 저장소를 만들었어요", { repo: t }), "repo.update": (t) => tr("{repo} 설정을 바꿨어요", { repo: t }), "repo.delete": (t) => tr("{repo} 저장소를 지웠어요", { repo: t }),
   "repo.disable": (t) => tr("{repo} 저장소를 비활성화했어요", { repo: t }), "repo.enable": (t) => tr("{repo} 저장소를 활성화했어요", { repo: t }),
   "asset.put": (t) => tr("{file} 파일을 올렸어요", { file: t.split("/").pop() }), "asset.put.denied": (t) => tr("{file} 파일을 다시 올리려 해서 거절했어요", { file: t.split("/").pop() }), "asset.delete": (t) => tr("{file} 파일을 지웠어요", { file: t.split("/").pop() }),
-  "cache.evict": (t) => tr("{file} 파일을 캐시에서 뺐어요", { file: t.split("/").pop() }), "cache.invalidate": (t) => tr("{path} 캐시를 만료시켰어요", { path: t.replace(/\/$/, "") }), "cache.negative.clear": (t) => tr("{repo} 네거티브 캐시를 비웠어요", { repo: t }),
+  "cache.evict": (t) => tr("{file} 파일을 캐시에서 뺐어요", { file: t.split("/").pop() }), "cache.invalidate": (t) => tr("{path} 캐시를 만료시켰어요", { path: t.replace(/\/$/, "") }), "cache.negative.clear": (t) => tr("{repo} 네거티브 캐시를 비웠어요", { repo: t }), "cache.prefetch": (t) => tr("원격 파일을 미리 받았어요, {target}", { target: t }),
+  "update.upload": (t) => tr("업데이트 패키지를 올렸어요, {target}", { target: t }), "update.schedule": (t) => tr("{version} 업데이트를 예약했어요", { version: t }), "update.request": (t) => tr("{version} 업데이트를 시작했어요", { version: t }), "update.cancel": (t) => tr("{version} 업데이트를 취소했어요", { version: t }),
+  "update.applied": (t) => tr("업데이트를 적용했어요, {target}", { target: t }), "update.rolledBack": (t) => tr("업데이트에 실패해서 되돌렸어요, {target}", { target: t }), "update.failed": (t) => tr("업데이트에 실패했어요, {target}", { target: t }),
   "import.dir": (t) => tr("서버 폴더를 반입했어요, {target}", { target: t }), "import.archive": (t) => tr("zip을 반입했어요, {target}", { target: t }), "job.cancel": (t) => tr("{job} 작업을 멈췄어요", { job: t }),
   "user.create": (t) => tr("{user} 사용자를 만들었어요", { user: t }), "user.delete": (t) => tr("{user} 사용자를 지웠어요", { user: t }),
   "user.role": (t) => { const [user, role] = cut(t, ": "); return tr("{user}의 역할을 {role}로 바꿨어요", { user, role }); }, "user.password": (t) => tr("{user}의 비밀번호를 바꿨어요", { user: t }),

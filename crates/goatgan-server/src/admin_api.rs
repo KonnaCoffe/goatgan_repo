@@ -491,7 +491,7 @@ pub(crate) async fn job_answer(st: &AppState, id: u64, wait: bool) -> ApiResult 
     Ok(Json(job).into_response())
 }
 
-async fn wait_for_job(st: &AppState, id: u64) -> Result<crate::jobs::Job, ApiError> {
+pub(crate) async fn wait_for_job(st: &AppState, id: u64) -> Result<crate::jobs::Job, ApiError> {
     let until = tokio::time::Instant::now() + WAIT_AT_MOST;
     loop {
         let job = st

@@ -173,7 +173,7 @@ impl Console {
 }
 
 /// `https://Repo.Example.com:8443/path` → `https://repo.example.com:8443`.
-fn origin_of(url: &str) -> String {
+pub(crate) fn origin_of(url: &str) -> String {
     match reqwest::Url::parse(url) {
         Ok(u) => u.origin().ascii_serialization(),
         Err(_) => url.trim_end_matches('/').to_ascii_lowercase(),

@@ -56,7 +56,7 @@ async fn caller(st: &AppState, headers: &HeaderMap) -> Result<Option<Principal>,
 }
 
 /// The repositories lists and search may show to `who`.
-async fn listed_repos(
+pub(crate) async fn listed_repos(
     st: &AppState,
     who: Option<&Principal>,
 ) -> anyhow::Result<Vec<std::sync::Arc<Repo>>> {
@@ -238,7 +238,7 @@ struct ListQuery {
     offset: i64,
 }
 
-fn page_bounds(limit: Option<i64>, offset: i64) -> (i64, i64) {
+pub(crate) fn page_bounds(limit: Option<i64>, offset: i64) -> (i64, i64) {
     (
         limit.unwrap_or(50).clamp(1, 200),
         offset.clamp(0, 1_000_000),
@@ -622,29 +622,44 @@ async fn search_versions(
     Query(q): Query<SearchQuery>,
 ) -> ApiResult {
     let who = caller(&st, &headers).await?;
-    let (expr, shown) = if !q.query.trim().is_empty() {
-        match search::parse(&q.query) {
-            Ok(e) => (e, q.query.clone()),
+    let (limit, offset) = page_bounds(q.limit, q.offset);
+    Ok(
+        match search(&st, who.as_ref(), &q.query, &q.text, limit, offset).await? {
+            Ok(found) => Json(found).into_response(),
+            Err(e) => (axum::http::StatusCode::BAD_REQUEST, Json(e)).into_response(),
+        },
+    )
+}
+
+/// Versions in the repositories `who` may list, newest change first: `query`
+/// in the search language, or else plain `text`. A query that does not parse
+/// is the inner error.
+pub(crate) async fn search(
+    st: &AppState,
+    who: Option<&Principal>,
+    query: &str,
+    text: &str,
+    limit: i64,
+    offset: i64,
+) -> anyhow::Result<Result<SearchResults, SearchError>> {
+    let (expr, shown) = if !query.trim().is_empty() {
+        match search::parse(query) {
+            Ok(e) => (e, query.to_string()),
             Err(e) => {
-                return Ok((
-                    axum::http::StatusCode::BAD_REQUEST,
-                    Json(SearchError {
-                        error: e.error,
-                        start: e.start,
-                        end: e.end,
-                    }),
-                )
-                    .into_response())
+                return Ok(Err(SearchError {
+                    error: e.error,
+                    start: e.start,
+                    end: e.end,
+                }))
             }
         }
-    } else if !q.text.trim().is_empty() {
-        let t = q.text.trim().to_string();
+    } else if !text.trim().is_empty() {
+        let t = text.trim().to_string();
         (Some(search::Expr::Text(t.clone())), t)
     } else {
         (None, String::new())
     };
-    let (limit, offset) = page_bounds(q.limit, q.offset);
-    let ids: Vec<i64> = listed_repos(&st, who.as_ref())
+    let ids: Vec<i64> = listed_repos(st, who)
         .await?
         .into_iter()
         .filter(|r| r.kind != RepoKind::Group)
@@ -671,12 +686,11 @@ async fn search_versions(
             updated_at: h.updated_at,
         })
         .collect();
-    Ok(Json(SearchResults {
+    Ok(Ok(SearchResults {
         results,
         total,
         query: shown,
-    })
-    .into_response())
+    }))
 }
 
 #[derive(Serialize, utoipa::ToSchema)]

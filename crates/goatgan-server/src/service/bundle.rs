@@ -12,6 +12,10 @@ use crate::config::RepoKind;
 pub struct Site {
     pub data_dir: PathBuf,
     pub formats_dir: Option<PathBuf>,
+    /// `update.*` (docs/architecture.md, 14).
+    pub update: crate::config::UpdateConfig,
+    /// The configuration file the server was started with.
+    pub config_path: Option<PathBuf>,
 }
 
 impl Service {

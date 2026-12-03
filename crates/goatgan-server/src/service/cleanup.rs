@@ -76,6 +76,16 @@ impl CleanupPlan {
         self.candidates.len() as u64
     }
 
+    /// sha256 of the files the plan removes; equal for equal plans.
+    pub fn fingerprint(&self) -> String {
+        use sha2::Digest;
+        let mut h = sha2::Sha256::new();
+        for c in &self.candidates {
+            h.update(format!("{}\t{}\t{}\n", c.id, c.path, c.sha256));
+        }
+        hex::encode(h.finalize())
+    }
+
     fn pick(&mut self, row: CleanupRow, reason: Reason, used_before: Option<i64>) {
         self.remove.add(row.size);
         match reason {

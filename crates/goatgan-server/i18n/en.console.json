@@ -191,6 +191,15 @@
       "one": "Expired {count} cached file in {repo}. It is fetched again on the next request.",
       "other": "Expired {count} cached files in {repo}. They are fetched again on the next request."
     },
+    "{repo}에 원격 파일 {count}개를 미리 받았어요.": {
+      "one": "Fetched {count} upstream file into {repo}.",
+      "other": "Fetched {count} upstream files into {repo}."
+    },
+    "{count}개는 원격에 없었어요.": {
+      "one": "{count} was not upstream.",
+      "other": "{count} were not upstream."
+    },
+    "{count}개는 받지 못했어요.": "{count} could not be fetched.",
     "{repo}에서 파일 {count}개, {size}를 정리했어요.": {
       "one": "Cleaned up {count} file, {size}, in {repo}.",
       "other": "Cleaned up {count} files, {size}, in {repo}."
@@ -606,6 +615,7 @@
     },
     "{group}에서": "via {group}",
     "캐시 만료": "Cache expiry",
+    "미리 받기": "Prefetch",
     "블롭 GC": "Blob GC",
     "블롭 검증": "Blob verification",
     "서버 폴더 반입": "Server folder import",
@@ -891,6 +901,14 @@
     "{file} 파일을 캐시에서 뺐어요": "removed {file} from the cache",
     "{path} 캐시를 만료시켰어요": "expired the cache of {path}",
     "{repo} 네거티브 캐시를 비웠어요": "cleared the negative cache of {repo}",
+    "원격 파일을 미리 받았어요, {target}": "prefetched upstream files, {target}",
+    "업데이트 패키지를 올렸어요, {target}": "uploaded an update package, {target}",
+    "{version} 업데이트를 예약했어요": "scheduled the {version} update",
+    "{version} 업데이트를 시작했어요": "started the {version} update",
+    "{version} 업데이트를 취소했어요": "cancelled the {version} update",
+    "업데이트를 적용했어요, {target}": "applied an update, {target}",
+    "업데이트에 실패해서 되돌렸어요, {target}": "an update failed and was rolled back, {target}",
+    "업데이트에 실패했어요, {target}": "an update failed, {target}",
     "서버 폴더를 반입했어요, {target}": "imported a server folder, {target}",
     "zip을 반입했어요, {target}": "imported a zip, {target}",
     "{job} 작업을 멈췄어요": "stopped job {job}",

@@ -30,6 +30,20 @@ pub async fn preview(svc: &Service, repo: &str, policy: Option<CleanupPolicy>) -
 }
 
 /// Starts a cleanup job (audit `cleanup.run`, target the repository).
+/// [`preview`] with the plan's [`fingerprint`](crate::service::CleanupPlan::fingerprint).
+pub async fn preview_fingerprint(
+    svc: &Service,
+    repo: &str,
+    policy: Option<CleanupPolicy>,
+) -> OpResult<(Value, String)> {
+    let r = get(svc, repo)?;
+    require_active(&r)?;
+    let p = policy_of(&r, policy)?;
+    let plan = svc.plan_cleanup(&r, &p).await?;
+    let fp = plan.fingerprint();
+    Ok((serde_json::to_value(plan).map_err(anyhow::Error::from)?, fp))
+}
+
 pub async fn run(
     svc: &Arc<Service>,
     who: &str,

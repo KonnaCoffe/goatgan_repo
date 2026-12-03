@@ -1,0 +1,12 @@
+# Installed by the goatgan package, disabled. Enable to let the console apply updates:
+#   systemctl enable --now goatgan-update.path
+[Unit]
+Description=Goatgan Repo update requests from the console
+Documentation=https://github.com/KonnaCoffe/goatgan_repo
+
+[Path]
+PathChanged=/var/lib/goatgan/update/request.json
+Unit=goatgan-update.service
+
+[Install]
+WantedBy=paths.target

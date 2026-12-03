@@ -1,0 +1,9 @@
+# Installed by the goatgan package. Started by goatgan-update.path.
+[Unit]
+Description=Goatgan Repo update helper
+Documentation=https://github.com/KonnaCoffe/goatgan_repo
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/goatgan update apply --staged --config /etc/goatgan/goatgan.yaml
+TimeoutStartSec=15min

@@ -18,7 +18,8 @@ hosted·proxy·group 저장소로 제공하고, 외부망이 끊긴 곳에서도
 10. [정리 정책, 블롭 GC, 지표](#10-정리-정책-블롭-gc-지표)
 11. [세부 동작](#11-세부-동작)
 12. [범위 밖과 앞으로 할 일](#12-범위-밖과-앞으로-할-일)
-13. [MCP와 에이전트 (설계, 아직 구현하지 않음)](#13-mcp와-에이전트-설계-아직-구현하지-않음)
+13. [MCP와 에이전트](#13-mcp와-에이전트)
+14. [자체 업데이트](#14-자체-업데이트)
 
 ## 1. 개요
 
@@ -1896,6 +1897,8 @@ CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 * `cargo fmt --check`
 * systemd 컨테이너 안 deb·rpm 설치 시험(8.3, 8.5)
 * 관리자 권한 Windows에서 `packaging/windows/service-check.ps1`·`msi-check.ps1`
+* 설치본별 원격 업데이트와 되돌리기(14.7)
+* `claude mcp add`로 실제 바이너리의 `/mcp` 불러 보기(13.1)
 
 ### 12.2 일부러 넣지 않은 것
 
@@ -1925,30 +1928,29 @@ CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 | Docker 이미지 | 공식 이미지와 compose 예시 | 바이너리·deb·rpm·msi가 기본인 것은 그대로예요 |
 | PostgreSQL | `database.url`이 `postgres://`면 Postgres, 아니면 SQLite | SQLite가 기본이에요. `src/db.rs`의 쿼리를 두 방언으로 나눠야 해요 |
 | API 보기 화면 | Scalar로 `GET /api/openapi.json`을 보여 주는 `/api/docs`. 설정으로 켜요 | 12.3 |
-| MCP 엔드포인트 | 같은 포트의 `/mcp`와 서버 밖 headless 에이전트 | 설계는 13장 |
+| 콘솔 업데이트 화면 | 업데이트 패키지 올리기, 미리보기(버전, 릴리스 노트, 새 마이그레이션, 실행 중인 작업), 적용·예약·취소, 재시작 동안 `/health?verbose` 확인 | 명령과 REST는 있어요(14.5) |
 
 순서: 서로 독립이라 작은 것부터 따로 넣을 수 있어요. PostgreSQL과 저장소별 storage는 DB·블롭 경계를 바꾸는 큰 일이라,
 실제 요구가 있을 때 따로 설계 문서를 쓰고 시작해요.
 
-## 13. MCP와 에이전트 (설계, 아직 구현하지 않음)
+## 13. MCP와 에이전트
 
-이 장은 아직 구현하지 않은 설계예요. 코드는 없어요. 에이전트(LLM)가 Goatgan Repo를 조회하고 운영 작업을 돕게 하려고,
-서버에 MCP(Model Context Protocol) 엔드포인트를 두고 에이전트는 서버 밖에서 headless로 돌리는 쪽으로 정했어요.
+에이전트(LLM)가 Goatgan Repo를 조회하고 운영 작업을 돕도록 서버에 MCP(Model Context Protocol) 엔드포인트 `/mcp`가 있어요.
+에이전트는 서버 밖에서 headless로 돌아요(13.3). 코드는 `src/mcp.rs`, 시험은 `tests/mcp.rs`예요.
 
 ### 13.1 엔드포인트: 같은 포트의 `/mcp`
 
-* 포트를 따로 열지 않아요. `server.listen`(예시 설정은 `:8081`)의 Axum 라우터에 `/mcp`를 붙여요. 방화벽, TLS(리버스 프록시나
-  12.4의 내장 TLS), `server.baseUrl`은 다른 경로와 같아요.
-* 전송은 MCP 표준의 Streamable HTTP예요. 공식 Rust SDK `rmcp`의 HTTP 서버를 `nest_service("/mcp", …)`로 붙이고,
-  세션을 두지 않는(stateless) 모드로 써요. 서버를 다시 시작해도 클라이언트가 세션을 다시 맺지 않아도 돼요.
-* `/mcp`는 콘솔 WebSocket처럼 `http::router`의 `counted` 밖에 둬요. GET으로 여는 SSE 스트림이 오래 열려 있어서, 진행 중 요청
-  수에 넣으면 정상 종료(8.2)가 그 연결을 기다려요.
-* 인증은 `Authorization: Bearer <goatgan_ 토큰>`만 받아요. 기존 `principal`로 풀어서 권한은 3장 "권한"의 규칙
-  (소유자 역할 ∩ 토큰 스코프)을 그대로 따라요. 콘솔 쿠키 세션은 받지 않아요. 쿠키만 있는 POST는 다른 경로처럼 `browser_guard`가 403으로 막아요.
+* 포트를 따로 열지 않아요. `server.listen`(예시 설정은 `:8081`)의 Axum 라우터에 `/mcp`가 붙어 있어요. 방화벽, TLS(리버스 프록시),
+  `server.baseUrl`은 다른 경로와 같아요.
+* 전송은 MCP 표준의 Streamable HTTP예요(공식 Rust SDK `rmcp`). 세션을 두지 않고(stateless) POST마다 JSON으로 답해요.
+  서버를 다시 시작해도 클라이언트가 세션을 다시 맺을 필요가 없어요.
+* `/mcp`는 콘솔 WebSocket처럼 `http::router`의 `counted` 밖에 있어서 정상 종료(8.2)가 이 연결을 기다리지 않아요.
+* 인증은 `Authorization: Bearer <goatgan_ 토큰>`만 받아요. 없으면 401(`WWW-Authenticate: Bearer`)이에요. 기존 `principal`로 풀어서
+  권한은 3장 "권한"의 규칙(소유자 역할 ∩ 토큰 스코프)을 그대로 따라요. 콘솔 쿠키 세션과 Basic은 받지 않아요.
 * MCP 표준이 요구하는 DNS rebinding 방어로 `Origin` 헤더를 확인해요. 없으면 통과시키고(CLI 클라이언트), 있으면 `server.baseUrl`의
-  출처와 같아야 해요.
-* 평문 HTTP로 열면 토큰이 평문으로 오가요. 망 안에서만 쓰고, 에이전트 토큰은 아래 13.4처럼 좁혀요. MCP 표준의 OAuth 인증은 HTTPS가
-  필수라서 넣지 않아요. 고정 토큰 헤더만 받아요.
+  출처와 같아야 해요. 다르면 403이에요.
+* 평문 HTTP로 열면 토큰이 평문으로 오가요. 망 안에서만 쓰고, 에이전트 토큰은 13.4처럼 좁혀요. MCP 표준의 OAuth 인증은 HTTPS가
+  필수라서 쓰지 않고 고정 토큰 헤더만 받아요.
 
 클라이언트 예(Claude Code):
 
@@ -1958,73 +1960,253 @@ claude mcp add --transport http goatgan http://repo.example.local:8081/mcp --hea
 
 ### 13.2 도구
 
-도구는 `crate::ops`의 동작을 부르고 권한은 `crate::authz`로 확인해요. 그래서 감사 기록, 콘솔 이벤트, 오류 코드가 REST·콘솔과 같아요.
-오류는 MCP 도구 결과의 `isError`에 `{ error, code }`([control-ui.md](control-ui.md) 4.4 오류 코드)를 담아요. 파일 본문은 MCP로
+도구는 `crate::ops`의 동작을 부르고 권한은 REST와 같은 검사로 확인해요. 그래서 감사 기록, 콘솔 이벤트, 오류 코드가 REST·콘솔과 같아요.
+오류는 도구 결과의 `isError`에 `{ error, code }`([control-ui.md](control-ui.md) 4.4 오류 코드)를 담아요. 파일 본문은 MCP로
 주고받지 않아요(콘솔과 같은 이유예요).
 
-| 묶음 | 도구 | 대응하는 명령·API | 표시 |
+| 도구 | 하는 일 (같은 명령·API) | 목록에 나오는 토큰 | 표시 |
 |---|---|---|---|
-| 읽기 | 저장소 목록·상세, 검색, 폴더 보기, 작업 목록·상세, 감사 기록 조회, 네트워크 상태, 정리 미리보기 | `GET /api/admin/repos`, `/api/search`, `assets.list`, `jobs`, `audit.query`, `network`, `cleanup.preview` | `readOnlyHint` |
-| 되돌릴 수 있는 변경 | 캐시 만료, 네거티브 캐시 비우기, 네트워크 확인, 저장소 비활성화·활성화, 룰셋 다시 읽기, 작업 끝나기 기다리기 | `cache.invalidate`, `negativeCache.clear`, `network.probe`, `repo.setActive`, `rules.reload`, `?wait=true` | `destructiveHint: false` |
-| 라이브러리 일괄 관리 | 일괄 추가, 일괄 삭제, 정리 실행 (아래) | `import.archive`, `bundle.import`(번들 폴더의 `file`), 새 `cache.prefetch`, `assets.delete`, `cleanup.run` | 삭제는 `destructiveHint: true` |
-| 넣지 않아요 | 저장소 삭제, 사용자·권한·토큰, GC, 서버 경로 반입(`import`·`bundles/import`의 `path`) | | 되돌릴 수 없거나 권한을 넘겨주는 동작이에요. 사람이 콘솔이나 REST로 해요 |
+| `repos.list` | 토큰이 볼 수 있는 저장소 (`GET /api/admin/repos`) | 모두 | 읽기 |
+| `repos.get` | 저장소 하나의 설정과 상태 | `system:read`나 어딘가의 `repo:edit` | 읽기 |
+| `search` | 검색 (`/api/search`) | 모두 | 읽기 |
+| `assets.list` | 폴더 한 단계 (`assets.list`) | 모두(저장소 읽기 권한을 다시 봐요) | 읽기 |
+| `jobs.list`, `jobs.get` | 작업 목록·상세 | `system:read` | 읽기 |
+| `audit.query` | 감사 기록 거르기 (`audit.query`) | `system:read` | 읽기 |
+| `network.status` | 네트워크 모드와 상태 | `system:read` | 읽기 |
+| `cleanup.preview` | 정리 미리보기 | `repo:edit`와 `write` | 읽기 |
+| `cache.invalidate`, `negativeCache.clear`, `repo.setActive` | 같은 이름의 콘솔 명령 | `repo:edit` | 되돌릴 수 있는 변경 |
+| `network.probe`, `rules.reload` | 같은 이름의 콘솔 명령 | `system:edit` | 되돌릴 수 있는 변경 |
+| `libraries.importArchive`, `libraries.importBundle`, `libraries.prefetch` | 라이브러리 일괄 추가 (아래) | 아래 | 되돌릴 수 있는 변경 |
+| `libraries.delete`, `libraries.cleanup` | 라이브러리 일괄 삭제 (아래) | `repo:edit`와 `write`, `mcp.destructive` | `destructiveHint: true` |
 
-넣는 순서는 읽기, 되돌릴 수 있는 변경, 라이브러리 일괄 관리예요.
+넣지 않은 것: 저장소 만들기·지우기, 사용자·권한·토큰, GC, 서버 경로 반입(`import.dir`, `bundle.import`의 `path`). 되돌릴 수 없거나
+권한을 넘겨주는 동작이라 사람이 콘솔이나 REST로 해요.
+
+* 도구 목록은 호출한 토큰이 쓸 수 있는 것만 보여 줘요. 목록은 넓게 거르고, 부를 때 대상 저장소의 권한을 다시 봐요. 권한이 없으면 `forbidden`이에요.
+* 작업을 시작하는 도구는 `{ jobId }`를 돌려줘요. `wait: true`면 작업이 끝날 때까지(최대 10분) 기다려 작업 상태를 돌려줘요. `jobs.get`도 `wait`을 받아요.
+* MCP로 들어온 변경은 감사 기록에서 토큰 이름으로 가려요. 에이전트 토큰은 이름에 `agent-`를 붙여요(13.4).
 
 **라이브러리 일괄 추가**
 
-파일 본문은 MCP로 보내지 않아서, 추가는 이미 서버에 있는 본문이나 원격을 가리켜요. 모두 작업(`jobs`)으로 돌고 도구는 `jobId`를
-돌려줘요. `wait: true`면 끝날 때까지(최대 10분) 기다려 결과를 돌려줘요.
+파일 본문은 MCP로 보내지 않아서, 추가는 이미 서버에 있는 본문이나 원격을 가리켜요. 모두 작업(`jobs`)으로 돌아요.
 
 | 도구 | 하는 일 | 권한 |
 |---|---|---|
-| `libraries.importArchive` `{ repo, uploadId, strip }` | 에이전트가 REST `POST /api/admin/uploads`로 올린 zip·tar.gz를 hosted 저장소에 반입해요(`import.archive`) | `repo:<이름>:edit`와 `write` |
-| `libraries.importBundle` `{ file, repos?, map?, create? }` | 번들 폴더의 망분리 번들을 가져와요(`bundle.import`, `path`는 받지 않아요) | `system:edit` |
-| `libraries.prefetch` `{ repo, paths[] }` | proxy 저장소가 원격에서 받아 캐시에 채워요. 의존성 목록을 미리 받아 두는 용도예요. 새 작업 `cache.prefetch`(감사 기록 같은 이름)를 만들어요. 호출당 1000개, `offline`이면 `unavailable` | `repo:<이름>:read`와 `edit` |
+| `libraries.importArchive` `{ repo, uploadId, strip?, wait? }` | 에이전트가 REST `POST /api/admin/uploads`로 올린 zip·tar.gz를 hosted 저장소에 반입해요(`import.archive`) | `repo:<이름>:edit`와 `write` |
+| `libraries.importBundle` `{ file, repos?, map?, create?, wait? }` | 번들 폴더의 망분리 번들을 가져와요(`bundle.import`). `path`는 받지 않아요 | `system:edit` |
+| `libraries.prefetch` `{ repo, paths[], wait? }` | proxy 저장소가 원격에서 받아 캐시에 채워요. 의존성 목록을 미리 받아 두는 용도예요. 작업과 감사 기록 이름은 `cache.prefetch`이고 결과는 `{ fetched, missing, failed }`예요. 호출당 1000개, `offline`이면 `unavailable`, proxy가 아니면 `bad_request` | `repo:<이름>:edit` |
 
 **라이브러리 일괄 삭제**
 
 * `libraries.delete` `{ repo, paths[] | prefix, confirm? }`는 두 번 불러요. `confirm` 없이 부르면 아무것도 지우지 않고 대상 목록,
-  개수, 바이트와 `confirm` 값(대상 목록의 sha256)을 돌려줘요. 같은 인자에 그 `confirm`을 주어야 지워요. 사이에 대상이 바뀌었으면
-  `conflict`예요. 에이전트가 미리 본 것과 다른 파일을 지우지 않게 하려는 거예요.
+  개수, 바이트와 `confirm` 값(대상 경로·sha256 목록의 sha256)을 돌려줘요. 같은 인자에 그 `confirm`을 주어야 지워요. 사이에 대상이
+  바뀌었으면 `conflict`예요. 에이전트가 미리 본 것과 다른 파일을 지우지 않게 하려는 거예요.
 * 호출당 1000개까지예요. 파일마다 `assets.delete`와 같은 감사 기록(hosted `asset.delete`, proxy `cache.evict`)과 `repos` 이벤트가 남아요.
-* `libraries.cleanup` `{ repo, policy?, confirm? }`도 같은 두 단계로 `cleanup.preview` → `cleanup.run`을 해요.
+* `libraries.cleanup` `{ repo, policy?, confirm?, wait? }`도 같은 두 단계로 `cleanup.preview` → `cleanup.run`을 해요. `confirm`은 정리 계획의 지문이에요.
 * 권한은 REST의 파일 삭제와 같아요(`repo:<이름>:edit`와 `write`).
-* 삭제 도구는 서버 설정 `mcp.destructive: true`일 때만 목록에 나와요(기본 `false`). 켜지 않은 서버는 읽기·추가·운영 도구만 내줘요.
+* 삭제 도구는 서버 설정 `mcp.destructive: true`일 때만 목록에 나오고 부를 수 있어요(기본 `false`). 끈 서버에서 부르면 `forbidden`이에요.
 
-**그 밖**
+**Resources**
 
-* Resources로 `GET /api/openapi.json`과 내장·사용자 룰셋(`formats/*.yaml`, `formats.extraDir`)을 읽기 전용으로 내줘요.
-* 도구 목록은 호출한 토큰이 쓸 수 있는 것만 보여 줘요. 권한이 없는 도구를 부르면 그래도 `forbidden`이에요.
-* MCP로 들어온 변경을 감사 기록에서 가르는 것은 토큰 이름으로 해요(에이전트 토큰은 이름에 `agent-`를 붙여요). 경로를 따로
-  남겨야 하면 `audit_log`에 `via` 열을 새 마이그레이션으로 더해요.
+읽기 전용으로 `goatgan://openapi.json`(`GET /api/openapi.json`과 같음), 내장 룰셋 `goatgan://formats/builtin/<이름>.yaml`,
+사용자 룰셋 `goatgan://formats/extra/<파일>`(`formats.extraDir`)을 내줘요.
+
+설정:
+
+```yaml
+mcp:
+  destructive: false   # true면 libraries.delete, libraries.cleanup을 내줘요
+```
 
 ### 13.3 에이전트는 서버 밖에서 headless로
 
 | 방식 | 결정 |
 |---|---|
-| 서버 밖 headless 에이전트(CI·cron에서 `claude -p`나 Agent SDK)가 `/mcp`나 REST를 불러요 | **이걸로 해요.** 서버에 더하는 것은 `/mcp`뿐이에요. REST만으로도 돼요(OpenAPI, `?wait=true`) |
-| 서버가 LLM API를 직접 불러 콘솔에 도우미를 둬요 | 안 해요. 망분리·`offline`(1장 네트워크 모드)이 주 시나리오라 외부 API를 못 쓰는 곳이 많고, API 키를 보관해야 하며, 저장소 이름·감사 기록이 밖으로 나가요. 사내 LLM 엔드포인트가 생기면 다시 봐요 |
-| 서버가 `claude` CLI 프로세스를 띄워요 | 안 해요. 서비스 계정(systemd, Windows SCM)에 CLI 설치와 로그인이 묶여요 |
+| 서버 밖 headless 에이전트(CI·cron에서 `claude -p`나 Agent SDK)가 `/mcp`나 REST를 불러요 | **이렇게 해요.** 서버에는 `/mcp`만 있어요. REST만으로도 돼요(OpenAPI, `?wait=true`) |
+| 서버가 LLM API를 직접 불러 콘솔에 도우미를 둬요 | 하지 않아요. 망분리·`offline`(1장 네트워크 모드)이 주 시나리오라 외부 API를 못 쓰는 곳이 많고, API 키를 보관해야 하며, 저장소 이름·감사 기록이 밖으로 나가요 |
+| 서버가 `claude` CLI 프로세스를 띄워요 | 하지 않아요. 서비스 계정(systemd, Windows SCM)에 CLI 설치와 로그인이 묶여요 |
 
 쓰임새 예: 야간 점검(`blobs.verify` 결과와 실패한 작업 요약), 번들 반입 뒤 검증 리포트, 정리 정책 미리보기 리포트,
 "이 패키지·버전이 있나" 같은 질문에 답하기.
 
 ### 13.4 에이전트 토큰
 
-* 새 역할을 만들지 않아요. 읽기 전용 운영 에이전트는 `system_manager` 계정에 `read,system:read` 토큰,
-  저장소 하나만 보는 에이전트는 `repo:<이름>:read` 토큰이에요. 되돌릴 수 있는 변경 도구를 쓰려면 그 동작의 스코프(`repo:<이름>:edit` 등)를 더해요.
+* 에이전트 전용 역할은 없어요. 읽기 전용 운영 에이전트는 `system_manager` 계정에 `read,system:read` 토큰,
+  저장소 하나만 보는 에이전트는 `repo:<이름>:read` 토큰이에요. 변경 도구를 쓰려면 그 동작의 스코프(`repo:<이름>:edit` 등)를 더해요.
 * 라이브러리 일괄 관리 도구를 쓰는 에이전트는 대상 저장소만 `repo:<이름>:edit`·`write`로 주고, 일괄 삭제를 맡길 서버만 `mcp.destructive`를 켜요.
 * `expiresInDays`로 만료를 꼭 걸어요.
 * `admin` 스코프 토큰은 에이전트에 주지 않아요.
 * 에이전트에 넣는 고정 토큰은 콘솔에서 "값 보관하기"로 만들면 잃어버려도 다시 볼 수 있어요(3장 "토큰 값 보관").
 
-### 13.5 끝났다고 볼 기준
+### 13.5 시험
 
-* `tests/`에 `/mcp` 시험: 도구 목록이 스코프에 따라 달라지고, 권한 없는 호출이 `forbidden`이고, 변경 도구가 REST와 같은 감사 기록과
-  `repos`·`jobs` 이벤트를 남겨요. 다른 `Origin`은 403이에요.
-* 정상 종료가 열린 `/mcp` 스트림을 기다리지 않아요.
+`tests/mcp.rs`가 확인하는 것:
+
+* 토큰이 없으면 401, 다른 `Origin`은 403이에요.
+* 도구 목록이 스코프에 따라 달라지고, 권한 없는 호출은 `forbidden`이에요.
+* 읽기 도구의 결과, 변경 도구가 REST와 같은 감사 기록을 남기는 것, `libraries.prefetch`가 `offline`에서 `unavailable`인 것.
 * 일괄 삭제는 `confirm` 없이 아무것도 지우지 않고, 다른 `confirm`이나 바뀐 대상은 `conflict`예요. `mcp.destructive: false`면
   목록에 없고 불러도 `forbidden`이에요.
-* Claude Code로 `claude mcp add` 뒤 읽기 도구와 일괄 추가·삭제를 실제 바이너리에 불러 봐요.
+* Resources 목록과 읽기.
 
+## 14. 자체 업데이트
+
+서버를 새 릴리스로 바꾸는 길이 둘 있어요. GitHub 릴리스(또는 같은 구조의 내부 저장소)에 닿는 서버는 CLI `goatgan update`가 직접 받고,
+닿지 못하는 폐쇄망 서버는 관리 콘솔 REST로 업데이트 패키지를 올려 원격으로 바꿔요. 두 길 모두 같은 검증·교체·되돌리기 코드를 써요.
+
+### 14.1 제약
+
+* Linux 서비스는 root지만 `ProtectSystem=strict`, `NoNewPrivileges=true`, 좁힌 capability로 돌아요(8.3). `/usr/bin`과
+  `/usr/local/bin`은 읽기 전용이고 `dpkg`·`rpm`도 실행할 수 없어요. 그래서 **서버 프로세스는 바이너리를 직접 바꾸지 않아요.**
+* Windows 서비스는 `LocalSystem`이라 파일은 바꿀 수 있지만, 자기 서비스를 멈추면 자기도 끝나요. 교체는 서비스 밖의 프로세스가 해요.
+* 설치 방식이 넷이에요: tar.gz·zip(+ `service install`), deb·rpm, msi, macOS tar.gz(서비스 없음). 방식마다 교체 방법이 달라요.
+* sqlx 마이그레이션은 앞으로만 가요(7.2). 새 버전이 스키마를 바꾸면 이전 바이너리는 그 DB를 열지 못해요. 그래서 교체 전에 DB를 복사해 둬요.
+* 릴리스의 `SHA256SUMS`는 같은 곳에서 받은 파일이라 그것만으로는 변조를 막지 못해요. 그래서 서명해요.
+
+### 14.2 릴리스 서명과 업데이트 패키지
+
+* release.yml이 `SHA256SUMS`에 Ed25519로 서명해 `SHA256SUMS.sig`(64바이트 서명)를 함께 올려요. 개인키는 GitHub secret
+  `RELEASE_SIGNING_KEY`(PEM)에 있고, 공개키는 `crates/goatgan-server/update/release-keys.pem`으로 바이너리에 들어가요. 공개키는 목록이라
+  키를 바꿀 때는 새 키를 이전 키로 서명한 릴리스에 먼저 넣어요. 공개키가 하나도 없는 빌드는 업데이트를 거절해요.
+
+  ```
+  openssl genpkey -algorithm ed25519 -out release-key.pem        # 개인키: secret RELEASE_SIGNING_KEY
+  openssl pkey -in release-key.pem -pubout                       # 공개키: update/release-keys.pem에 더함
+  ```
+
+* OS마다 업데이트 패키지(`packaging/update-package.sh`)를 하나 더 올려요. 폐쇄망에는 이 파일 하나만 가져가면 돼요.
+
+  ```
+  goatgan-<버전>-linux-x86_64.update      (tar)
+  ├─ manifest.json      version, os, arch, minFrom(이 버전부터 바로 올릴 수 있음), migrations(마이그레이션 파일 이름), notes
+  ├─ SHA256SUMS         manifest.json과 릴리스 파일들
+  ├─ SHA256SUMS.sig
+  └─ goatgan-<버전>-linux-x86_64.tar.gz, goatgan_<버전>-1_amd64.deb, goatgan-<버전>-1.x86_64.rpm
+                                           (Windows: -windows-x86_64.zip, .msi / macOS: -macos-universal.tar.gz)
+  ```
+
+* 검증 순서: 서명(내장 공개키) → 각 파일의 sha256과 목록에 있는 파일이 모두 있는지 → `manifest.json`의 os·arch가 이 서버와 같은지 →
+  설치 방식에 맞는 파일이 있는지 → 버전이 지금보다 높은지 → `minFrom` 이상인지. 거절 이유는 `bad_package`, `bad_signature`,
+  `bad_checksum`, `wrong_platform`, `wrong_install`, `not_newer`, `too_old_to_upgrade_from`이에요. 크기 상한은 512 MiB예요.
+* `/health`는 `ok`를 주고, `/health?verbose`는 `{ status, version }`을 줘요. 교체 뒤 새 버전이 떴는지 이걸로 확인해요.
+
+### 14.3 설치 방식별 교체
+
+설치 방식은 바이너리 위치와 서비스 등록으로 알아내요. Linux에서 패키지 unit(`/usr/lib/systemd/system/goatgan.service`)이 있으면
+deb(`/var/lib/dpkg/info/goatgan.list`가 있을 때)나 rpm, Windows에서 `Program Files\Goatgan Repo\bin` 아래면 msi, 그 밖은 압축 파일 설치예요.
+
+| 설치 방식 | 교체 |
+|---|---|
+| tar.gz·zip | 새 바이너리를 `goatgan.new`로 풀고 `--version`이 패키지 버전인지 먼저 확인해요. 그 뒤 `goatgan` → `goatgan.old`, `goatgan.new` → `goatgan` 순서로 rename해요. Windows도 실행 중인 exe의 이름은 바꿀 수 있어요 |
+| deb | `dpkg -i <파일>` |
+| rpm | `rpm -U <파일>` |
+| msi | `msiexec /i <파일> /qn /l*v <data.dir>\update\msiexec.log` |
+| macOS | 압축 파일 설치와 같아요. 서비스가 없어서 다시 시작은 사람이 해요. 원격 업데이트(14.5)는 쓸 수 없어요 |
+
+공통 절차(`src/host/update.rs`의 `apply`):
+
+1. 서비스를 멈추고 `<data.dir>/goatgan.lock`(9.4)을 잡아 서버가 끝났는지 확인해요.
+2. DB 파일을 `<data.dir>/backups/pre-<새 버전>-<시각>/`에 복사하고 `backup.json`(이전·새 버전, 바이너리 경로)을 남겨요.
+   블롭은 내용 주소라 건드리지 않아요. 백업은 최근 3개를 남겨요.
+3. 위 표대로 바꿔요.
+4. 서비스를 시작하고 `/health?verbose`가 새 버전을 줄 때까지 기다려요(120초).
+5. 실패하면 압축 파일 설치는 `.old` 바이너리와 DB 백업을 되돌리고 다시 시작해요. deb·rpm·msi는 이전 패키지를 설치하고 DB를 백업에서
+   복사하라고 결과에 적어요.
+6. 결과를 `<data.dir>/update/result.json`에 써요. 서버는 시작할 때 이 파일을 읽어 감사 기록(`update.applied`, `update.rolledBack`,
+   `update.failed`)을 남기고 `last-result.json`으로 옮겨요.
+
+`goatgan update rollback`은 압축 파일 설치를 가장 최근 백업과 `.old`로 되돌려요. 패키지 설치는 이전 패키지를 설치하는 것으로 되돌려요.
+
+### 14.4 CLI
+
+```
+goatgan update --check                         새 버전이 있는지만 확인
+goatgan update [--version X.Y.Z] [--yes]       GitHub 릴리스(또는 update.source)에서 받아 교체
+goatgan update --file <업데이트 패키지>          가져온 .update 파일로 교체 (폐쇄망, 서버가 꺼져 있어도 돼요)
+goatgan update rollback                        직전 업데이트 되돌리기 (압축 파일 설치)
+```
+
+* root 또는 관리자 권한으로 실행해요. `service install`처럼 스스로 권한을 올리지 않아요.
+* 최신 버전은 `<update.source>/latest/download/SHA256SUMS`(서명 확인)에 있는 업데이트 패키지 이름에서 읽고, 받는 곳은 그 버전의
+  `<update.source>/download/v<버전>/`이에요. `update.source`에 내부 raw 저장소 URL을 주면 같은 경로 구조로 거기서 받아요. 외부망
+  goatgan이 raw proxy로 릴리스를 캐시하고 이송 번들(9장)로 넘기면 폐쇄망 서버도 이 길을 써요.
+* 다운그레이드는 `--version`에 낮은 버전과 `--allow-downgrade`를 함께 줄 때만 해요.
+* `update.check: true`이고 네트워크가 `offline`이 아니면 서버가 하루에 한 번 최신 버전을 확인해 `<data.dir>/update/latest.json`에 적고,
+  `update.status`의 `latest`로 알려요. 기본은 꺼짐이에요.
+
+설정:
+
+```yaml
+update:
+  source: https://github.com/KonnaCoffe/goatgan_repo/releases
+  check: false    # 하루 한 번 새 버전 확인
+  remote: false   # 관리 콘솔 원격 업데이트(14.5)
+```
+
+### 14.5 관리 콘솔 원격 업데이트 (폐쇄망)
+
+폐쇄망 서버는 GitHub 릴리스를 보지 못해요. 관리자가 `.update` 파일을 올리고 적용하면, 서버 밖의 업데이트 도우미가 14.3의 절차를 실행해요.
+
+**켜기**: 관리자가 root로 소프트웨어를 설치하게 되는 기능이라 기본은 꺼짐이에요. 설정 `update.remote: true`와 OS 쪽 도우미가 모두
+있어야 적용할 수 있어요. 꺼져 있으면 올리기와 적용은 `unavailable`이에요.
+
+| | Linux | Windows |
+|---|---|---|
+| 도우미 | `goatgan-update.path`(`PathChanged=<data.dir>/update/request.json`) + `goatgan-update.service`(oneshot, root, 샌드박스 없음, `ExecStart=<바이너리> update apply --staged --config <설정>`) | 서버가 설치된 `goatgan.exe`를 `<data.dir>\update\helper.exe`로 복사해 `update apply --staged`로 띄워요(`DETACHED_PROCESS`, `CREATE_BREAKAWAY_FROM_JOB`). 서비스가 멈춰도 계속 돌아요 |
+| 설치 | `service install`과 deb·rpm이 두 unit을 넣되 켜지 않아요. 관리자가 `systemctl enable --now goatgan-update.path` | 따로 없어요. 서비스가 `LocalSystem`이에요 |
+| 켜졌는지 확인 | `systemctl is-enabled goatgan-update.path` | `update.remote` 설정만 봐요 |
+
+도우미는 서비스와 다른 unit·프로세스라 `systemctl restart goatgan`이나 msi의 서비스 중지에 같이 끝나지 않아요. 도우미가 실행하는
+바이너리는 **이미 설치된 것**이에요. 올라온 패키지 안의 코드는 검증이 끝나기 전에 실행하지 않아요.
+
+**흐름**
+
+1. **올리기**: `PUT /api/admin/update/packages/{file}`(번들 올리기와 같은 모양, 9.4). 비밀번호로 로그인한 `admin`(콘솔 세션이나 Basic)만
+   돼요. 토큰은 `forbidden`이에요. `<data.dir>/update/incoming/`에 스트리밍으로 받아요. 이미 적용 중이면 `conflict`예요.
+2. **서버 검증**: 14.2의 검증을 하고 `<data.dir>/update/staged/<버전>/`에 풀어요. 올라온 패키지는 하나만 두고, 실패하면 이유와 함께
+   지우며 이전에 올린 것은 그대로예요. 응답은 `{ version, notes, newMigrations, file, uploadedAt }`이에요. `newMigrations`는
+   `manifest.json`의 `migrations`에서 `_sqlx_migrations`에 없는 것이에요. 감사 기록은 `update.upload`예요.
+3. **적용**: `POST /api/admin/update/apply` `{ version, at?, password }`. 자기 비밀번호를 다시 넣어요(틀리면 `forbidden`, 로그인 실패처럼
+   스로틀링). `at`(Unix 초)이 미래면 `<data.dir>/update/schedule.json`에 예약하고(감사 `update.schedule`), 서버의 백그라운드 루프가
+   그 시각에 시작해요. 시작할 때 실행 중인 작업(`jobs`)이 있으면 `conflict`예요. 서버는 `<data.dir>/update/request.json`(버전, 요청한 사용자,
+   시각)을 쓰고 감사 기록 `update.request`를 남긴 뒤 도우미를 깨워요.
+4. **도우미**(`goatgan update apply --staged`): `request.json`을 지우고, 올라온 패키지를 root만 쓸 수 있는 폴더(Linux
+   `/var/lib/goatgan-update`, Windows `%ProgramData%\Goatgan Repo\update-root`)로 **복사한 다음 다시 검증해요.** 서비스 계정이 쓸 수 있는
+   폴더의 파일을 믿지 않아서, 검증과 사용 사이에 바뀌는 일을 막아요. 그 뒤 14.3의 공통 절차를 따르고 `result.json`을 써요.
+5. **결과**: 새로 뜬 서버가 `result.json`을 감사 기록으로 옮기고, `GET /api/admin/update`의 `last`로 보여 줘요.
+
+**보안**
+
+* 도우미는 자기 바이너리에 든 공개키로만 검증해요. 관리자 계정을 빼앗겨도 설치할 수 있는 건 정식 서명된 릴리스뿐이에요.
+* 원격 경로는 다운그레이드를 하지 않아요. 알려진 취약 버전으로 되돌리는 공격을 막으려는 것이고, 다운그레이드는 CLI(14.4)로만 해요.
+* 한 번에 하나만 돌아요(`conflict`). 올렸지만 적용하지 않은 패키지는 24시간 뒤 지워요.
+
+**콘솔 명령과 REST**
+
+| 명령 | REST | 하는 일 |
+|---|---|---|
+| `update.status` | `GET /api/admin/update` (`system:read`) | `{ current, remote, helper, installKind, service, staged, scheduled, applying, last, latest }` |
+| (올리기) | `PUT /api/admin/update/packages/{file}` | 흐름 1~2. 201 |
+| `update.apply` | `POST /api/admin/update/apply` | `{ version, at?, password }`. 흐름 3 |
+| `update.cancel` | `DELETE /api/admin/update/apply` | 예약을 취소하고 올라온 패키지를 지워요(감사 `update.cancel`). 이미 적용 중이면 `conflict` |
+
+`update.apply`와 `update.cancel`은 비밀번호로 로그인한 콘솔 연결에서만 돼요. 토큰으로 붙은 연결은 `forbidden`이에요.
+
+### 14.6 코드 위치
+
+* `src/update/`: 서명 확인과 공개키(`mod.rs`), 업데이트 패키지 열기·만들기(`package.rs`), 릴리스 받기(`source.rs`),
+  요청·예약·결과 파일(`remote.rs`). OS를 모르는 부분이에요.
+* `src/host/update.rs`: 설치 방식 알아내기, 바이너리 교체, `dpkg`·`rpm`·`msiexec` 호출, 서비스 멈추기·시작, DB 백업, 도우미 깨우기.
+  OS별 코드는 `#[cfg]`로 `host/` 안에만 둬요.
+* `src/ops/update.rs`: 콘솔 명령과 REST(`src/update_api.rs`)가 함께 쓰는 검증, 예약, 감사 기록, 백그라운드 루프.
+* `goatgan-update.path`·`.service`는 `systemd.rs`가 만들고, 패키지 파일(`packaging/linux/`)과 같은지는 `tests/packaging.rs`가 확인해요(8.5).
+* `packaging/update-package.sh`: release.yml이 업데이트 패키지를 만들 때 써요.
+
+### 14.7 시험
+
+* 단위 시험(`src/update/`): `SHA256SUMS` 읽기, 서명 확인, 버전 비교, 설치 방식별 파일 고르기.
+* `tests/update.rs`: 맞는 패키지는 열리고, 다른 키로 서명한 것·다른 OS·서명 뒤 바뀐 파일은 거절해요. 검증 뒤 staged 파일을 바꾸면
+  다시 열 때 거절해요. REST는 `update.remote`가 꺼져 있으면 503, 토큰은 403, 낮은 버전과 깨진 파일은 400이고 거절된 업로드가
+  이미 올라온 패키지를 지우지 않아요. Unix에서는 압축 파일 설치의 교체와 되돌리기, 버전이 맞지 않는 새 바이너리를 설치하지 않는 것을 확인해요.
+  시험은 디버그 빌드에서만 읽는 환경 변수 `GOATGAN_UPDATE_TEST_KEYS`로 시험용 공개키를 더해요.
+* 손으로 하는 시험: systemd 컨테이너에서 tar.gz·deb·rpm 설치본을, 관리자 권한 Windows에서 zip·msi 설치본을 원격 업데이트로 올리고 되돌려 봐요.

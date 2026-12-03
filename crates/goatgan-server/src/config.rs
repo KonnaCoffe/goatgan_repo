@@ -22,10 +22,17 @@ pub struct Config {
     pub repositories: Vec<RepoConfig>,
     pub maintenance: MaintenanceConfig,
     pub metrics: MetricsConfig,
+    /// The `/mcp` endpoint for agents.
+    pub mcp: McpConfig,
     /// Password rules and the first-administrator page.
     pub security: SecurityConfig,
     /// SMTP for password reset mail; without it only admins reset passwords.
     pub email: Option<EmailConfig>,
+    /// Self-update (docs/architecture.md, 14).
+    pub update: UpdateConfig,
+    /// The file this was read from, if any.
+    #[serde(skip)]
+    pub path: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -42,8 +49,11 @@ impl Default for Config {
             repositories: Vec::new(),
             maintenance: MaintenanceConfig::default(),
             metrics: MetricsConfig::default(),
+            mcp: McpConfig::default(),
             security: SecurityConfig::default(),
             email: None,
+            update: UpdateConfig::default(),
+            path: None,
         }
     }
 }
@@ -232,6 +242,36 @@ pub struct MetricsConfig {
     pub anonymous: bool,
 }
 
+/// `update` (docs/architecture.md, 14).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UpdateConfig {
+    /// Where `goatgan update` and the daily check find releases.
+    pub source: String,
+    /// Look for a new release once a day while online, and show it in the console.
+    pub check: bool,
+    /// Take update packages in the console (needs the update helper too).
+    pub remote: bool,
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self {
+            source: crate::update::source::DEFAULT_SOURCE.into(),
+            check: false,
+            remote: false,
+        }
+    }
+}
+
+/// `/mcp` (docs/architecture.md, 13).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct McpConfig {
+    /// Offer the tools that delete files (`libraries.delete`, `libraries.cleanup`).
+    pub destructive: bool,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FormatsConfig {
@@ -406,6 +446,7 @@ impl Config {
                     .map(Path::to_path_buf)
                     .unwrap_or_default();
                 cfg.resolve_relative(&base);
+                cfg.path = Some(std::path::absolute(p)?);
                 cfg
             }
             None => Config::default(),

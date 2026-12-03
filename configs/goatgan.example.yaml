@@ -51,6 +51,14 @@ i18n:
 #   password: "..."
 #   from: "Goatgan Repo <goatgan@example.com>"
 #   replyTo: ""
+# MCP endpoint /mcp for agents (docs/architecture.md 13). Bearer tokens only.
+# mcp:
+#   destructive: false          # true: also offer libraries.delete and libraries.cleanup
+# Self-update (docs/architecture.md 14): `goatgan update`, and uploads through the admin API.
+# update:
+#   source: https://github.com/KonnaCoffe/goatgan_repo/releases   # or an internal raw repository
+#   check: false                # look for a new release once a day (not when offline)
+#   remote: false               # let admins upload and apply update packages
 repositories:           # created on first start only if absent
   - { name: maven-central,   format: maven2, kind: proxy, anonymousRead: true, proxy: { url: "https://repo1.maven.org/maven2/" } }
     # cleanup: { unusedDays: 180, maxSize: 200G, every: 24h }   # proxies; hosted take keepSnapshots

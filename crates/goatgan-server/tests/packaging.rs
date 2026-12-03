@@ -49,6 +49,17 @@ fn linux_unit_matches_service_install() {
     check("packaging/linux/goatgan.service", &unit);
 }
 
+/// The update helper's units ship disabled; `remote: true` in the config and
+/// `systemctl enable --now goatgan-update.path` turn on console updates.
+#[test]
+fn linux_update_units_match_service_install() {
+    let (path, service) = systemd::packaged_update_unit_files();
+    assert!(path.contains("PathChanged=/var/lib/goatgan/update/request.json"));
+    assert!(service.contains("--config /etc/goatgan/goatgan.yaml"));
+    check("packaging/linux/goatgan-update.path", &path);
+    check("packaging/linux/goatgan-update.service", &service);
+}
+
 /// The MSI's config uses a relative data directory, which resolves next to the
 /// config file: `%ProgramData%\Goatgan Repo\data`, the same place `service install` uses.
 #[test]
