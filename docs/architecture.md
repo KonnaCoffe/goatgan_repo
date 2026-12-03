@@ -1258,7 +1258,8 @@ WantedBy=multi-user.target
 | Debian/Ubuntu | `.deb` | `cargo-deb` | 바이너리, unit 파일, `goatgan` 사용자 생성, 기본 설정 설치. 설치 시 활성화·시작, 업그레이드 시 재시작 |
 | RHEL/Rocky | `.rpm` | `cargo-generate-rpm` | 위와 같음 |
 | Windows | `.msi` | `cargo-wix` (WiX v3) | Program Files 설치, 서비스 등록·시작, 제거 시 서비스 해제(설정·데이터는 유지) |
-| 공통 | `tar.gz` / `zip` | CI | 바이너리만 포함. `goatgan service install`로 수동 등록 |
+| 공통 | `tar.gz` / `zip` | CI | 바이너리와 예시 설정. Linux·Windows는 `goatgan service install`로 직접 등록 |
+| macOS | `tar.gz` | CI | Apple silicon·Intel 유니버설 바이너리. 서비스 등록 없이 터미널에서 직접 실행해요. 서명하지 않아요 |
 
 설정은 `crates/goatgan-server/Cargo.toml`의 `[package.metadata.deb]`, `[package.metadata.generate-rpm]`과
 `crates/goatgan-server/wix/main.wxs`에 있고, 패키지에 들어가는 파일은 `packaging/` 아래에 있어요.
@@ -1338,6 +1339,22 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
   unit을 바꾸려면 `systemctl edit goatgan`(drop-in)을 써요.
 * **glibc**: 바이너리는 빌드한 시스템의 glibc 버전을 요구해요. Debian trixie(glibc 2.41)에서 빌드한 rpm은
   Rocky 10에는 설치되지만 Rocky 9(glibc 2.34)에서는 의존성 오류가 나요. 지원할 가장 오래된 배포판에서 빌드해요.
+  릴리스 빌드는 `cargo zigbuild`로 glibc 2.28을 대상으로 해요.
+
+**릴리스 빌드** (`.github/workflows/release.yml`)
+
+| 시작 | 하는 일 |
+|---|---|
+| `vX.Y.Z` 태그 푸시 | 태그와 `Cargo.toml` 버전이 같은지 확인하고 모든 파일을 빌드해 그 태그의 릴리스에 올려요. 릴리스가 없으면 만들어요 |
+| Actions에서 "Run workflow"(태그 입력) | 그 태그의 소스로 다시 빌드해 기존 릴리스의 같은 이름 파일을 바꿔요 |
+| 패키징 파일을 고친 PR | 모두 빌드만 하고 올리지 않아요 |
+
+| 작업 | 러너 | 결과 |
+|---|---|---|
+| linux | ubuntu-latest | glibc 2.28 대상 바이너리, `.deb`, `.rpm`, `tar.gz`. Rocky Linux 8과 Debian 10 컨테이너에서 `--version`을 실행해 봐요 |
+| windows | windows-latest | WiX 3.14.1 바이너리 zip으로 `.msi`, 그리고 `zip` |
+| macos | macos-latest | `aarch64`·`x86_64` 빌드를 `lipo`로 합친 유니버설 바이너리 `tar.gz` |
+| publish | ubuntu-latest | `SHA256SUMS`를 만들고 `gh release upload --clobber`로 올려요 |
 
 **Windows MSI 동작**
 
