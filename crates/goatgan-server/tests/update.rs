@@ -317,7 +317,6 @@ async fn archive_install_is_replaced_and_rolled_back() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     std::fs::create_dir_all(&data).unwrap();
-    std::fs::write(data.join("goatgan.db"), b"old database").unwrap();
     let bin_dir = dir.path().join("bin");
     std::fs::create_dir_all(&bin_dir).unwrap();
     let exe = bin_dir.join("goatgan");
@@ -333,12 +332,15 @@ async fn archive_install_is_replaced_and_rolled_back() {
 
     let yaml = format!("data: {{ dir: '{}' }}\n", data.display());
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
+    let db = cfg.open_database().await.unwrap();
+    db.close().await;
+    let old_db = std::fs::read(data.join("goatgan.db")).unwrap();
     let target = Target {
         exe: exe.clone(),
         kind: update::InstallKind::Archive,
         service: false,
     };
-    let o = apply(&cfg, &target, &pkg, "cli").await.unwrap();
+    let o = apply(&cfg, &target, &pkg, "cli", false).await.unwrap();
     assert!(o.ok, "{o:?}");
     assert_eq!(std::fs::read_to_string(&exe).unwrap(), new_bin);
     assert!(bin_dir.join("goatgan.old").exists());
@@ -347,16 +349,13 @@ async fn archive_install_is_replaced_and_rolled_back() {
     let b = rollback(&cfg, &target).await.unwrap();
     assert_eq!(b.to, "99.0.0");
     assert!(std::fs::read_to_string(&exe).unwrap().contains("0.0.1"));
-    assert_eq!(
-        std::fs::read(data.join("goatgan.db")).unwrap(),
-        b"old database"
-    );
+    assert_eq!(std::fs::read(data.join("goatgan.db")).unwrap(), old_db);
 
     // A binary that does not report the package's version is never installed.
     let (name, bytes) = release_archive("99.0.1", b"#!/bin/sh\necho goatgan 1.0.0\n");
     let bad = dir.path().join("bad.update");
     write_package(&bad, &manifest("99.0.1"), &[(&name, &bytes)], &key());
     let pkg = package::open(&bad, &dir.path().join("pkg2"), &keys).unwrap();
-    assert!(apply(&cfg, &target, &pkg, "cli").await.is_err());
+    assert!(apply(&cfg, &target, &pkg, "cli", false).await.is_err());
     assert!(std::fs::read_to_string(&exe).unwrap().contains("0.0.1"));
 }
