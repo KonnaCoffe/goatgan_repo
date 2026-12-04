@@ -46,7 +46,7 @@
 | **망분리 번들** | 끊긴 망 사이에서 저장소 내용을 내보내고 가져와요 |
 | **인증** | Basic(비밀번호 또는 토큰), Bearer 토큰, 역할과 스코프 토큰, `npm login`, `docker login` |
 | **HTTPS** | 내장 TLS(`server.tls`). 인증서 파일을 갱신하면 다시 시작하지 않아도 반영돼요. 리버스 프록시 뒤에 둘 수도 있어요 |
-| **저장** | SQLite + sha256 주소 블롭(중복 제거), 로컬 디스크 또는 S3 호환, fsync 선택 |
+| **저장** | SQLite + sha256 주소 블롭(중복 제거), 로컬 디스크 또는 S3 호환, fsync 선택. 이름 붙은 storage를 여러 개 두고 저장소마다 골라요(`storages`) |
 | **둘러보기** | 읽기 전용 `/browse/` 화면(프로젝트·버전·파일), 버전 배지, Markdown 저장소 소개 |
 | **운영** | 실시간 요청을 보는 관리 콘솔, 감사 기록, 정리 정책, 블롭 GC, Prometheus `/metrics`와 OpenTelemetry(`telemetry.otlp`), OpenAPI와 선택해서 켜는 보기 화면(`api.docs`) |
 | **에이전트** | 같은 포트의 MCP 엔드포인트 `/mcp`: 읽기 도구, 일괄 반입, 미리 받기, 확인을 거치는 일괄 삭제. 모두 토큰 스코프 안에서 |
@@ -185,7 +185,7 @@ cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo
 
 ## 로드맵
 
-다음은 저장소별 storage와 외부 DB(PostgreSQL, SQL Server, MySQL, MariaDB)예요. [docs/architecture.md](docs/architecture.md) 12장에 있어요.
+다음은 외부 DB(PostgreSQL, SQL Server, MySQL, MariaDB)예요. [docs/architecture.md](docs/architecture.md) 12장에 있어요.
 
 ## 기여하기
 

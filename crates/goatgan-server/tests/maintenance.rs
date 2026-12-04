@@ -543,7 +543,7 @@ async fn gc_reclaims_only_what_nothing_uses() {
     std::fs::write(s.blob_file(&young), b"young").unwrap();
     // A row nothing refers to (a crash between dropping the asset and the blob).
     let dead = sha(b"dead");
-    sqlx::query("INSERT INTO blobs(sha256, size, created_at, ref_count) VALUES (?, 4, 0, 1)")
+    sqlx::query("INSERT INTO blobs(storage, sha256, size, created_at, ref_count) VALUES ('default', ?, 4, 0, 1)")
         .bind(&dead)
         .execute(&s.db)
         .await
@@ -770,8 +770,8 @@ async fn metrics_need_an_admin_and_describe_the_server() {
     has(r#"goatgan_repository_files{repo="central"} 1"#);
     has(r#"goatgan_repository_bytes{repo="central"} 1000"#);
     has(r#"goatgan_repository_files{repo="files"} 1"#);
-    has("goatgan_blobs 2");
-    has("goatgan_blob_bytes 1005");
+    has(r#"goatgan_blobs{storage="default"} 2"#);
+    has(r#"goatgan_blob_bytes{storage="default"} 1005"#);
     has(r#"goatgan_network_mode{mode="online"} 1"#);
     has(r#"goatgan_network_mode{mode="auto"} 0"#);
     has("goatgan_network_offline 0");
@@ -879,7 +879,14 @@ async fn gc_works_the_same_on_s3_storage() {
         http.clone(),
         events.clone(),
     ));
-    let svc = Arc::new(Service::new(db, blobs.clone(), spool, net, events, http));
+    let svc = Arc::new(Service::new(
+        db,
+        goatgan_server::service::Stores::single(blobs.clone()),
+        spool,
+        net,
+        events,
+        http,
+    ));
     svc.set_formats(goatgan_server::load_formats(&cfg).unwrap());
     let r = goatgan_server::ops::repos::create(
         &svc,

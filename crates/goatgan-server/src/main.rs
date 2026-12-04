@@ -280,8 +280,11 @@ async fn seed(
         let mut lines = String::new();
         for i in report.items.iter_mut() {
             if let Some(t) = i.token.take() {
-                lines.push_str(&format!("{}={t}
-", token_variable(&i.name)));
+                lines.push_str(&format!(
+                    "{}={t}
+",
+                    token_variable(&i.name)
+                ));
             }
         }
         host::write_private(&out, &lines)?;
@@ -625,11 +628,9 @@ async fn bundle(cmd: BundleCommand, cfg: Config) -> anyhow::Result<()> {
                 out.display()
             );
             let rt = tokio::runtime::Handle::current();
-            let svc2 = svc.clone();
-            let r =
-                tokio::task::spawn_blocking(move || export::write(&rt, &svc2, &plan, &out, &meter))
-                    .await??
-                    .expect("not cancelled");
+            let r = tokio::task::spawn_blocking(move || export::write(&rt, &plan, &out, &meter))
+                .await??
+                .expect("not cancelled");
             serde_json::to_value(&r)?
         }
         BundleCommand::Import {

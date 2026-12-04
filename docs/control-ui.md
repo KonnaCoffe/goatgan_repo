@@ -235,7 +235,7 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 |---|---|---|---|
 | `service` | 상태, 최신값만 의미 | `{ state, startedAt, inflight, endpoint }` (`running`/`draining`, `endpoint`는 `GET /api/admin/server/endpoint`와 같은 모양) | 같은 모양 |
 | `network` | 상태 | `network::Status` 그대로 (`mode`, `offline`, `lastProbe`, `lastError`) | 같은 모양 |
-| `repos` | 상태 | `[{ name, format, kind, createdAt, active, settings, stats, cache }]` | `{ op: "stats", items: [{ name, stats, cache }], total }` 2초마다(`total`은 요청마다 한 번 센 합계), `{ op: "upsert", repo }`(만들기, 바꾸기, 비활성화와 활성화, 파일 삭제, 네거티브 캐시 비우기, 반입이 끝날 때), `{ op: "delete", name }` |
+| `repos` | 상태 | `[{ name, format, kind, storage?, createdAt, active, settings, stats, cache }]` (`storage`는 group에 없음) | `{ op: "stats", items: [{ name, stats, cache }], total }` 2초마다(`total`은 요청마다 한 번 센 합계), `{ op: "upsert", repo }`(만들기, 바꾸기, 비활성화와 활성화, 파일 삭제, 네거티브 캐시 비우기, 반입이 끝날 때), `{ op: "delete", name }` |
 | `requests` | 흐름, 손실 허용 | `{ recent: [...최근 200개], total }` | `{ at, repo, via?, method, path, outcome, status, ms, bytes }` 또는 `{ dropped: n }` |
 | `jobs` | 상태 | `[{ id, name, repo, detail, state, done, total, by, startedAt, finishedAt?, result?, error? }]` (끝난 작업 포함 최근 100개) | 같은 모양 하나 |
 | `users` | 상태 | `[{ username, role, createdAt, displayName, email, perms: [{ repo, perm }] }]` (`displayName`, `email`은 없으면 `""`) | `{ op: "upsert", user }`, `{ op: "delete", username }` |
@@ -273,7 +273,7 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | `server.setEndpoint` | `{ listen?, baseUrl? }` | `endpoint::Current` | 듣는 주소와 서버 주소를 바꿔요([architecture.md](architecture.md) 8.2). `null`이나 설정 파일과 같은 값은 설정 파일 값으로 되돌려요. 새 `listen`을 열지 못하면 `bad_request`이고 아무것도 바뀌지 않아요. 성공하면 `service` 주제로 새 `endpoint`를 보내요. REST `PUT /api/admin/server/endpoint`와 같은 코드 경로 |
 | `server.firewall` | `{}` | `firewall::Status` | `{ firewall, scope, port, allowed, canChange, note }`. OS 방화벽이 다른 PC의 접속을 허용하는지 확인해요(8.2 "방화벽"). REST `GET /api/admin/server/firewall` |
 | `server.setFirewall` | `{ allow }` | `firewall::Status` | 규칙을 더하거나 지워요. 권한이 없거나 다룰 방화벽이 없으면 `bad_request`. REST `PUT /api/admin/server/firewall` |
-| `repo.create` | `{ name, format, kind, settings }` | `{ name }` | 이름 규칙, 중복(`conflict`), proxy 주소, group 멤버 형식, 룰 덮어쓰기를 확인해요 |
+| `repo.create` | `{ name, format, kind, storage?, settings }` | `{ name }` | 이름 규칙, 중복(`conflict`), storage(설정에 있는 이름, group은 받지 않음, 없으면 `default`), proxy 주소, group 멤버 형식, 룰 덮어쓰기를 확인해요 |
 | `repo.update` | `{ name, settings, clearSecret? }` | `{}` | 이름, 형식, 종류는 바꿀 수 없어요. 원격 비밀번호를 비워 보내면 기존 값을 유지해요. 공개 범위는 `settings.visibility`(`public`, `hidden`, `private`)나 `anonymousRead`로 보내요. 둘이 어긋나면 `bad_request`. 비활성 상태는 바꾸지 않아요 |
 | `repo.setActive` | `{ name, active }` | `{}` | 저장소를 비활성화하거나 다시 켜요. 비활성 저장소는 모든 요청을 거절하고 group에서도 읽지 않아요. 이미 그 상태면 아무 일도 안 해요. 없으면 `not_found` |
 | `repo.delete` | `{ name }` | `{}` | group이 멤버로 쓰고 있으면 `conflict`예요 |
@@ -304,7 +304,7 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | `update.apply` | `{ version, at?, password }` | `update.status`와 같아요 | 올라온 패키지를 지금 또는 `at`(Unix 초)에 적용해요. 비밀번호로 로그인한 콘솔만 되고(토큰 연결은 `forbidden`), 자기 비밀번호를 다시 넣어요. `update.remote`가 꺼졌거나 도우미가 없으면 `unavailable`, 실행 중인 작업이 있거나 이미 적용 중이면 `conflict`, 올라온 버전과 다르면 `not_found` |
 | `update.cancel` | `{}` | `update.status`와 같아요 | 예약을 취소하고 올라온 패키지를 지워요. 이미 적용 중이면 `conflict` |
 | `gc.run` | `{ dryRun? }` | `{ jobId }` | 블롭 GC([architecture.md](architecture.md) 10.3). `dryRun`이면 세기만 해요. 이미 돌고 있으면 `conflict` |
-| `blobs.verify` | `{}` | `{ jobId }` | 모든 블롭을 다시 읽어 sha256 주소와 맞춰 봐요([architecture.md](architecture.md) 3.5). 결과는 `{ scanned, bytes, corrupt, missing, bad }`, 고치거나 지우지 않아요. REST는 `POST /api/admin/blobs/verify`, 감사 기록 `blobs.verify`(대상 없음). 이미 돌고 있으면 `conflict` |
+| `blobs.verify` | `{}` | `{ jobId }` | 모든 블롭을 다시 읽어 sha256 주소와 맞춰 봐요([architecture.md](architecture.md) 3.5). 결과는 `{ scanned, bytes, corrupt, missing, bad }`(`bad[].storage`는 블롭이 있는 storage), 고치거나 지우지 않아요. REST는 `POST /api/admin/blobs/verify`, 감사 기록 `blobs.verify`(대상 없음). 이미 돌고 있으면 `conflict` |
 | `rules.reload` | `{}` | `{ formats, custom, repos, enabled }` | `formats.extraDir`의 사용자 룰셋을 다시 읽고 저장소마다 룰과 `ruleOverrides`를 다시 적용해요. [architecture.md](architecture.md) 8.3의 SIGHUP, REST `POST /api/admin/rules/reload`와 같은 동작이에요. 룰셋이 틀렸거나 덮어쓰기가 맞지 않으면 `bad_request`, 쓰고 있는 룰셋이 없어졌으면 `conflict`이고 이때는 아무것도 바뀌지 않아요. `custom`은 사용자 룰셋 이름, `enabled`는 다시 살아난 저장소예요 |
 
 파일 본문은 WebSocket으로 보내지 않아요. 큰 파일이 연결 하나를 막으면 실시간 이벤트가 밀리기 때문이에요.

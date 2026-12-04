@@ -726,7 +726,7 @@ async fn get_blob(
     };
     let len = end - start + 1;
     note.bytes = len;
-    let body = match range::slice(ctx, served, start, len).await {
+    let body = match range::slice(served, start, len).await {
         Ok(b) => b,
         Err(e) => return internal(e),
     };

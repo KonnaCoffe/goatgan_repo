@@ -282,7 +282,7 @@ impl Service {
                         .await?
                     {
                         Some(orphan) => {
-                            self.drop_blob(orphan).await;
+                            self.drop_blob(r, orphan).await;
                             true
                         }
                         None => false,

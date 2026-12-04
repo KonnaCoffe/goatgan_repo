@@ -49,7 +49,7 @@ air gap as bundles, and keep building from what you have.
 | **Air-gap bundles** | Export and import repository content between disconnected networks |
 | **Auth** | Basic (password or token) and Bearer tokens, roles and scoped tokens, `npm login`, `docker login` |
 | **HTTPS** | Built-in TLS (`server.tls`) that picks up renewed certificate files without a restart, or a reverse proxy in front |
-| **Storage** | SQLite + sha256-addressed blobs with deduplication, local disk or S3-compatible, optional fsync |
+| **Storage** | SQLite + sha256-addressed blobs with deduplication, local disk or S3-compatible, optional fsync; several named storages, chosen per repository (`storages`) |
 | **Browse** | Read-only `/browse/` pages for projects, versions and files, version badges, Markdown repository pages |
 | **Operations** | Admin console with live requests, audit log, cleanup policies, blob GC, Prometheus `/metrics` and OpenTelemetry (`telemetry.otlp`), OpenAPI with an optional reference page (`api.docs`) |
 | **Agents** | MCP endpoint `/mcp` on the same port: read tools, bulk import, prefetch and confirmed bulk delete, all under token scopes |
@@ -189,8 +189,7 @@ cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo
 
 ## Roadmap
 
-Next up: per-repository storage and external databases (PostgreSQL, SQL Server,
-MySQL, MariaDB). See chapter 12 of [docs/architecture.md](docs/architecture.md).
+Next up: external databases (PostgreSQL, SQL Server, MySQL, MariaDB). See chapter 12 of [docs/architecture.md](docs/architecture.md).
 
 ## Contributing
 

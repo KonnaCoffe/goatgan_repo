@@ -65,7 +65,7 @@ pub(crate) fn settings(r: &Repo) -> Value {
 }
 
 pub(crate) async fn repo_view(svc: &Service, r: &Repo) -> anyhow::Result<Value> {
-    Ok(json!({
+    let mut v = json!({
         "name": r.name,
         "format": r.format.name(),
         "kind": r.kind,
@@ -74,7 +74,12 @@ pub(crate) async fn repo_view(svc: &Service, r: &Repo) -> anyhow::Result<Value> 
         "settings": settings(r),
         "stats": svc.events.stats(&r.name),
         "cache": cache(svc, r).await?,
-    }))
+    });
+    // A group stores nothing itself.
+    if r.kind != RepoKind::Group {
+        v["storage"] = json!(r.storage);
+    }
+    Ok(v)
 }
 
 async fn cache(svc: &Service, r: &Repo) -> anyhow::Result<Value> {

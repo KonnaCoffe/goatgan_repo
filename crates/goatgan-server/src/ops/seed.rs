@@ -112,7 +112,13 @@ impl Report {
         self.items.iter().filter(|i| i.outcome == "failed").count()
     }
 
-    fn push(&mut self, kind: &'static str, name: impl Into<String>, outcome: &'static str, reason: impl Into<String>) {
+    fn push(
+        &mut self,
+        kind: &'static str,
+        name: impl Into<String>,
+        outcome: &'static str,
+        reason: impl Into<String>,
+    ) {
         self.items.push(Item {
             kind,
             name: name.into(),
@@ -156,7 +162,19 @@ pub async fn check(svc: &Service, seed: Seed, source: Source) -> Result<Plan, Ve
             p(format!("repository {:?}: invalid name", r.name));
         }
         if svc.format(&r.format).is_none() {
-            p(format!("repository {}: unknown format {:?}", r.name, r.format));
+            p(format!(
+                "repository {}: unknown format {:?}",
+                r.name, r.format
+            ));
+        }
+        match (&r.storage, r.kind) {
+            (Some(_), RepoKind::Group) => {
+                p(format!("repository {}: a group takes no storage", r.name))
+            }
+            (Some(st), _) if !svc.stores.contains(st) => {
+                p(format!("repository {}: no storage {st:?}", r.name))
+            }
+            _ => {}
         }
         if file_repos.insert(&r.name, &r.format).is_some() {
             p(format!("repository {}: listed twice", r.name));
@@ -167,7 +185,10 @@ pub async fn check(svc: &Service, seed: Seed, source: Source) -> Result<Plan, Ve
         if r.kind == RepoKind::Group && svc.repo(&r.name).is_none() {
             for m in r.settings.group.iter().flat_map(|g| &g.members) {
                 if !exists_repo(m) {
-                    p(format!("repository {}: member {m:?} does not exist", r.name));
+                    p(format!(
+                        "repository {}: member {m:?} does not exist",
+                        r.name
+                    ));
                 }
             }
         }
@@ -212,7 +233,9 @@ pub async fn check(svc: &Service, seed: Seed, source: Source) -> Result<Plan, Ve
                 p(format!("{who}: permission on {repo:?}: no such repository"));
             }
             if Access::parse(perm).is_none() {
-                p(format!("{who}: permission on {repo}: must be read, write or admin"));
+                p(format!(
+                    "{who}: permission on {repo}: must be read, write or admin"
+                ));
             }
         }
     }
@@ -265,23 +288,25 @@ fn read_secret(s: &Secret, source: Source) -> Result<String, String> {
     if given.iter().filter(|g| **g).count() != 1 {
         return Err("give exactly one of env, file and value".into());
     }
-    let v = match (source, s) {
-        (Source::Rest, Secret { value: Some(v), .. }) => v.clone(),
-        (Source::Rest, _) => return Err("a seed sent over REST gives the value".into()),
-        (_, Secret { value: Some(_), .. }) => {
-            return Err("name an environment variable (env) or a file (file) instead of writing the value".into())
-        }
-        (_, Secret { env: Some(k), .. }) => {
-            std::env::var(k).map_err(|_| format!("environment variable {k} is not set"))?
-        }
-        (_, Secret { file: Some(f), .. }) => std::fs::read_to_string(f)
-            .map_err(|e| format!("{}: {e}", f.display()))?
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_string(),
-        _ => unreachable!("one of the three is given"),
-    };
+    let v =
+        match (source, s) {
+            (Source::Rest, Secret { value: Some(v), .. }) => v.clone(),
+            (Source::Rest, _) => return Err("a seed sent over REST gives the value".into()),
+            (_, Secret { value: Some(_), .. }) => return Err(
+                "name an environment variable (env) or a file (file) instead of writing the value"
+                    .into(),
+            ),
+            (_, Secret { env: Some(k), .. }) => {
+                std::env::var(k).map_err(|_| format!("environment variable {k} is not set"))?
+            }
+            (_, Secret { file: Some(f), .. }) => std::fs::read_to_string(f)
+                .map_err(|e| format!("{}: {e}", f.display()))?
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+            _ => unreachable!("one of the three is given"),
+        };
     if v.is_empty() {
         return Err("empty".into());
     }
@@ -293,16 +318,31 @@ pub fn preview(plan: &Plan) -> Report {
     let mut r = Report::default();
     let o = |exists: bool| if exists { "skipped" } else { "wouldCreate" };
     for (rc, e) in plan.seed.repositories.iter().zip(&plan.repo_exists) {
-        r.push("repository", &rc.name, o(*e), if *e { "exists" } else { "" });
+        r.push(
+            "repository",
+            &rc.name,
+            o(*e),
+            if *e { "exists" } else { "" },
+        );
     }
     for (u, e) in plan.seed.users.iter().zip(&plan.user_exists) {
         r.push("user", u.name.trim(), o(*e), if *e { "exists" } else { "" });
         for repo in sorted_keys(&u.permissions) {
-            r.push("permission", format!("{} / {repo}", u.name.trim()), o(*e), if *e { "the user exists" } else { "" });
+            r.push(
+                "permission",
+                format!("{} / {repo}", u.name.trim()),
+                o(*e),
+                if *e { "the user exists" } else { "" },
+            );
         }
     }
     for (t, e) in plan.seed.tokens.iter().zip(&plan.token_exists) {
-        r.push("token", format!("{} / {}", t.user, t.name.trim()), o(*e), if *e { "exists" } else { "" });
+        r.push(
+            "token",
+            format!("{} / {}", t.user, t.name.trim()),
+            o(*e),
+            if *e { "exists" } else { "" },
+        );
     }
     r
 }
@@ -341,7 +381,12 @@ pub async fn apply(svc: &Service, plan: Plan, by: &Principal) -> Report {
             .find(|m| failed_repos.contains(*m))
             .cloned();
         if let Some(m) = missing {
-            r.push("repository", &rc.name, "skipped", format!("member {m} failed"));
+            r.push(
+                "repository",
+                &rc.name,
+                "skipped",
+                format!("member {m} failed"),
+            );
             failed_repos.insert(rc.name);
             continue;
         }
@@ -350,6 +395,7 @@ pub async fn apply(svc: &Service, plan: Plan, by: &Principal) -> Report {
             name: rc.name,
             format: rc.format,
             kind: rc.kind,
+            storage: rc.storage,
             settings: rc.settings,
         };
         match repos::create(svc, &by.username, n).await {
@@ -371,7 +417,12 @@ pub async fn apply(svc: &Service, plan: Plan, by: &Principal) -> Report {
         if exists {
             r.push("user", &name, "skipped", "exists");
             for (repo, _) in grants {
-                r.push("permission", format!("{name} / {repo}"), "skipped", "the user exists");
+                r.push(
+                    "permission",
+                    format!("{name} / {repo}"),
+                    "skipped",
+                    "the user exists",
+                );
             }
             continue;
         }
@@ -391,7 +442,12 @@ pub async fn apply(svc: &Service, plan: Plan, by: &Principal) -> Report {
             r.push("user", &name, "failed", e.message);
             failed_users.insert(name.clone());
             for (repo, _) in grants {
-                r.push("permission", format!("{name} / {repo}"), "skipped", "the user failed");
+                r.push(
+                    "permission",
+                    format!("{name} / {repo}"),
+                    "skipped",
+                    "the user failed",
+                );
             }
             continue;
         }
@@ -399,7 +455,12 @@ pub async fn apply(svc: &Service, plan: Plan, by: &Principal) -> Report {
         for (repo, perm) in grants {
             let what = format!("{name} / {repo}");
             if failed_repos.contains(&repo) {
-                r.push("permission", what, "skipped", format!("repository {repo} failed"));
+                r.push(
+                    "permission",
+                    what,
+                    "skipped",
+                    format!("repository {repo} failed"),
+                );
                 continue;
             }
             match users::set_perm(svc, by, &name, &repo, &perm).await {
@@ -461,7 +522,10 @@ pub async fn run(
 ) -> OpResult<Report> {
     let plan = check(svc, seed, source).await.map_err(|ps| OpError {
         code: super::Code::BadRequest,
-        message: format!("the seed has problems; nothing was made:\n- {}", ps.join("\n- ")),
+        message: format!(
+            "the seed has problems; nothing was made:\n- {}",
+            ps.join("\n- ")
+        ),
     })?;
     if dry_run {
         return Ok(preview(&plan));

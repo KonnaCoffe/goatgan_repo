@@ -19,6 +19,7 @@ pub async fn set_active(svc: &Service, who: &str, name: &str, active: bool) -> O
         old.id,
         old.name.clone(),
         old.kind,
+        old.storage.clone(),
         old.format.clone(),
         old.settings.clone(),
         old.created_at,

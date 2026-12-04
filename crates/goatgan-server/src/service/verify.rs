@@ -33,6 +33,8 @@ pub struct VerifyReport {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BadBlob {
+    /// The storage that holds it.
+    pub storage: String,
     pub sha256: String,
     /// What the content hashes to now; `None` = the content is missing.
     pub actual: Option<String>,
@@ -41,20 +43,41 @@ pub struct BadBlob {
 }
 
 impl Service {
+    /// Reads every known blob of every storage and checks it hashes to its id.
     pub async fn verify_blobs(&self, h: Option<&Handle>) -> anyhow::Result<VerifyReport> {
         let mut rep = VerifyReport::default();
-        let (estimate, _) = self.db.blob_totals().await?;
-        let total = estimate.max(0) as u64;
+        let mut total = 0;
+        for name in self.stores.names() {
+            total += self.db.blob_totals(name).await?.0.max(0) as u64;
+        }
+        for (name, store) in self.stores.iter() {
+            self.verify_storage(name, store.as_ref(), total, h, &mut rep)
+                .await?;
+            if rep.cancelled {
+                break;
+            }
+        }
+        Ok(rep)
+    }
+
+    async fn verify_storage(
+        &self,
+        name: &str,
+        store: &dyn goatgan_storage::BlobStore,
+        total: u64,
+        h: Option<&Handle>,
+        rep: &mut VerifyReport,
+    ) -> anyhow::Result<()> {
         let mut after: Option<String> = None;
         loop {
-            let ids = self.db.blob_ids(after.as_deref(), None, PAGE).await?;
+            let ids = self.db.blob_ids(name, after.as_deref(), None, PAGE).await?;
             for id in &ids {
                 if h.is_some_and(Handle::cancelled) {
                     rep.cancelled = true;
-                    return Ok(rep);
+                    return Ok(());
                 }
                 rep.scanned += 1;
-                let actual = match self.blobs.open(id).await {
+                let actual = match store.open(id).await {
                     Ok(mut r) => {
                         let (sha, n) = hash(&mut r).await?;
                         rep.bytes += n;
@@ -67,24 +90,25 @@ impl Service {
                     continue;
                 }
                 // Dropped by a delete or GC while we read: not damage.
-                if !self.db.blob_known(id).await? {
+                if !self.db.blob_known(name, id).await? {
                     continue;
                 }
                 match &actual {
                     Some(sha) => {
-                        tracing::error!(sha256 = %id, actual = %sha, "blob content does not match its address");
+                        tracing::error!(storage = name, sha256 = %id, actual = %sha, "blob content does not match its address");
                         rep.corrupt += 1;
                     }
                     None => {
-                        tracing::error!(sha256 = %id, "blob content missing from storage");
+                        tracing::error!(storage = name, sha256 = %id, "blob content missing from storage");
                         rep.missing += 1;
                     }
                 }
                 if rep.bad.len() < SAMPLE {
                     rep.bad.push(BadBlob {
+                        storage: name.to_string(),
                         sha256: id.clone(),
                         actual,
-                        assets: self.db.blob_assets(id, ASSETS).await?,
+                        assets: self.db.blob_assets(name, id, ASSETS).await?,
                     });
                 }
             }
@@ -92,7 +116,7 @@ impl Service {
                 h.progress(rep.scanned, total.max(rep.scanned));
             }
             if ids.len() < PAGE as usize {
-                return Ok(rep);
+                return Ok(());
             }
             after = ids.last().cloned();
         }

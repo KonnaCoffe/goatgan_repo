@@ -60,23 +60,41 @@ goatgan/
 
 ### 2.1 블롭 저장소
 
-서버는 `Arc<dyn BlobStore>`만 알아요. `storage.type`으로 구현을 골라요. 기본값은 `local`이라
-`type`을 적지 않으면 로컬 디스크(`data.dir/blobs`)를 써요.
+서버는 `BlobStore` trait만 알아요. `storages`에 이름 붙은 storage를 여러 개 두고, 저장소마다 하나를 골라요.
+`type`으로 구현을 고르고 기본값은 `local`이에요. `storages`를 적지 않으면 로컬 디스크(`data.dir/blobs`)의 `default` 하나예요.
 
 ```yaml
-storage:
-  type: s3              # local (기본, data.dir/blobs) | s3
-  fsync: batch          # local에서만 의미가 있어요
-  s3:
-    endpoint: "http://minio.internal:9000"   # 비우면 AWS S3
-    bucket: goatgan
-    region: us-east-1                        # 비우면 AWS_REGION, 그것도 없으면 us-east-1
-    prefix: blobs                            # 버킷 안 키 접두사
-    pathStyle: true                          # 생략하면 endpoint가 있을 때 true, AWS면 false
-    accessKeyId: goatgan                       # 비우면 AWS_ACCESS_KEY_ID
-    secretAccessKey: "..."                   # 비우면 AWS_SECRET_ACCESS_KEY
-    sessionToken: ""                         # 비우면 AWS_SESSION_TOKEN
+storages:
+  default:                                   # 꼭 있어야 하는 이름. storage를 고르지 않은 저장소가 써요
+    type: s3                                 # local (기본) | s3
+    s3:
+      endpoint: "http://minio.internal:9000"   # 비우면 AWS S3
+      bucket: goatgan
+      region: us-east-1                        # 비우면 AWS_REGION, 그것도 없으면 us-east-1
+      prefix: blobs                            # 버킷 안 키 접두사
+      pathStyle: true                          # 생략하면 endpoint가 있을 때 true, AWS면 false
+      accessKeyId: goatgan                     # 비우면 AWS_ACCESS_KEY_ID
+      secretAccessKey: "..."                   # 비우면 AWS_SECRET_ACCESS_KEY
+      sessionToken: ""                         # 비우면 AWS_SESSION_TOKEN
+  archive:
+    type: local
+    path: /mnt/archive/goatgan               # 생략하면 default는 data.dir/blobs, 다른 이름은 data.dir/storages/<이름>
+    fsync: batch                             # local에서만 의미가 있어요
+repositories:
+  - { name: releases, format: maven2, kind: hosted, storage: archive }
 ```
+
+* **저장소와 storage**: 저장소는 만들 때 storage를 하나 골라요(설정의 `storage:`, REST·콘솔 `repo.create`의 `storage`,
+  없으면 `default`). 그 뒤에는 바꿀 수 없어요. group은 파일이 없어서 storage를 받지 않고, 멤버마다 그 멤버의 storage에서 읽어요.
+  코드는 `Service::stores`(`src/service/stores.rs`)에서 `blobs_of(repo)`로 꺼내 써요.
+* **중복 제거는 storage 안에서**: `blobs` 행의 키가 `(storage, sha256)`이에요. 같은 내용이 두 storage에 있으면 행도 내용도
+  둘이에요. 참조 수는 그 storage를 쓰는 저장소의 자산만 세요. OCI cross-mount는 같은 storage 사이에서만 링크하고, 다르면
+  클라이언트가 내용을 올려요.
+* **시작할 때 검사**: `default`가 없거나, 두 storage가 같은 폴더(경로는 구성 요소로 비교)나 같은 버킷 접두사를 가리키거나
+  (서로의 블롭을 GC가 모르는 내용으로 보고 지워요), DB의 저장소가 설정에 없는 storage를 쓰면 서버가 뜨지 않아요.
+  storage 이름은 저장소 이름과 같은 규칙(영문자, 숫자, `.`, `_`, `-`)이에요.
+* storage를 옮기는 기능(복사 → 검증 → 전환)은 없어요. 아래 키 배치대로 내용을 복사하고 DB의 `repositories.storage`와 `blobs.storage`를
+  바꾸면 돼요.
 
 * **키 배치**: 두 구현 모두 `<ab>/<cd>/<sha256>`이에요. S3는 앞에 `prefix/`가 붙어요. 그래서 로컬에서 S3로
   옮길 때는 `data.dir/blobs/` 아래를 `tmp/`만 빼고 버킷의 `prefix/` 아래로 그대로 복사하면 돼요(DB는 그대로).
@@ -89,7 +107,7 @@ storage:
   읽기는 GET 응답을 스트림 그대로 `AsyncRead`로 넘겨서 메모리에 다 올리지 않아요.
 * **자격 증명**: 설정 값이 우선이고, 비어 있으면 `AWS_*` 환경 변수를 봐요. 둘 다 없으면 `object_store`가
   EC2 인스턴스 메타데이터(169.254.169.254)를 시도해요. 망분리 사이트에서는 키를 꼭 지정해요.
-  저장소 종류는 `GOATGAN_STORAGE_TYPE`(local | s3)으로도 바꿀 수 있어요.
+  `default`의 종류는 `GOATGAN_STORAGE_TYPE`(local | s3), fsync는 `GOATGAN_FSYNC`로도 바꿀 수 있어요.
 * **크레이트 선택**: `object_store` 0.14(Apache Arrow 프로젝트)의 `aws` 기능을 써요. 아래는 reqwest 0.13
   (rustls) + tokio만 쓰는 바이너리에 각 크레이트를 붙여 macOS arm64 release(strip)로 잰 값이에요.
 
@@ -102,7 +120,8 @@ storage:
   `object_store`는 Windows(`x86_64-pc-windows-gnu`)로도 그대로 빌드돼요. aws-lc-rs는 reqwest 때문에 이미
   빌드하고 있어서 새 툴체인 요구가 없어요. 멀티파트(`BufWriter`), 재시도, 서명을 직접 구현하지 않아도 되고,
   테스트에서는 같은 trait의 메모리 구현(`InMemory`)으로 저장 로직을 확인해요.
-* **테스트**: `goatgan-storage`의 단위 테스트는 메모리 구현으로 키 배치, 중복 제거, 멀티파트 경로를 확인해요.
+* **테스트**: `tests/storages.rs`가 storage 둘로 저장, 중복 제거, group 읽기, 저장소 삭제, GC, 검증, 시작 검사를 확인해요.
+  `goatgan-storage`의 단위 테스트는 메모리 구현으로 키 배치, 중복 제거, 멀티파트 경로를 확인해요.
   실제 서버 테스트(`goatgan-storage/tests/s3_live.rs`, `goatgan-server/tests/s3.rs`)는 `GOATGAN_TEST_S3_ENDPOINT`가
   있을 때만 돌아요(`GOATGAN_TEST_S3_ACCESS_KEY`, `GOATGAN_TEST_S3_SECRET_KEY`, 버킷은 `GOATGAN_TEST_S3_BUCKET`,
   기본 `goatgan-test`, 미리 만들어 둬요). 확인한 환경: podman으로 띄운 rustfs(MinIO 호환)에서 40 MiB 멀티파트 업로드,
@@ -333,8 +352,8 @@ Cargo는 sparse index 방식만 지원해요(`formats/cargo.yaml`, `goatgan-form
 일반 업로드, 폴더·zip 반입, 번들 가져오기가 모두 같은 `Service::store`를 지나서 똑같이 검사해요.
 
 **블롭 검증**(`blobs.verify`, 콘솔 명령과 `POST /api/admin/blobs/verify`, 코드는 `src/ops/cleanup.rs`, `src/service/verify.rs`)은
-DB가 아는 블롭을 sha256 순서로 모두 다시 읽어 주소와 맞춰 봐요. 포맷과 상관없이 모든 저장소의 블롭이 대상이에요.
-결과는 `{ scanned, bytes, corrupt, missing, bad: [{ sha256, actual, assets }], cancelled }`이고, `bad`에는 처음 20개를,
+DB가 아는 블롭을 storage마다 sha256 순서로 모두 다시 읽어 주소와 맞춰 봐요. 포맷과 상관없이 모든 저장소의 블롭이 대상이에요.
+결과는 `{ scanned, bytes, corrupt, missing, bad: [{ storage, sha256, actual, assets }], cancelled }`이고, `bad`에는 처음 20개를,
 `assets`에는 그 블롭을 쓰는 `저장소/경로`를 5개까지 적어요(`actual`이 `null`이면 내용이 없어진 것). 고치거나 지우지 않아요.
 읽는 사이 지워진 블롭(삭제, GC)은 세지 않아요. 한 번에 하나만 돌고(`conflict`), 감사 기록은 `blobs.verify`예요.
 테스트는 `tests/maven.rs`, `tests/console.rs`예요.
@@ -1063,9 +1082,9 @@ DB는 `data.dir`의 SQLite 파일 하나이고 sqlx로 열어요. 스키마는 `
 
 | 테이블 | 열 | 설명 |
 |---|---|---|
-| `repositories` | `id`, `name`(유일), `format`, `kind`(`hosted`·`proxy`·`group`), `config_json`, `active`(0·1, 기본 1), `created_at`, `updated_at` | 저장소 정의. `active`가 0이면 비활성(3장 "공개 범위와 비활성") |
+| `repositories` | `id`, `name`(유일), `format`, `kind`(`hosted`·`proxy`·`group`), `storage`(기본 `default`), `config_json`, `active`(0·1, 기본 1), `created_at`, `updated_at` | 저장소 정의. `storage`는 파일을 두는 storage(2.1). `active`가 0이면 비활성(3장 "공개 범위와 비활성") |
 | `assets` | `id`, `repo_id`, `path`, `blob_sha256`, `kind`, `content_type`, `size`, `origin`(`upload`·`proxy`·`import`), `cached_at`, `expires_at`, `upstream_etag`, `upstream_last_modified`, `last_accessed_at` | 저장소 안의 파일(`(repo_id, path)` 유일) → 블롭. 만료, 원격 ETag·Last-Modified, 마지막 접근 시각(10장) |
-| `blobs` | `sha256`(키), `size`, `created_at`, `ref_count` | 내용 주소 블롭과 참조 수(2.1, 10.3) |
+| `blobs` | `storage`, `sha256`(둘이 키), `size`, `created_at`, `ref_count` | storage별 내용 주소 블롭과 참조 수(2.1, 10.3) |
 | `negative_cache` | `repo_id`, `path`, `until` | proxy에서 없다고 확인한 경로를 기억해요 |
 
 **프로젝트 색인** (5장)
@@ -1108,18 +1127,21 @@ DB는 `data.dir`의 SQLite 파일 하나이고 sqlx로 열어요. 스키마는 `
 | `server_settings` | `key`(키), `value`, `updated_at`, `updated_by` | 콘솔에서 바꾼 `listen`, `baseUrl`(8.2). 있으면 설정 파일 값보다 앞서요. 없는 키는 설정 파일 값을 써요 |
 
 * 저장소·사용자를 지우면 딸린 행(`assets`, `negative_cache`, 프로젝트 색인, Cargo·OCI 정보, 토큰, 권한, 세션, 재설정 링크)은
-  외래 키(`ON DELETE CASCADE`)로 함께 지워져요. `assets`가 가리키는 `blobs` 행은 참조 수로 관리하고 GC가 지워요(10.3).
+  외래 키(`ON DELETE CASCADE`)로 함께 지워져요. `assets`가 가리키는 `blobs` 행은 외래 키 없이 참조 수로 관리하고(저장소의
+  storage와 `blob_sha256`으로 찾아요) GC가 지워요(10.3).
 * 색인: `assets(blob_sha256)`, `assets(repo_id, path)`, `project_versions(updated_at)`, `project_assets(project_id)`,
   `project_assets(version_id)`, `oci_referrers(subject)`, `console_sessions(user_id)`, `password_resets(user_id)`,
   `audit_log(username, id)`.
 
 ### 7.2 스키마 파일
 
-스키마는 `migrations/0001_init.sql`과 그 뒤에 더한 파일(`0002_server_settings.sql`)이고, DB를 열 때 `src/db/migrate.rs`가
+스키마는 `migrations/0001_init.sql`과 그 뒤에 더한 파일(`0002_server_settings.sql`, `0003_storages.sql`)이고, DB를 열 때 `src/db/migrate.rs`가
 번호 순서로 적용해요. 스키마를 바꿀 때는 새 파일을 더하고 있는 파일은 고치지 않아요.
 
 * sqlx는 마이그레이션 파일의 바이트로 체크섬을 만들고, DB에 남은 값과 다르면 열지 않아요(`tests/migrations.rs`).
 * `.gitattributes`가 마이그레이션 파일을 LF로 고정해서 어느 체크아웃에서 빌드해도 체크섬이 같아요.
+* `0003_storages.sql`은 `-- no-transaction`으로 돌아요. 외래 키를 끈 채 직접 연 트랜잭션 안에서 `blobs`와 `assets`를 다시 만들어요.
+  외래 키가 켜져 있으면 `assets`를 지울 때 그것을 가리키는 표(`project_assets`, `oci_referrers`)까지 지워지기 때문이에요.
 
 ## 8. OS 서비스와 배포 패키지
 
@@ -1746,7 +1768,8 @@ repositories:
 ### 10.3 블롭 GC
 
 `ref_count`가 0인데 남은 블롭, DB가 모르는 저장소 파일, 오래된 임시 파일을 회수해요. 블롭 저장소는 `BlobStore` trait으로만
-다뤄서 로컬과 S3에서 같은 코드가 돌아요.
+다뤄서 로컬과 S3에서 같은 코드가 돌아요. 1, 2, 4단계는 storage마다 차례로 돌고(그 storage의 `blobs` 행과 목록만 맞춰 봐요),
+결과는 모두 더해요. `missingSample`에서 `default`가 아닌 storage의 블롭은 `<storage>/<sha256>`이에요.
 
 | 단계 | 하는 일 |
 |---|---|
@@ -1814,7 +1837,7 @@ maintenance:
 | `goatgan_http_requests_in_flight` | gauge | | 처리 중인 HTTP 요청(저장소, 관리 API, 로그인). `/metrics`, 콘솔 WebSocket, 화면 파일은 빼요 |
 | `goatgan_repository_info` | gauge | `repo`, `format`, `kind` | 저장소 목록(값 1) |
 | `goatgan_repository_files`, `goatgan_repository_bytes` | gauge | `repo` | 저장소 파일 수와 크기 합(group 제외, 같은 내용은 저장소마다 셈) |
-| `goatgan_blobs`, `goatgan_blob_bytes` | gauge | | 블롭 저장소의 실제 내용 수와 크기(중복 제거 후) |
+| `goatgan_blobs`, `goatgan_blob_bytes` | gauge | `storage` | storage마다 실제 내용 수와 크기(중복 제거 후). 비어 있는 storage는 0 |
 | `goatgan_network_mode` | gauge | `mode` | 설정된 네트워크 모드(현재 것이 1) |
 | `goatgan_network_offline` | gauge | | proxy가 캐시만 쓰는 중이면 1 |
 | `goatgan_network_last_probe_timestamp_seconds` | gauge | | auto 모드의 마지막 연결 확인 |
@@ -2034,17 +2057,15 @@ CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 ### 12.3 정하지 않은 것
 
 * 콘솔에 관한 제안은 [control-ui.md](control-ui.md) 7장에 있어요.
-* 저장소별 storage를 둘 때 중복 제거와 GC를 storage별로 나누는 방법.
-* 외부 DB를 둘 때 경로 길이 한도와 SQL Server 드라이버를 기본 빌드에 넣을지([next-features.md](next-features.md) 2.11).
+* 외부 DB를 둘 때 경로 길이 한도와 SQL Server 드라이버를 기본 빌드에 넣을지([next-features.md](next-features.md) 1.11).
 
 ### 12.4 앞으로 할 일
 
 | 넣을 것 | 내용 | 걸리는 점 |
 |---|---|---|
-| 저장소별 storage | storage를 여러 개 두고 저장소마다 고르기(로컬 여러 경로, S3 여러 버킷). 저장소는 만들 때 정한 storage에 묶여요 | 지금은 서버에 `BlobStore` 하나예요. 중복 제거와 GC가 storage별로 나뉘어요 |
 | 외부 DB | `database.url`로 PostgreSQL, SQL Server, MySQL, MariaDB. 없으면 SQLite | SQLite가 기본이에요. SQL Server는 sqlx가 지원하지 않아 드라이버가 따로예요 |
 
-순서: 서로 독립이라 작은 것부터 따로 넣을 수 있어요. 항목별 설계는 [next-features.md](next-features.md)에 있어요.
+설계는 [next-features.md](next-features.md)에 있어요.
 
 ## 13. MCP와 에이전트
 

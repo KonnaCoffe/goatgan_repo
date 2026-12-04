@@ -23,7 +23,7 @@ impl Service {
                 continue;
             }
             let mut buf = Vec::with_capacity(a.size.max(0) as usize);
-            match self.blobs.open(&a.blob_sha256).await {
+            match self.blobs_of(r).open(&a.blob_sha256).await {
                 Ok(mut f) => {
                     f.read_to_end(&mut buf).await?;
                 }

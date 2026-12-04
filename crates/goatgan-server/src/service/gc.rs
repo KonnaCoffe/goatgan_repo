@@ -13,7 +13,10 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use goatgan_storage::BlobStore;
+
 use super::Service;
+use crate::config::DEFAULT_STORAGE;
 use crate::db::now_unix;
 use crate::jobs::Handle;
 
@@ -47,6 +50,7 @@ pub struct GcReport {
     /// Unknown content younger than `minAge`, left for a later run.
     pub young: u64,
     /// Known blobs whose content is gone from the store (not fixable here).
+    /// Samples outside `default` are written `<storage>/<sha256>`.
     pub missing: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missing_sample: Vec<String>,
@@ -62,19 +66,58 @@ pub struct GcReport {
 }
 
 impl Service {
+    /// Runs over every storage in turn; the report adds them up.
     pub async fn gc(&self, o: &GcOptions, h: Option<&Handle>) -> anyhow::Result<GcReport> {
         let mut rep = GcReport {
             dry_run: o.dry_run,
             ..Default::default()
         };
+        let mut estimate = 0;
+        for name in self.stores.names() {
+            estimate += self.db.blob_totals(name).await?.0.max(0) as u64;
+        }
+        for (name, store) in self.stores.iter() {
+            let run = StorageRun {
+                name,
+                store: store.as_ref(),
+                estimate,
+            };
+            self.gc_storage(&run, o, h, &mut rep).await?;
+            if rep.cancelled {
+                return Ok(rep);
+            }
+            if !o.dry_run {
+                let c = store.clean_temp(o.spool_max_age.as_secs()).await?;
+                rep.temp_files += c.files;
+                rep.temp_bytes += c.bytes;
+            }
+        }
+
+        // Temporary files of the spool folder.
+        let (files, bytes) = clean_dir(self.spool_dir(), o.spool_max_age, o.dry_run).await;
+        rep.spool_files = files;
+        rep.spool_bytes = bytes;
+        rep.reclaimed_bytes =
+            rep.unreferenced_bytes + rep.stray_bytes + rep.spool_bytes + rep.temp_bytes;
+        Ok(rep)
+    }
+
+    /// One storage: its `blobs` rows against its listing.
+    async fn gc_storage(
+        &self,
+        run: &StorageRun<'_>,
+        o: &GcOptions,
+        h: Option<&Handle>,
+        rep: &mut GcReport,
+    ) -> anyhow::Result<()> {
         let cancelled = || h.is_some_and(Handle::cancelled);
-        let (estimate, _) = self.db.blob_totals().await?;
+        let (name, store) = (run.name, run.store);
 
         // 1. Reference counts, as the assets table has them.
-        for m in self.db.blob_ref_mismatches().await? {
+        for m in self.db.blob_ref_mismatches(name).await? {
             if cancelled() {
                 rep.cancelled = true;
-                return Ok(rep);
+                return Ok(());
             }
             if o.dry_run {
                 if m.actual == 0 {
@@ -86,9 +129,9 @@ impl Service {
                 continue;
             }
             let _g = self.blob_lock.lock().await;
-            match self.db.recount_blob(&m.sha256).await? {
+            match self.db.recount_blob(name, &m.sha256).await? {
                 Some(size) => {
-                    self.blobs.delete(&m.sha256).await?;
+                    store.delete(&m.sha256).await?;
                     rep.unreferenced += 1;
                     rep.unreferenced_bytes += size.max(0) as u64;
                 }
@@ -105,7 +148,7 @@ impl Service {
                 rep.cancelled = true;
                 break;
             }
-            let page = self.blobs.list(after.as_deref(), PAGE).await?;
+            let page = store.list(after.as_deref(), PAGE).await?;
             let end = page.len() < PAGE;
             let upto = if end {
                 None
@@ -120,7 +163,7 @@ impl Service {
             loop {
                 let ids = self
                     .db
-                    .blob_ids(cursor.as_deref(), upto.as_deref(), PAGE as i64)
+                    .blob_ids(name, cursor.as_deref(), upto.as_deref(), PAGE as i64)
                     .await?;
                 let full = ids.len() == PAGE;
                 cursor = ids.last().cloned().or(cursor);
@@ -128,7 +171,7 @@ impl Service {
                     if listed.contains(id.as_str()) {
                         known.insert(id);
                     } else {
-                        self.check_missing(&id, &mut rep).await?;
+                        self.check_missing(run, &id, rep).await?;
                     }
                 }
                 if !full {
@@ -147,49 +190,62 @@ impl Service {
                 if !o.dry_run {
                     let _g = self.blob_lock.lock().await;
                     // Stored and referenced meanwhile: keep it.
-                    if self.db.blob_known(&b.sha256).await? {
+                    if self.db.blob_known(name, &b.sha256).await? {
                         continue;
                     }
-                    self.blobs.delete(&b.sha256).await?;
+                    store.delete(&b.sha256).await?;
                 }
                 rep.stray += 1;
                 rep.stray_bytes += b.size;
             }
             if let Some(h) = h {
-                h.progress(rep.scanned, (estimate.max(0) as u64).max(rep.scanned));
+                h.progress(rep.scanned, run.estimate.max(rep.scanned));
             }
             if end {
                 break;
             }
             after = page.last().map(|b| b.sha256.clone());
         }
-
-        // 3. Temporary files.
-        let max_age = o.spool_max_age;
-        let (files, bytes) = clean_dir(self.spool_dir(), max_age, o.dry_run).await;
-        rep.spool_files = files;
-        rep.spool_bytes = bytes;
-        if !o.dry_run {
-            let c = self.blobs.clean_temp(max_age.as_secs()).await?;
-            rep.temp_files = c.files;
-            rep.temp_bytes = c.bytes;
-        }
-        rep.reclaimed_bytes =
-            rep.unreferenced_bytes + rep.stray_bytes + rep.spool_bytes + rep.temp_bytes;
-        Ok(rep)
+        Ok(())
     }
 
     /// Counts a known blob the store did not list, if it is really gone.
-    async fn check_missing(&self, id: &str, rep: &mut GcReport) -> anyhow::Result<()> {
-        if self.blobs.exists(id).await? || !self.db.blob_known(id).await? {
+    async fn check_missing(
+        &self,
+        run: &StorageRun<'_>,
+        id: &str,
+        rep: &mut GcReport,
+    ) -> anyhow::Result<()> {
+        if run.store.exists(id).await? || !self.db.blob_known(run.name, id).await? {
             return Ok(()); // written or dropped while listing
         }
-        tracing::warn!(sha256 = id, "blob content missing from storage");
+        tracing::warn!(
+            storage = run.name,
+            sha256 = id,
+            "blob content missing from storage"
+        );
         rep.missing += 1;
         if rep.missing_sample.len() < SAMPLE {
-            rep.missing_sample.push(id.to_string());
+            rep.missing_sample.push(sample_id(run.name, id));
         }
         Ok(())
+    }
+}
+
+/// The storage GC is working on.
+struct StorageRun<'a> {
+    name: &'a str,
+    store: &'a dyn BlobStore,
+    /// Known blobs in all storages, for progress.
+    estimate: u64,
+}
+
+/// `<sha256>` in `default`, `<storage>/<sha256>` elsewhere.
+fn sample_id(storage: &str, id: &str) -> String {
+    if storage == DEFAULT_STORAGE {
+        id.to_string()
+    } else {
+        format!("{storage}/{id}")
     }
 }
 

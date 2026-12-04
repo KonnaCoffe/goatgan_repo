@@ -400,7 +400,7 @@ impl Service {
                 continue;
             };
             let mut data = Vec::new();
-            self.blobs
+            self.blobs_of(r)
                 .open(&a.blob_sha256)
                 .await?
                 .read_to_end(&mut data)
