@@ -28,7 +28,8 @@
 - **망분리 환경을 먼저 생각했어요.** online·offline·auto 네트워크 모드, 폴더·zip·tar.gz 반입,
   끊긴 망 사이에서 저장소 내용을 옮기는 번들 내보내기·가져오기가 있어요.
 - **바이너리 하나, 런타임 없음.** SQLite 메타데이터와 sha256 주소 블롭(로컬 디스크 또는 S3 호환 저장소)을 써요.
-  JVM도, 외부 DB도, CDN도 필요 없어요. 관리 콘솔과 글꼴까지 바이너리에 들어 있어요.
+  JVM도, 외부 DB도, CDN도 필요 없어요. 관리 콘솔과 글꼴까지 바이너리에 들어 있어요. 원하면 메타데이터를
+  PostgreSQL, MySQL, MariaDB, SQL Server에 둘 수도 있어요.
 - **코드가 아니라 룰로.** 포맷마다 캐시·TTL·재배포 정책이 작은 YAML 룰셋이고, 저장소별로 덮어쓸 수 있어요.
 - **필요한 만큼만 주는 토큰.** 토큰 권한은 언제나 소유자 역할과 토큰 스코프의 교집합이고, 저장소 하나 단위까지 좁혀요.
 - **진짜 서비스로 돌아요.** `goatgan service install`이 systemd 유닛이나 Windows 서비스로 등록해요.
@@ -46,7 +47,8 @@
 | **망분리 번들** | 끊긴 망 사이에서 저장소 내용을 내보내고 가져와요 |
 | **인증** | Basic(비밀번호 또는 토큰), Bearer 토큰, 역할과 스코프 토큰, `npm login`, `docker login` |
 | **HTTPS** | 내장 TLS(`server.tls`). 인증서 파일을 갱신하면 다시 시작하지 않아도 반영돼요. 리버스 프록시 뒤에 둘 수도 있어요 |
-| **저장** | SQLite + sha256 주소 블롭(중복 제거), 로컬 디스크 또는 S3 호환, fsync 선택. 이름 붙은 storage를 여러 개 두고 저장소마다 골라요(`storages`) |
+| **DB** | 기본은 SQLite. `database.url`로 PostgreSQL, MySQL, MariaDB, SQL Server를 쓰고, `goatgan db copy`로 옮겨요 |
+| **저장** | sha256 주소 블롭(중복 제거), 로컬 디스크 또는 S3 호환, fsync 선택. 이름 붙은 storage를 여러 개 두고 저장소마다 골라요(`storages`) |
 | **둘러보기** | 읽기 전용 `/browse/` 화면(프로젝트·버전·파일), 버전 배지, Markdown 저장소 소개 |
 | **운영** | 실시간 요청을 보는 관리 콘솔, 감사 기록, 정리 정책, 블롭 GC, Prometheus `/metrics`와 OpenTelemetry(`telemetry.otlp`), OpenAPI와 선택해서 켜는 보기 화면(`api.docs`) |
 | **에이전트** | 같은 포트의 MCP 엔드포인트 `/mcp`: 읽기 도구, 일괄 반입, 미리 받기, 확인을 거치는 일괄 삭제. 모두 토큰 스코프 안에서 |
@@ -179,13 +181,13 @@ cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo
 | [`crates/goatgan-rules`](crates/goatgan-rules) | YAML 룰셋 엔진(first match, TTL, redeploy, merge) |
 | [`crates/goatgan-storage`](crates/goatgan-storage) | `BlobStore` trait과 로컬·S3 구현 |
 | [`crates/goatgan-formats`](crates/goatgan-formats) | 포맷 구현. HTTP와 DB를 몰라요 |
-| [`crates/goatgan-server`](crates/goatgan-server) | 설정, SQLite, 인증, HTTP API, 콘솔, `goatgan` 바이너리 |
+| [`crates/goatgan-server`](crates/goatgan-server) | 설정, DB, 인증, HTTP API, 콘솔, `goatgan` 바이너리 |
 | [`formats/`](formats) | 내장 룰셋 |
 | [`docs/`](docs) | [설계와 계획](docs/architecture.md), [콘솔 프로토콜](docs/control-ui.md) |
 
 ## 로드맵
 
-다음은 외부 DB(PostgreSQL, SQL Server, MySQL, MariaDB)예요. [docs/architecture.md](docs/architecture.md) 12장에 있어요.
+앞으로 할 일은 [docs/architecture.md](docs/architecture.md) 12장에 있어요.
 
 ## 기여하기
 

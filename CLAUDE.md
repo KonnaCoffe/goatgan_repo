@@ -10,7 +10,7 @@ GitHub 저장소는 `KonnaCoffe/goatgan_repo`, 제품 이름은 Goatgan Repo, �
 - `crates/goatgan-rules`: YAML 룰셋 엔진 (first-match, TTL, redeploy, merge)
 - `crates/goatgan-storage`: `BlobStore` trait + 로컬·S3 구현 (sha256 주소). 서버는 `Arc<dyn BlobStore>`만 쓰고, 스풀 파일은 `Service::spool_dir()`(`data.dir/tmp`)에 둔다.
 - `crates/goatgan-formats`: `Format` trait + maven2, npm, raw, nuget. HTTP와 DB를 모른다.
-- `crates/goatgan-server`: 설정, SQLite(SQLx), 저장소 서비스, 인증, Axum, `goatgan` 바이너리
+- `crates/goatgan-server`: 설정, DB(SQLite·PostgreSQL·MySQL·MariaDB는 SQLx, SQL Server는 tiberius), 저장소 서비스, 인증, Axum, `goatgan` 바이너리
   - `src/host/`: OS 서비스 실행·등록 (systemd, Windows SCM). OS별 코드는 `#[cfg]`로 이 폴더 안에만 둔다.
   - `src/events.rs`, `src/console/`: 관리 콘솔 WebSocket (`/api/console/ws`). 프로토콜은 [docs/control-ui.md](docs/control-ui.md)
   - `src/ops/`: 콘솔 명령과 REST(`src/admin_api.rs`)가 함께 쓰는 관리 동작. 검증, 감사 기록, 이벤트를 여기서 해요.
@@ -39,5 +39,7 @@ cargo clippy -p goatgan-server --target x86_64-pc-windows-gnu -- -D warnings   #
 - 브랜드 이미지는 `docs/brand/make_assets.py`로 `source.webp`·`illustrations-source.webp`에서 다시 만든다. 손으로 고친 PNG를 커밋하지 않는다.
 - 공개 문서: README.md(영어)와 README.ko.md(한국어)는 함께 고친다. 기여 방법은 CONTRIBUTING.md.
 - 새 포맷은 `formats/<name>.yaml` + `goatgan-formats`의 `Format` 구현으로 추가한다.
-- DB 스키마는 `crates/goatgan-server/migrations/0001_init.sql` 하나다. 변경은 같은 폴더에 새 파일로 추가하고 기존 파일은 고치지 않는다.
+- DB 스키마는 `crates/goatgan-server/migrations/`(SQLite)와 `postgres/`, `mysql/`, `sqlserver/` 폴더에 있다. 변경은 네 폴더에 각각
+  새 파일로 추가하고 기존 파일은 고치지 않는다. SQL은 `src/db.rs`·`src/db/*.rs`에서 `db::sql`의 `q`와 `Dialect`로만 쓴다.
+- 외부 DB 시험: `GOATGAN_TEST_DATABASES=postgres://...,mysql://...,mariadb://...,sqlserver://... cargo test -p goatgan-server --test databases`
 - 토큰 유효 권한은 소유자 역할과 토큰 스코프의 교집합이다.
