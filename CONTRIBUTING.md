@@ -30,7 +30,9 @@ cargo clippy -p goatgan-server --target x86_64-pc-windows-gnu -- -D warnings
 
 - Keep the dependency direction: `server → formats → rules` and `server → storage`.
 - A new format is a ruleset in `formats/<name>.yaml` plus a `Format` implementation in `goatgan-formats`.
-- Database changes go in a **new** file under `crates/goatgan-server/migrations/`; never edit an existing one.
+- Database changes go in a **new** file in each of `crates/goatgan-server/migrations/` (SQLite), `migrations/postgres/`,
+  `migrations/mysql/` and `migrations/sqlserver/`; never edit an existing one. `tests/databases.rs` checks that the
+  four schemas match; set `GOATGAN_TEST_DATABASES` to run it against real servers (see `.github/workflows/ci.yml`).
 - A token's effective rights are the intersection of its owner's role and its scopes. Don't widen that.
 - OS-specific code stays under `crates/goatgan-server/src/host/`, behind `#[cfg]`.
 - UI text is written in Korean in the source and translated in `crates/goatgan-server/i18n/`; add the English

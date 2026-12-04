@@ -29,7 +29,8 @@ air gap as bundles, and keep building from what you have.
 - **Built for air-gapped sites.** Online, offline and auto network modes, folder/zip/tar.gz imports, and
   export/import bundles that move a repository's content between disconnected networks.
 - **One binary, no runtime.** SQLite metadata and content-addressed blobs (local disk or any S3-compatible store).
-  No JVM, no external database, no CDN: the admin console and fonts ship inside the binary.
+  No JVM, no external database, no CDN: the admin console and fonts ship inside the binary. When you want one,
+  PostgreSQL, MySQL, MariaDB or SQL Server can hold the metadata instead.
 - **Rules, not code.** Each format's caching, TTL and redeploy policy is a small YAML ruleset you can override
   per repository.
 - **Least-privilege tokens.** A token's rights are always the intersection of its owner's role and its scopes,
@@ -49,7 +50,8 @@ air gap as bundles, and keep building from what you have.
 | **Air-gap bundles** | Export and import repository content between disconnected networks |
 | **Auth** | Basic (password or token) and Bearer tokens, roles and scoped tokens, `npm login`, `docker login` |
 | **HTTPS** | Built-in TLS (`server.tls`) that picks up renewed certificate files without a restart, or a reverse proxy in front |
-| **Storage** | SQLite + sha256-addressed blobs with deduplication, local disk or S3-compatible, optional fsync; several named storages, chosen per repository (`storages`) |
+| **Database** | SQLite by default; PostgreSQL, MySQL, MariaDB or SQL Server with `database.url`, and `goatgan db copy` to move between them |
+| **Storage** | sha256-addressed blobs with deduplication, local disk or S3-compatible, optional fsync; several named storages, chosen per repository (`storages`) |
 | **Browse** | Read-only `/browse/` pages for projects, versions and files, version badges, Markdown repository pages |
 | **Operations** | Admin console with live requests, audit log, cleanup policies, blob GC, Prometheus `/metrics` and OpenTelemetry (`telemetry.otlp`), OpenAPI with an optional reference page (`api.docs`) |
 | **Agents** | MCP endpoint `/mcp` on the same port: read tools, bulk import, prefetch and confirmed bulk delete, all under token scopes |
@@ -183,13 +185,13 @@ cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo
 | [`crates/goatgan-rules`](crates/goatgan-rules) | YAML ruleset engine (first match, TTL, redeploy, merge) |
 | [`crates/goatgan-storage`](crates/goatgan-storage) | `BlobStore` trait with local and S3 backends |
 | [`crates/goatgan-formats`](crates/goatgan-formats) | Format implementations; no HTTP, no database |
-| [`crates/goatgan-server`](crates/goatgan-server) | Config, SQLite, auth, HTTP API, console and the `goatgan` binary |
+| [`crates/goatgan-server`](crates/goatgan-server) | Config, database, auth, HTTP API, console and the `goatgan` binary |
 | [`formats/`](formats) | Built-in rulesets |
 | [`docs/`](docs) | [Architecture](docs/architecture.md) (Korean), [console protocol](docs/control-ui.md) |
 
 ## Roadmap
 
-Next up: external databases (PostgreSQL, SQL Server, MySQL, MariaDB). See chapter 12 of [docs/architecture.md](docs/architecture.md).
+What is planned next is in chapter 12 of [docs/architecture.md](docs/architecture.md).
 
 ## Contributing
 

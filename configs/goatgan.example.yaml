@@ -10,6 +10,11 @@ server:
   #   reloadCheck: 30s
 data:
   dir: "./data"
+# database:             # metadata; SQLite in data.dir when not set (docs/architecture.md 7.3)
+#   url: "postgres://goatgan@db.example.com:5432/goatgan"
+#   # mysql://, mariadb://, sqlserver://host:1433/goatgan?encrypt=true
+#   password: { env: GOATGAN_DB_PASSWORD }   # or { file: /etc/goatgan/db-password }
+#   maxConnections: 16
 storages:               # named blob storages; a repository picks one with `storage:` (default: default)
   default:
     type: local         # local (data.dir/blobs) | s3
