@@ -34,6 +34,15 @@ i18n:
 #   gc: { every: 24h, minAge: 1h, spoolMaxAge: 24h }   # every empty: GC only by hand
 # metrics:
 #   anonymous: false    # true: GET /metrics without credentials
+# telemetry:            # docs/architecture.md 10.5; off without otlp
+#   otlp:
+#     endpoint: http://otel-collector:4318     # OTLP/HTTP; /v1/traces and /v1/metrics are added
+#     headers: { authorization: { env: OTLP_AUTH } }
+#     traces: true
+#     metrics: true
+#     sampleRatio: 0.1  # share of new traces kept; an incoming traceparent decides for itself
+#     interval: 60s     # metric export
+#     serviceName: goatgan
 # security:             # docs/architecture.md 4
 #   passwordRules:      # checked wherever a password is set; existing passwords keep working
 #     minLength: 8      # characters

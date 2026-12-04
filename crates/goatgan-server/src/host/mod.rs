@@ -238,23 +238,28 @@ pub async fn print_health(cfg: &Config) {
 }
 
 /// Logs to stderr, or to `<dir>/goatgan.log.YYYY-MM-DD` (daily) when a service has no console.
+/// With `otlp`, spans and metrics go to an OpenTelemetry collector as well.
 /// Keep the returned guard alive until exit so buffered lines are written.
 pub fn init_logging(
     file_dir: Option<&Path>,
-) -> anyhow::Result<Option<tracing_appender::non_blocking::WorkerGuard>> {
+    otlp: Option<&crate::config::OtlpConfig>,
+) -> anyhow::Result<Logging> {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
     let filter =
         || tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
-    match file_dir {
+    let telemetry = crate::telemetry::Telemetry::start(otlp)?;
+    let file = match file_dir {
         None => {
             // No colour codes when a service manager (journald) captures the output.
             use std::io::IsTerminal;
             // stderr keeps stdout for command results (`goatgan bundle` prints JSON there).
-            tracing_subscriber::fmt()
-                .with_env_filter(filter())
+            let fmt = tracing_subscriber::fmt::layer()
                 .with_ansi(std::io::stderr().is_terminal())
-                .with_writer(std::io::stderr)
-                .init();
-            Ok(None)
+                .with_writer(std::io::stderr);
+            let registry = tracing_subscriber::registry().with(filter()).with(fmt);
+            registry.with(telemetry.layer()).try_init()?;
+            None
         }
         Some(dir) => {
             std::fs::create_dir_all(dir)?;
@@ -264,14 +269,25 @@ pub fn init_logging(
                 .max_log_files(14)
                 .build(dir)?;
             let (writer, guard) = tracing_appender::non_blocking(appender);
-            tracing_subscriber::fmt()
-                .with_env_filter(filter())
+            let fmt = tracing_subscriber::fmt::layer()
                 .with_ansi(false)
-                .with_writer(writer)
-                .init();
-            Ok(Some(guard))
+                .with_writer(writer);
+            let registry = tracing_subscriber::registry().with(filter()).with(fmt);
+            registry.with(telemetry.layer()).try_init()?;
+            Some(guard)
         }
-    }
+    };
+    Ok(Logging {
+        _file: file,
+        _telemetry: telemetry,
+    })
+}
+
+/// Keeps the log file writer and the OTLP exporters running; dropping it
+/// flushes both.
+pub struct Logging {
+    _file: Option<tracing_appender::non_blocking::WorkerGuard>,
+    _telemetry: crate::telemetry::Telemetry,
 }
 
 /// Serves `app` on `listener` until `stop`, in its own task.
@@ -347,6 +363,9 @@ pub async fn serve(
     let state = crate::http::AppState::new(svc.clone(), cfg);
     let console = state.console.clone();
     tokio::spawn(console.clone().run_stats(shutdown.clone()));
+    if let Some(o) = cfg.telemetry.otlp.as_ref().filter(|o| o.metrics) {
+        crate::telemetry::export_metrics(state.clone(), o.interval, shutdown.clone());
+    }
     let app = crate::http::router(state);
     if let Some(t) = &tls {
         t.spawn_reloader(shutdown.clone());

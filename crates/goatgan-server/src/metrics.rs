@@ -36,6 +36,8 @@ const OUTCOMES: [(Outcome, &str); 6] = [
     (Outcome::Upload, "upload"),
     (Outcome::Error, "error"),
 ];
+pub(crate) const DURATION: &str = "goatgan_request_duration_seconds";
+const DURATION_HELP: &str = "Time to answer a repository request.";
 /// Storage figures come from a GROUP BY over all assets: reuse them briefly.
 const USAGE_TTL: Duration = Duration::from_secs(10);
 
@@ -66,6 +68,8 @@ pub struct RequestMetrics {
     anonymous: AtomicBool,
     started: i64,
     usage: tokio::sync::Mutex<Option<Usage>>,
+    /// The request duration histogram of the OTLP export, when it runs.
+    otlp_duration: std::sync::OnceLock<opentelemetry::metrics::Histogram<f64>>,
 }
 
 impl Default for RequestMetrics {
@@ -76,6 +80,7 @@ impl Default for RequestMetrics {
             anonymous: AtomicBool::new(false),
             started: now_unix(),
             usage: tokio::sync::Mutex::new(None),
+            otlp_duration: std::sync::OnceLock::new(),
         }
     }
 }
@@ -86,8 +91,25 @@ impl RequestMetrics {
         self.anonymous.store(yes, Ordering::Relaxed);
     }
 
+    /// Records request durations in `meter` as well (`crate::telemetry`).
+    pub(crate) fn export_duration(&self, meter: &opentelemetry::metrics::Meter) {
+        let h = meter
+            .f64_histogram(DURATION)
+            .with_unit("s")
+            .with_description(DURATION_HELP)
+            .with_boundaries(BUCKETS.to_vec())
+            .build();
+        let _ = self.otlp_duration.set(h);
+    }
+
     pub(crate) fn record(&self, ev: &RequestEvent) {
         let secs = ev.ms as f64 / 1000.0;
+        if let Some(h) = self.otlp_duration.get() {
+            h.record(
+                secs,
+                &[opentelemetry::KeyValue::new("repo", ev.repo.clone())],
+            );
+        }
         {
             let mut m = self.repos.lock().unwrap();
             let c = m.entry(ev.repo.clone()).or_default();
@@ -153,13 +175,13 @@ async fn metrics(State(st): State<AppState>, headers: HeaderMap) -> Response {
             Ok(Some(_)) => {}
         }
     }
-    match render(&st).await {
-        Ok(body) => (
+    match snapshot(&st).await {
+        Ok(snap) => (
             [(
                 header::CONTENT_TYPE,
                 "text/plain; version=0.0.4; charset=utf-8",
             )],
-            body,
+            snap.prometheus(),
         )
             .into_response(),
         Err(e) => {
@@ -169,30 +191,80 @@ async fn metrics(State(st): State<AppState>, headers: HeaderMap) -> Response {
     }
 }
 
-/// Text exposition: `# HELP`, `# TYPE`, then samples.
-#[derive(Default)]
-struct Out(String);
+/// Every family with its samples at one moment. `GET /metrics` prints it in
+/// the text format; the OTLP export (`crate::telemetry`) reads the same values.
+#[derive(Default, Clone)]
+pub struct Snapshot {
+    pub families: Vec<Family>,
+}
 
-impl Out {
-    fn family(&mut self, name: &str, kind: &str, help: &str) {
-        let _ = writeln!(self.0, "# HELP {name} {help}");
-        let _ = writeln!(self.0, "# TYPE {name} {kind}");
+#[derive(Clone)]
+pub struct Family {
+    pub name: &'static str,
+    /// `counter`, `gauge` or `histogram`.
+    pub kind: &'static str,
+    pub help: &'static str,
+    pub samples: Vec<Sample>,
+}
+
+#[derive(Clone)]
+pub struct Sample {
+    /// The family's name, or for a histogram one of its `_bucket`, `_sum` and `_count` series.
+    pub name: &'static str,
+    pub labels: Vec<(&'static str, String)>,
+    pub value: f64,
+}
+
+impl Snapshot {
+    fn family(&mut self, name: &'static str, kind: &'static str, help: &'static str) {
+        self.families.push(Family {
+            name,
+            kind,
+            help,
+            samples: Vec::new(),
+        });
     }
 
-    fn sample(&mut self, name: &str, labels: &[(&str, &str)], value: impl Into<f64>) {
-        self.0.push_str(name);
-        if !labels.is_empty() {
-            self.0.push('{');
-            for (i, (k, v)) in labels.iter().enumerate() {
-                if i > 0 {
-                    self.0.push(',');
+    /// Adds to the family declared last.
+    fn sample(
+        &mut self,
+        name: &'static str,
+        labels: &[(&'static str, &str)],
+        value: impl Into<f64>,
+    ) {
+        let f = self
+            .families
+            .last_mut()
+            .expect("a family before its samples");
+        f.samples.push(Sample {
+            name,
+            labels: labels.iter().map(|(k, v)| (*k, v.to_string())).collect(),
+            value: value.into(),
+        });
+    }
+
+    /// Text exposition: `# HELP`, `# TYPE`, then samples.
+    pub fn prometheus(&self) -> String {
+        let mut o = String::new();
+        for f in &self.families {
+            let _ = writeln!(o, "# HELP {} {}", f.name, f.help);
+            let _ = writeln!(o, "# TYPE {} {}", f.name, f.kind);
+            for s in &f.samples {
+                o.push_str(s.name);
+                if !s.labels.is_empty() {
+                    o.push('{');
+                    for (i, (k, v)) in s.labels.iter().enumerate() {
+                        if i > 0 {
+                            o.push(',');
+                        }
+                        let _ = write!(o, "{k}=\"{}\"", escape(v));
+                    }
+                    o.push('}');
                 }
-                let _ = write!(self.0, "{k}=\"{}\"", escape(v));
+                let _ = writeln!(o, " {}", number(s.value));
             }
-            self.0.push('}');
         }
-        let v: f64 = value.into();
-        let _ = writeln!(self.0, " {}", number(v));
+        o
     }
 }
 
@@ -212,10 +284,10 @@ fn number(v: f64) -> String {
     }
 }
 
-async fn render(st: &AppState) -> anyhow::Result<String> {
+pub async fn snapshot(st: &AppState) -> anyhow::Result<Snapshot> {
     let svc = &st.svc;
     let m = &svc.events.metrics;
-    let mut o = Out::default();
+    let mut o = Snapshot::default();
 
     o.family("goatgan_build_info", "gauge", "Goatgan Repo version.");
     o.sample(
@@ -257,11 +329,7 @@ async fn render(st: &AppState) -> anyhow::Result<String> {
             );
         }
     }
-    o.family(
-        "goatgan_request_duration_seconds",
-        "histogram",
-        "Time to answer a repository request.",
-    );
+    o.family(DURATION, "histogram", DURATION_HELP);
     for (repo, c) in &repos {
         let mut cum = 0;
         for (i, b) in BUCKETS.iter().enumerate() {
@@ -522,7 +590,7 @@ async fn render(st: &AppState) -> anyhow::Result<String> {
         );
         o.sample("goatgan_gc_missing_blobs", &[], r.missing as f64);
     }
-    Ok(o.0)
+    Ok(o)
 }
 
 #[cfg(test)]
@@ -531,12 +599,12 @@ mod tests {
 
     #[test]
     fn text_format() {
-        let mut o = Out::default();
+        let mut o = Snapshot::default();
         o.family("x_total", "counter", "Things.");
         o.sample("x_total", &[("repo", "a\"b\\c\nd")], 3);
         o.sample("x_total", &[], 0.25);
         assert_eq!(
-            o.0,
+            o.prometheus(),
             "# HELP x_total Things.\n# TYPE x_total counter\nx_total{repo=\"a\\\"b\\\\c\\nd\"} 3\nx_total 0.25\n"
         );
         assert_eq!(number(f64::INFINITY), "+Inf");

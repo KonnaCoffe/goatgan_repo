@@ -506,6 +506,12 @@ impl Service {
     }
 
     /// Fetches from upstream and caches. Ok(None) = upstream says not found.
+    /// The request carries no trace context: upstreams are often public.
+    #[tracing::instrument(
+        name = "upstream.fetch",
+        skip_all,
+        fields(otel.kind = "client", goatgan.repo = %r.name, path = p)
+    )]
     async fn fetch(
         &self,
         r: &Repo,

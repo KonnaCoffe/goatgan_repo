@@ -212,8 +212,8 @@ fn load(config: Option<PathBuf>) -> anyhow::Result<Config> {
 fn dispatch(cli: Cli) -> anyhow::Result<()> {
     match cli.command.unwrap_or(Command::Run) {
         Command::Run => {
-            let _log = host::init_logging(None)?;
             let cfg = load(cli.config)?;
+            let _log = host::init_logging(None, cfg.telemetry.otlp.as_ref())?;
             runtime()?.block_on(run_foreground(cfg))
         }
         Command::Service(ServiceCommand::Install { .. }) if host::in_container() => {
@@ -221,7 +221,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
         }
         Command::Service(cmd) => service(cmd, cli.config),
         Command::Bundle(cmd) => {
-            let _log = host::init_logging(None)?;
+            let _log = host::init_logging(None, None)?;
             let cfg = load(cli.config)?;
             runtime()?.block_on(bundle(cmd, cfg))
         }
@@ -250,7 +250,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             dry_run,
             tokens_out,
         } => {
-            let _log = host::init_logging(None)?;
+            let _log = host::init_logging(None, None)?;
             let cfg = load(cli.config)?;
             runtime()?.block_on(seed(cfg, file, dry_run, tokens_out))
         }
@@ -511,8 +511,8 @@ fn service(cmd: ServiceCommand, config: Option<PathBuf>) -> anyhow::Result<()> {
         ServiceCommand::Restart => systemd::control("restart"),
         ServiceCommand::Status => runtime()?.block_on(systemd::status()),
         ServiceCommand::Run => {
-            let _log = host::init_logging(None)?; // stderr goes to journald
             let cfg = load(config)?;
+            let _log = host::init_logging(None, cfg.telemetry.otlp.as_ref())?; // stderr goes to journald
             runtime()?.block_on(host::unix::run(cfg))
         }
     }
@@ -550,8 +550,9 @@ fn service(cmd: ServiceCommand, config: Option<PathBuf>) -> anyhow::Result<()> {
     match cmd {
         // Lets the service code path be exercised during development.
         ServiceCommand::Run => {
-            let _log = host::init_logging(None)?;
-            runtime()?.block_on(host::unix::run(load(config)?))
+            let cfg = load(config)?;
+            let _log = host::init_logging(None, cfg.telemetry.otlp.as_ref())?;
+            runtime()?.block_on(host::unix::run(cfg))
         }
         _ => anyhow::bail!(
             "installing as a service is supported on Linux (systemd) and Windows; on this system run `goatgan run` under your own supervisor"

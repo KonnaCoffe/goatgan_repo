@@ -115,6 +115,14 @@ impl Jobs {
             id,
             cancel,
             last: Mutex::new(Instant::now()),
+            span: tracing::info_span!(
+                "job",
+                otel.name = %format!("job {name}"),
+                otel.status_code = tracing::field::Empty,
+                job.id = id,
+                job.name = name,
+                goatgan.repo = repo,
+            ),
         }
     }
 
@@ -173,6 +181,8 @@ pub struct Handle {
     pub id: u64,
     cancel: CancellationToken,
     last: Mutex<Instant>,
+    /// Open from start to finish: the job's span in a trace.
+    span: tracing::Span,
 }
 
 impl Handle {
@@ -205,6 +215,9 @@ impl Handle {
 
     /// Ends the job. A cancelled job stays cancelled but still gets its result.
     pub fn finish(self, done: u64, outcome: Result<serde_json::Value, String>) {
+        if outcome.is_err() {
+            self.span.record("otel.status_code", "error");
+        }
         self.jobs.update(self.id, |j| {
             j.done = done;
             j.total = j.total.max(done);

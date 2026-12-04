@@ -1,63 +1,19 @@
 # 다음 기능 설계 (architecture.md 12.4)
 
-architecture.md 12.4의 세 항목을 설계해요. DB는 SQLite에 더해 PostgreSQL, SQL Server, MySQL, MariaDB를 지원해요.
+architecture.md 12.4의 두 항목을 설계해요. DB는 SQLite에 더해 PostgreSQL, SQL Server, MySQL, MariaDB를 지원해요.
 항목마다 설정, 코드 구조, 검토한 대안, 시험, 남은 결정을 적어요. 구현이 끝난 항목은 architecture.md 본문에 현재형으로 옮기고 이 문서에서 지워요.
 
 | 항목 | 크기 | 건드리는 곳 |
 |---|---|---|
-| 1. OTLP | 중간 | `host::init_logging`, `src/metrics.rs` |
-| 2. 저장소별 storage | 큼 | `Service.blobs`, GC, 번들, 마이그레이션 |
-| 3. 다중 DB | 아주 큼 | `src/db*` 전부, 마이그레이션, 업데이트 백업 |
+| 1. 저장소별 storage | 큼 | `Service.blobs`, GC, 번들, 마이그레이션 |
+| 2. 다중 DB | 아주 큼 | `src/db*` 전부, 마이그레이션, 업데이트 백업 |
 
-순서: 1 → 2 → 3. 1은 따로 넣을 수 있어요. 2와 3은 둘 다 `blobs` 스키마를 바꿔요.
-2를 먼저 하면 3에서 새 DB들의 첫 스키마를 2가 반영된 최종 모양 하나로 쓰면 돼요(아래 3.6).
-
----
-
-## 1. OTLP
-
-**설정** (기본은 꺼짐)
-
-```yaml
-telemetry:
-  otlp:
-    endpoint: http://otel-collector:4318     # OTLP/HTTP (protobuf)
-    headers: { authorization: { env: OTLP_AUTH } }
-    traces: true
-    metrics: true
-    sampleRatio: 0.1
-    interval: 60s                            # 지표 내보내기 주기
-    serviceName: goatgan
-```
-
-OTLP/HTTP만 지원해요. gRPC(tonic)는 의존성이 커서 넣지 않고, 필요하면 Collector가 바꿔 줘요. HTTP 클라이언트는 이미 쓰는 reqwest예요.
-
-**추적**
-
-* `host::init_logging`이 `Option<&OtlpConfig>`를 받아 `tracing_opentelemetry` 레이어를 더해요. 로그 출력은 그대로예요.
-* 스팬: HTTP 요청(`http.rs`의 `track` 미들웨어, 라우트 템플릿을 이름으로), 프록시 원격 요청, 작업(`jobs.rs`), DB 쿼리는 넣지 않아요(너무 많아서).
-* 들어오는 `traceparent`는 이어받고, 원격 저장소로 나가는 요청에는 넣지 않아요(공개 레지스트리로 내부 추적 ID를 보내지 않으려고).
-
-**지표**: `metrics.rs`를 둘로 나눠요.
-
-```rust
-// src/metrics.rs
-pub struct Snapshot { pub families: Vec<Family> }      // 이름, 종류(counter/gauge), 레이블, 값
-pub async fn snapshot(svc: &Service) -> Snapshot;     // 지금 /metrics가 긁는 시점에 모으는 값 전부
-fn render_prometheus(s: &Snapshot, requests: &RequestHistogram) -> String;
-// src/metrics/otlp.rs
-pub fn install(cfg: &OtlpConfig, svc: Arc<Service>) -> MeterProvider;   // observable 계기가 snapshot을 읽음
-```
-
-* counter·gauge는 OpenTelemetry의 observable 계기가 같은 `snapshot`을 읽어요. 이름은 Prometheus 이름 그대로예요.
-* 요청 시간 히스토그램은 observable로 만들 수 없어서, 요청을 세는 자리(`record_request`)에서 OTel 히스토그램에도 기록해요.
-* Prometheus `GET /metrics`는 바뀌지 않아요.
-
-**시험**: 가짜 OTLP 수신기(axum으로 `/v1/traces`, `/v1/metrics`를 받는 테스트 서버)에 스팬과 지표가 도착하는지, 꺼져 있을 때 아무 요청도 나가지 않는지.
+순서: 1 → 2. 둘 다 `blobs` 스키마를 바꿔요.
+1을 먼저 하면 2에서 새 DB들의 첫 스키마를 1이 반영된 최종 모양 하나로 쓰면 돼요(아래 2.6).
 
 ---
 
-## 2. 저장소별 storage
+## 1. 저장소별 storage
 
 **설정**
 
@@ -108,9 +64,9 @@ impl Stores {
 
 ---
 
-## 3. 다중 DB: SQLite, PostgreSQL, SQL Server, MySQL, MariaDB
+## 2. 다중 DB: SQLite, PostgreSQL, SQL Server, MySQL, MariaDB
 
-### 3.1 지금 상태
+### 2.1 지금 상태
 
 * SQL은 모두 `src/db.rs`와 `src/db/*.rs`에 있어요(쿼리 약 120개). 다른 모듈은 `Db` 메서드만 불러요. 경계는 이미 좋아요.
 * SQLite에만 있는 문법: `ON CONFLICT ... DO UPDATE`(12곳), `INSERT OR IGNORE`(1), `RETURNING`(5), `last_insert_rowid`(6),
@@ -118,7 +74,7 @@ impl Stores {
 * FTS는 쓰지 않아요. 시각은 모두 정수(unix)라서 그대로 옮길 수 있어요.
 * DB가 파일이라는 가정이 남은 곳: 업데이트 전 DB 복사(`host/update.rs`의 `DB_FILES`), `goatgan.lock`(같은 호스트의 CLI만 막음).
 
-### 3.2 드라이버
+### 2.2 드라이버
 
 | DB | 드라이버 | 최소 버전 |
 |---|---|---|
@@ -131,7 +87,7 @@ impl Stores {
 sqlx는 SQL Server를 지원하지 않고(0.7에서 빠짐), 오픈소스 Rust ORM 중 SQL Server를 지원하는 것도 없어요(SeaORM은 상용판만).
 그래서 SQL Server는 tiberius로 따로 붙여요. 이것이 설계를 정하는 가장 큰 제약이에요.
 
-### 3.3 대안
+### 2.3 대안
 
 | 안 | 내용 | 판단 |
 |---|---|---|
@@ -139,7 +95,7 @@ sqlx는 SQL Server를 지원하지 않고(0.7에서 빠짐), 오픈소스 Rust O
 | B. sqlx `Any` 드라이버 | 쿼리 하나로 여러 DB | SQL Server가 없고, 방언 차이는 그대로 남아요. 버려요 |
 | C. 쿼리는 한 번만 쓰고, 다른 부분만 `Dialect`가 만들고, 실행은 백엔드 enum (선택) | 아래 | 쿼리 120개를 이식 가능한 SQL로 한 번 고쳐 쓰면 돼요 |
 
-### 3.4 구조 (안 C)
+### 2.4 구조 (안 C)
 
 ```
 src/db/
@@ -186,7 +142,7 @@ pub trait FromRow: Sized { fn from_row(r: &Row) -> Result<Self>; }
 | `BEGIN IMMEDIATE` | SQLite에서만 쓰고, 나머지는 기본 격리 수준 + 행 잠금. MySQL·SQL Server 교착 오류(1213, 1205)는 쓰기 트랜잭션을 3번까지 다시 해요 |
 | bool 컬럼 | 모든 DB에서 정수 0/1 컬럼, Rust에서 bool로 바꿔요 |
 
-### 3.5 스키마에서 정해야 하는 것
+### 2.5 스키마에서 정해야 하는 것
 
 * **대소문자 구분**: MySQL·MariaDB·SQL Server는 기본 정렬 규칙이 대소문자를 구분하지 않아서 `Foo.jar`와 `foo.jar`가 같은 키가 돼요.
   텍스트 키 컬럼은 MySQL·MariaDB `utf8mb4_bin`, SQL Server `Latin1_General_100_BIN2_UTF8`로 만들어요. 서버가 시작할 때 DB 기본값이 아니라 컬럼 정의로 정해요.
@@ -196,7 +152,7 @@ pub trait FromRow: Sized { fn from_row(r: &Row) -> Result<Self>; }
 * **ID**: `BIGINT` 자동 증가 (PG `GENERATED ALWAYS AS IDENTITY`, MySQL `AUTO_INCREMENT`, SQL Server `IDENTITY`).
 * **문자열 타입**: 인덱스가 없는 긴 값(`config_json` 등)은 PG `TEXT`, MySQL `LONGTEXT`, SQL Server `VARCHAR(MAX)`.
 
-### 3.6 마이그레이션
+### 2.6 마이그레이션
 
 ```
 crates/goatgan-server/migrations/            SQLite (지금 그대로, sqlx::migrate!)
@@ -210,7 +166,7 @@ crates/goatgan-server/migrations/sqlserver/  자체 실행기 (_sqlx_migrations�
 * **스키마 같음 시험**: 각 DB에 마이그레이션을 돌린 뒤 `information_schema`(SQLite는 `pragma_table_info`)로 표·컬럼·유일 인덱스 목록을 뽑아 SQLite와 비교해요.
   한 폴더만 고치면 시험이 실패해요.
 
-### 3.7 설정
+### 2.7 설정
 
 ```yaml
 database:
@@ -223,7 +179,7 @@ database:
 * `mysql://`로 연결했는데 `SELECT VERSION()`에 `MariaDB`가 있으면 MariaDB 방언으로 바꿔요. `mariadb://`는 명시용이에요.
 * TLS: PG·MySQL은 URL의 `sslmode`, SQL Server는 `encrypt`, `trustServerCertificate`를 따라요.
 
-### 3.8 DB가 파일이 아니라서 바뀌는 동작
+### 2.8 DB가 파일이 아니라서 바뀌는 동작
 
 * **서버 하나만**: 서버는 저장소 목록·작업·접근 시각을 메모리에 두어서 여러 서버가 한 DB를 나눠 쓰면 안 돼요. `server_lease(holder, expires_at)` 행을
   10초마다 갱신하고, 다른 호스트가 쥐고 있으면 시작하지 않아요. 같은 호스트의 CLI는 지금처럼 `goatgan.lock`으로 막고, 다른 호스트의 CLI는 이 임대로 막아요.
@@ -233,14 +189,14 @@ database:
 * **SQLite ↔ 외부 DB 옮기기**: `goatgan db copy --to <url>`(서버 꺼진 상태, 표를 순서대로 복사, 끝나면 행 수 비교). 처음 외부 DB로 갈 때 필요해요.
 * 번들, 블롭 GC, 정리 정책은 `Db` 메서드만 써서 바뀌지 않아요.
 
-### 3.9 시험과 CI
+### 2.9 시험과 CI
 
 * `tests/`의 DB 시험을 백엔드마다 돌려요. `GOATGAN_TEST_DATABASES=postgres://...,mysql://...,mariadb://...,sqlserver://...`가 있으면
   각 URL에 새 DB를 만들어 같은 시험을 돌리고, 없으면 SQLite만 돌려요.
 * CI Linux 작업에 서비스 컨테이너 넷(postgres:13, mysql:8.0, mariadb:10.6, mssql/server:2019)을 더해요. Windows·macOS는 SQLite만 돌려요.
 * 동시성 시험: 같은 블롭을 동시에 올릴 때 ref_count, 같은 경로 동시 upsert, 교착 재시도.
 
-### 3.10 진행 단위
+### 2.10 진행 단위
 
 1. `Row`/`FromRow`/`Q`/`Dialect`를 만들고 SQLite에서 모든 쿼리를 이 길로 옮겨요(동작 변화 없음, 기존 시험 그대로 통과).
 2. 이식 가능한 SQL로 고쳐 써요(`DELETE RETURNING`, `json_each`, `GLOB`, `||`, `LIKE`). 여전히 SQLite만, 시험 통과.
@@ -252,7 +208,7 @@ database:
 
 1~2가 전체의 절반쯤이고 SQLite 사용자에게는 아무것도 바뀌지 않아서 먼저 따로 넣을 수 있어요.
 
-### 3.11 남은 결정
+### 2.11 남은 결정
 
 1. 경로 한도 768자. 실제 Maven·npm·NuGet·Docker 경로 중 이보다 긴 것이 있는지 확인이 필요해요.
 2. SQL Server 지원을 같은 바이너리에 넣을지, cargo feature로 뺄지. 망분리 배포는 바이너리 하나가 편해서 넣는 쪽을 권해요.
