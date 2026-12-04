@@ -184,7 +184,7 @@ impl Db {
         token_hash: &str,
         password_hash: &str,
     ) -> anyhow::Result<Option<(i64, String)>> {
-        let mut tx = self.tx().await?;
+        let mut tx = self.write_tx().await?;
         let d = self.dialect();
         let row: Option<(i64,)> = q(format!(
             "SELECT user_id FROM {} WHERE token_hash=? AND expires_at > ?{}",
@@ -218,7 +218,7 @@ impl Db {
 
     /// Deletes every API token of a user; returns their ids.
     pub async fn delete_user_tokens(&self, user_id: i64) -> anyhow::Result<Vec<i64>> {
-        let mut tx = self.tx().await?;
+        let mut tx = self.write_tx().await?;
         let rows: Vec<(i64,)> = q("SELECT id FROM api_tokens WHERE user_id=?")
             .bind(user_id)
             .fetch_all(&mut tx)
