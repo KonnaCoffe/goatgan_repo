@@ -7,6 +7,7 @@
 //! console's allowed origin, secure cookies, npm web login, the OCI token
 //! realm, reset mail links and bundle sources.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use serde::Serialize;
@@ -26,7 +27,7 @@ pub struct Current {
     pub listen: String,
     pub base_url: String,
     /// Neither the file nor the console set `baseUrl`: it is
-    /// `http://localhost:<port>`, good for this machine only.
+    /// `http(s)://localhost:<port>`, good for this machine only.
     pub base_url_guessed: bool,
     pub listen_changed: bool,
     pub base_url_changed: bool,
@@ -43,15 +44,18 @@ pub struct Endpoint {
     /// One change at a time: bind, store, publish.
     change: tokio::sync::Mutex<()>,
     rebind: OnceLock<mpsc::Sender<Rebind>>,
+    /// `server.tls` is set: the guessed base URL is `https`.
+    tls: AtomicBool,
 }
 
 impl Default for Endpoint {
     fn default() -> Self {
         let server = ServerConfig::default();
         Self {
-            cur: RwLock::new(Arc::new(compute(&server.listen, "", None, None))),
+            cur: RwLock::new(Arc::new(compute("http", &server.listen, "", None, None))),
             change: tokio::sync::Mutex::new(()),
             rebind: OnceLock::new(),
+            tls: AtomicBool::new(false),
         }
     }
 }
@@ -66,7 +70,14 @@ impl Endpoint {
         };
         let listen = db.server_setting(LISTEN).await?;
         let base = db.server_setting(BASE_URL).await?;
-        let cur = compute(&server.listen, &file_base_url, listen, base);
+        self.tls.store(server.tls.is_some(), Ordering::Relaxed);
+        let cur = compute(
+            server.scheme(),
+            &server.listen,
+            &file_base_url,
+            listen,
+            base,
+        );
         *self.cur.write().unwrap() = Arc::new(cur);
         Ok(())
     }
@@ -143,7 +154,13 @@ impl Endpoint {
             .map(|b| b.trim().trim_end_matches('/').to_string())
             .filter(|b| !b.is_empty() && *b != old.file_base_url);
         self.check(listen.as_deref(), base_url.as_deref())?;
+        let scheme = if self.tls.load(Ordering::Relaxed) {
+            "https"
+        } else {
+            "http"
+        };
         let new = compute(
+            scheme,
             &old.file_listen,
             &old.file_base_url,
             listen.clone(),
@@ -182,6 +199,7 @@ impl Endpoint {
 }
 
 fn compute(
+    scheme: &str,
     file_listen: &str,
     file_base_url: &str,
     listen: Option<String>,
@@ -192,7 +210,7 @@ fn compute(
     let listen = listen.unwrap_or_else(|| file_listen.to_string());
     let base_url = base_url.unwrap_or_else(|| file_base_url.to_string());
     let (base_url, base_url_guessed) = if base_url.is_empty() {
-        (format!("http://localhost:{}", port_of(&listen)), true)
+        (format!("{scheme}://localhost:{}", port_of(&listen)), true)
     } else {
         (base_url, false)
     };
@@ -260,12 +278,14 @@ mod tests {
 
     #[test]
     fn the_guess_follows_the_port() {
-        let c = compute(":8081", "", Some(":9090".into()), None);
+        let c = compute("http", ":8081", "", Some(":9090".into()), None);
         assert_eq!(c.base_url, "http://localhost:9090");
         assert!(c.base_url_guessed && c.listen_changed && !c.base_url_changed);
-        let c = compute(":8081", "https://repo.example.com", None, None);
+        let c = compute("http", ":8081", "https://repo.example.com", None, None);
         assert_eq!(c.base_url, "https://repo.example.com");
         assert!(!c.base_url_guessed);
+        let c = compute("https", ":8443", "", None, None);
+        assert_eq!(c.base_url, "https://localhost:8443");
     }
 
     #[test]

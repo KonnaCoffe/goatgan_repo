@@ -117,19 +117,31 @@ pub fn in_container() -> bool {
     std::env::var("GOATGAN_INSTALL").is_ok_and(|v| v == "container")
 }
 
+/// `http(s)://127.0.0.1:<port of listen>/health`: this server, from this machine.
+pub fn local_health_url(cfg: &Config, listen: &str) -> anyhow::Result<String> {
+    let port = listen_port(listen)
+        .ok_or_else(|| anyhow::anyhow!("listen address {listen:?} has no port"))?;
+    Ok(format!("{}://127.0.0.1:{port}/health", cfg.server.scheme()))
+}
+
+/// A client for [`local_health_url`]. The certificate names the server's
+/// public host, not 127.0.0.1, so it is not checked: the request goes to this
+/// machine and carries nothing secret.
+pub fn local_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap_or_default()
+}
+
 /// `goatgan healthcheck`: whether `/health` on this machine answers 200.
-/// Without `url` it asks `http://127.0.0.1:<port of server.listen>/health`.
+/// Without `url` it asks [`local_health_url`] for `server.listen`.
 pub async fn healthcheck(cfg: &Config, url: Option<String>) -> anyhow::Result<()> {
     let url = match url {
         Some(u) => u,
-        None => {
-            let port = listen_port(&cfg.server.listen).ok_or_else(|| {
-                anyhow::anyhow!("listen address {:?} has no port", cfg.server.listen)
-            })?;
-            format!("http://127.0.0.1:{port}/health")
-        }
+        None => local_health_url(cfg, &cfg.server.listen)?,
     };
-    let r = reqwest::Client::new()
+    let r = local_client()
         .get(&url)
         .timeout(Duration::from_secs(5))
         .send()
@@ -191,12 +203,14 @@ pub fn confirm(question: &str) -> std::io::Result<bool> {
 
 /// Prints whether the local `/health` endpoint answers.
 pub async fn print_health(cfg: &Config) {
-    let Some(port) = listen_port(&cfg.server.listen) else {
-        println!("health:  unknown listen address {:?}", cfg.server.listen);
-        return;
+    let url = match local_health_url(cfg, &cfg.server.listen) {
+        Ok(u) => u,
+        Err(e) => {
+            println!("health:  {e}");
+            return;
+        }
     };
-    let url = format!("http://127.0.0.1:{port}/health");
-    let res = reqwest::Client::new()
+    let res = local_client()
         .get(&url)
         .timeout(Duration::from_secs(3))
         .send()
@@ -245,6 +259,29 @@ pub fn init_logging(
     }
 }
 
+/// Serves `app` on `listener` until `stop`, in its own task.
+fn spawn_serve<L>(
+    listener: L,
+    app: axum::Router,
+    stop: CancellationToken,
+) -> tokio::task::JoinHandle<std::io::Result<()>>
+where
+    L: axum::serve::Listener<Addr = std::net::SocketAddr>,
+{
+    use axum::serve::ListenerExt;
+    tokio::spawn(
+        axum::serve(
+            // `tap_io` gives any listener whose address is a SocketAddr the
+            // connect info below (axum has it built in for TcpListener only).
+            listener.tap_io(|_| {}),
+            // The peer address throttles failed console logins.
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(stop.cancelled_owned())
+        .into_future(),
+    )
+}
+
 /// How long the old address keeps answering after the console moved the server.
 const OLD_LISTENER_GRACE: Duration = Duration::from_secs(10);
 
@@ -259,6 +296,14 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     // `goatgan bundle` refuses to open the data directory while this is held.
     let _lock = crate::bundle::DataLock::acquire(&cfg.data.dir)?;
+    // A configured certificate that does not load stops the start.
+    let tls = cfg
+        .server
+        .tls
+        .as_ref()
+        .map(crate::tls::Tls::load)
+        .transpose()?
+        .map(std::sync::Arc::new);
     let svc = crate::build(cfg).await?;
     // `server.listen`, or what the console set in its place.
     let wanted = crate::endpoint::listen_addr(&svc.endpoint.get().listen);
@@ -288,24 +333,23 @@ pub async fn serve(
     let console = state.console.clone();
     tokio::spawn(console.clone().run_stats(shutdown.clone()));
     let app = crate::http::router(state);
-    let serve_on = |listener: tokio::net::TcpListener, stop: CancellationToken| {
-        tokio::spawn(
-            axum::serve(
-                listener,
-                // The peer address throttles failed console logins.
-                app.clone()
-                    .into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .with_graceful_shutdown(stop.cancelled_owned())
-            .into_future(),
-        )
+    if let Some(t) = &tls {
+        t.spawn_reloader(shutdown.clone());
+    }
+    // The console's new `listen` gets the same TLS as the first one.
+    let serve_on = |listener: tokio::net::TcpListener, stop: CancellationToken| match &tls {
+        Some(t) => match crate::tls::listen(listener, t, stop.clone()) {
+            Ok(l) => spawn_serve(l, app.clone(), stop),
+            Err(e) => tokio::spawn(async move { Err(e) }),
+        },
+        None => spawn_serve(listener, app.clone(), stop),
     };
     let mut stop = shutdown.child_token();
     let mut server = serve_on(listener, stop.clone());
     // The console changes `server.listen` by handing over a listener it bound.
     let (rebind, mut rebinds) = tokio::sync::mpsc::channel(1);
     svc.endpoint.set_rebinder(rebind);
-    tracing::info!(%addr, base_url = %svc.endpoint.base_url(), repos = svc.repos().len(), "goatgan listening");
+    tracing::info!(%addr, tls = tls.is_some(), base_url = %svc.endpoint.base_url(), repos = svc.repos().len(), "goatgan listening");
     sup.ready(&addr);
 
     loop {

@@ -48,6 +48,7 @@ air gap as bundles, and keep building from what you have.
 | **Network modes** | `online` / `offline` / `auto`, switchable at runtime |
 | **Air-gap bundles** | Export and import repository content between disconnected networks |
 | **Auth** | Basic (password or token) and Bearer tokens, roles and scoped tokens, `npm login`, `docker login` |
+| **HTTPS** | Built-in TLS (`server.tls`) that picks up renewed certificate files without a restart, or a reverse proxy in front |
 | **Storage** | SQLite + sha256-addressed blobs with deduplication, local disk or S3-compatible, optional fsync |
 | **Browse** | Read-only `/browse/` pages for projects, versions and files, version badges, Markdown repository pages |
 | **Operations** | Admin console with live requests, audit log, cleanup policies, blob GC, Prometheus `/metrics`, OpenAPI with an optional reference page (`api.docs`) |
