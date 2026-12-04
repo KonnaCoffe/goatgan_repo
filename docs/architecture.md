@@ -2127,15 +2127,18 @@ telemetry:
 
 ## 12. 범위 밖과 앞으로 할 일
 
-### 12.1 CI
+### 12.1 브랜치와 릴리스 워크플로
 
-`.github/workflows/ci.yml`이 `main`에 push할 때와 pull request마다 Linux(`ubuntu-latest`), Windows(`windows-latest`),
-macOS(`macos-latest`)에서 `cargo build --workspace`만 돌려요. OS마다 다른 코드(`src/host/`)가 빌드되는지 봐요.
+브랜치는 셋으로 나눠요. `main`은 안정 릴리스, `develop`은 개발, `feature/<기능>`은 기능 하나예요. 기능 브랜치는 `develop`에서
+만들어 `develop`으로 병합하고, 릴리스할 때 `develop`을 pull request로 `main`에 병합한 뒤 그 커밋에 `vX.Y.Z` 태그를 붙여요.
 
-macOS 작업은 결과를 보고하지만 실패해도 실행 전체를 실패시키지 않아요(`continue-on-error`). 호스팅 macOS 러너를 오래 받지
-못하는 때가 있어서예요.
+워크플로는 `.github/workflows/release.yml` 하나예요. `main`의 릴리스 태그를 push할 때만 돌고, pull request와 브랜치 push에는
+돌지 않아요. 태그가 `main`에 없는 커밋이면 거절해요. Linux·Windows·macOS 패키지를 빌드해 릴리스에 올리므로 OS마다 다른
+코드(`src/host/`)가 빌드되는지도 여기서 봐요. "Run workflow"에 태그를 주면 그 릴리스를 다시 빌드해요.
 
-CI에 들어 있지 않아서 손으로 돌리는 것이에요.
+macOS 빌드는 실패해도 릴리스를 막지 않고 macOS 파일만 빠져요. 호스팅 macOS 러너를 오래 받지 못하는 때가 있어서예요.
+
+워크플로에 들어 있지 않아서 손으로 돌리는 것이에요.
 
 * `cargo clippy --workspace --all-targets -- -D warnings`
 * `cargo test --workspace`

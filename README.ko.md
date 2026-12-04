@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/KonnaCoffe/goatgan_repo/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/KonnaCoffe/goatgan_repo/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/KonnaCoffe/goatgan_repo/actions/workflows/release.yml"><img alt="Release" src="https://github.com/KonnaCoffe/goatgan_repo/actions/workflows/release.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="Rust 2021" src="https://img.shields.io/badge/rust-2021-orange.svg?logo=rust">
   <img alt="Platforms" src="https://img.shields.io/badge/platform-linux%20%7C%20windows%20%7C%20macOS-lightgrey.svg">

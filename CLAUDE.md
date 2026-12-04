@@ -33,6 +33,8 @@ cargo clippy -p goatgan-server --target x86_64-pc-windows-gnu -- -D warnings   #
 
 ## 규칙
 
+- 브랜치: `main`은 안정 릴리스, `develop`은 개발, `feature/<기능>`은 기능 하나. 기능 브랜치는 `develop`에서 만들고 PR도 `develop`으로
+  보낸다. 릴리스는 `develop` → `main` PR 병합 뒤 `main` 커밋에 `vX.Y.Z` 태그를 붙인다. 워크플로는 `release.yml` 하나이고 이 태그에서만 돈다.
 - 첫 세대 제품이다. 예전 버전·예전 설정·예전 DB와의 호환 코드, 이전 구현이나 다른 제품과의 비교·출처, 단계별 진행 기록을
   코드·주석·문서에 두지 않는다. 문서는 지금 구성을 현재형으로 적는다.
 - 커밋하는 파일에는 이전 구현, 예전 제품 이름, 참고한 다른 저장소 서버의 이름을 쓰지 않는다(참고 자료 위치는 커밋하지 않는 `CLAUDE.local.md`).
