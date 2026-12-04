@@ -322,6 +322,16 @@ async fn exercise(svc: &Service) {
     ops::repos::delete(svc, "admin", "all").await.unwrap();
     ops::repos::delete(svc, "admin", "Other").await.unwrap();
     assert!(db.blob_ref_mismatches("default").await.unwrap().is_empty());
+
+    // Writes at the same time: one blob under many paths and one path written
+    // many times keep their reference counts right.
+    let puts = (0..24).map(|i| {
+        let path = if i % 2 == 0 { "same/path.txt".to_string() } else { format!("many/{i}.txt") };
+        async move { put(svc, "files", &path, "shared body").await }
+    });
+    futures::future::join_all(puts).await;
+    assert_eq!(read(svc, "files", "same/path.txt").await, "shared body");
+    assert!(db.blob_ref_mismatches("default").await.unwrap().is_empty());
 }
 
 trait RepoId {
@@ -411,6 +421,15 @@ async fn copy_moves_every_row_to_another_database() {
         assert!(id > 1);
         assert_eq!(to.user_by_name("alice").await.unwrap().unwrap().username, "alice");
         from.close().await;
+
+        // And back out of the server into a new SQLite file.
+        let back = Db::open(&dir.path().join("back.db")).await.unwrap();
+        let returned = goatgan_server::db::copy(&to, &back).await.unwrap();
+        let rows = |c: &[(&str, i64)], t: &str| c.iter().find(|(n, _)| *n == t).map(|(_, n)| *n);
+        assert_eq!(rows(&returned, "assets"), rows(&copied, "assets"));
+        assert_eq!(rows(&returned, "repositories"), rows(&copied, "repositories").map(|n| n + 1));
+        assert_eq!(back.user_by_name("alice").await.unwrap().unwrap().username, "alice");
+        back.close().await;
         to.close().await;
         drop_database(&admin, &name).await;
     }

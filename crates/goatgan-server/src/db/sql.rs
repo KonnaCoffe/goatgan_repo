@@ -780,6 +780,26 @@ pub fn is_unique_violation(e: &anyhow::Error) -> bool {
     })
 }
 
+/// The database undid the statement to break a deadlock (or, on PostgreSQL,
+/// a serialization failure); running it again may succeed.
+pub fn is_deadlock(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        if let Some(e) = c.downcast_ref::<sqlx::Error>() {
+            // SQLSTATE 40001: MySQL's and MariaDB's deadlock (1213),
+            // PostgreSQL's serialization failure; 40P01: PostgreSQL's deadlock.
+            return e
+                .as_database_error()
+                .and_then(|d| d.code())
+                .is_some_and(|c| c == "40001" || c == "40P01");
+        }
+        if let Some(e) = c.downcast_ref::<tiberius::error::Error>() {
+            // 1205: chosen as the deadlock victim.
+            return e.code() == Some(1205);
+        }
+        false
+    })
+}
+
 /// Escapes `!`, `%` and `_` for a `LIKE … ESCAPE '!'` pattern. `!` rather
 /// than `\`: MySQL reads `\` in string literals itself.
 pub fn like_escape(s: &str) -> String {

@@ -9,15 +9,15 @@
 use anyhow::Context;
 use sha2::{Digest, Sha384};
 
-use super::backend::Pool;
+use super::backend::{Conns, Pool};
 use super::sql::q;
 
 pub(super) async fn run(pool: &Pool) -> anyhow::Result<()> {
-    match pool {
-        Pool::Sqlite(p) => sqlx::migrate!("./migrations").run(p).await?,
-        Pool::Postgres(p) => sqlx::migrate!("./migrations/postgres").run(p).await?,
-        Pool::MySql(p, _) => sqlx::migrate!("./migrations/mysql").run(p).await?,
-        Pool::SqlServer(_) => sqlserver(pool).await?,
+    match pool.conns() {
+        Conns::Sqlite(p) => sqlx::migrate!("./migrations").run(p).await?,
+        Conns::Postgres(p) => sqlx::migrate!("./migrations/postgres").run(p).await?,
+        Conns::MySql(p, _) => sqlx::migrate!("./migrations/mysql").run(p).await?,
+        Conns::SqlServer(_) => sqlserver(pool).await?,
     }
     Ok(())
 }
