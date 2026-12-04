@@ -2107,8 +2107,7 @@ macOS(`macos-latest`)에서 다음을 돌려요.
 * `cargo clippy --workspace --all-targets -- -D warnings`
 * `cargo test --workspace`
 
-`databases` 작업은 Linux에서 PostgreSQL 13, MySQL 8.0, MariaDB 10.6, SQL Server 2019 서비스 컨테이너를 띄우고
-`GOATGAN_TEST_DATABASES`에 그 주소를 넣어 `tests/databases.rs`를 돌려요(7.2). 이 변수가 없으면 그 시험은 SQLite만 돌려요.
+CI의 `tests/databases.rs`는 SQLite만 돌려요(7.2).
 
 macOS 작업은 결과를 보고하지만 실패해도 실행 전체를 실패시키지 않아요(`continue-on-error`). 호스팅 macOS 러너를 오래 받지
 못하는 때가 있어서예요.
@@ -2116,6 +2115,8 @@ macOS 작업은 결과를 보고하지만 실패해도 실행 전체를 실패�
 CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 
 * `cargo fmt --check`
+* DB 서버 시험: PostgreSQL 13, MySQL 8.0, MariaDB 10.6, SQL Server 2019를 띄우고 `GOATGAN_TEST_DATABASES`에 주소를 쉼표로 이어
+  `cargo test -p goatgan-server --test databases`(7.2)
 * systemd 컨테이너 안 deb·rpm 설치 시험(8.3, 8.5)
 * 관리자 권한 Windows에서 `packaging/windows/service-check.ps1`·`msi-check.ps1`
 * 설치본별 원격 업데이트와 되돌리기(14.7)
