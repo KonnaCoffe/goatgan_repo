@@ -963,7 +963,7 @@ impl Db {
 
     /// Deletes one session; returns its id if it existed.
     pub async fn delete_session(&self, id_hash: &str) -> anyhow::Result<Option<i64>> {
-        let mut tx = self.tx().await?;
+        let mut tx = self.write_tx().await?;
         let row: Option<(i64,)> = q("SELECT id FROM console_sessions WHERE id_hash=?")
             .bind(id_hash)
             .fetch_optional(&mut tx)
