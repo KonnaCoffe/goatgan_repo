@@ -26,7 +26,7 @@ pub const DEFAULT_PART_SIZE: usize = 16 * 1024 * 1024;
 /// `storages.<name>.s3` in goatgan.yaml. Empty strings mean "not set": credentials and
 /// region then come from the standard `AWS_*` environment variables.
 #[derive(Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct S3Config {
     /// `http(s)://host:port` of an S3-compatible server. Empty: AWS S3.
     pub endpoint: String,
