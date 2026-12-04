@@ -1,11 +1,16 @@
 #!/bin/sh
-# goatgan postinst: config permissions, data directory. The service runs as root
-# so the console can change the firewall rule.
+# goatgan postinst: the config file, data directory. The service runs as root
+# so the console can change the firewall rule. The config is not a conffile:
+# it is copied from /usr/share/goatgan once and then belongs to the
+# administrator, so an upgrade never stops to ask about it.
 # cargo-deb puts the systemd snippet (enable, start, restart on upgrade) at the marker
 # below. Do not write the marker anywhere else in this file.
 set -e
 
 if [ "$1" = "configure" ]; then
+    if [ ! -e /etc/goatgan/goatgan.yaml ]; then
+        install -D -m 0600 /usr/share/goatgan/goatgan.yaml /etc/goatgan/goatgan.yaml
+    fi
     # The config may hold upstream credentials: only root reads it.
     chown root:root /etc/goatgan/goatgan.yaml
     chmod 0600 /etc/goatgan/goatgan.yaml
