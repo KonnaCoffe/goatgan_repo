@@ -168,7 +168,7 @@ const ERR_BY_COMMAND = {
   "cleanup.run": { conflict: "이 저장소의 정리가 이미 돌고 있어요. 끝난 뒤에 다시 해 주세요.", not_found: "저장소가 이미 지워졌어요." },
   "gc.run": { conflict: "블롭 GC가 이미 돌고 있어요. 끝난 뒤에 다시 해 주세요." },
   "blobs.verify": { conflict: "블롭 검증이 이미 돌고 있어요. 끝난 뒤에 다시 해 주세요." },
-  "update.apply": { forbidden: "비밀번호가 맞지 않거나, 비밀번호로 로그인한 콘솔이 아니에요.", unavailable: "원격 업데이트가 꺼져 있거나 업데이트 도우미가 준비되지 않았어요.", conflict: "실행 중인 작업이 있거나 이미 업데이트를 적용하는 중이에요. 작업이 끝난 뒤에 다시 해 주세요.", not_found: "올라온 패키지가 바뀌었어요. 화면을 다시 확인해 주세요." },
+  "update.apply": { forbidden: "비밀번호가 맞지 않거나, 비밀번호로 로그인한 콘솔이 아니에요.", unavailable: "원격 업데이트가 꺼져 있거나 업데이트 도우미가 준비되지 않았어요.", conflict: "실행 중인 작업이 있거나 이미 업데이트를 적용하는 중이에요. 작업이 끝난 뒤에 다시 해 주세요.", not_found: "올라온 패키지가 바뀌었어요. 화면을 다시 확인해 주세요.", db_backup_required: "DB 마이그레이션이 있는 업데이트예요. DB를 백업한 뒤 확인란을 켜 주세요." },
   "update.cancel": { forbidden: "비밀번호로 로그인한 콘솔에서만 취소할 수 있어요.", conflict: "이미 적용하는 중이라 취소할 수 없어요." },
 };
 const ERR_GENERIC = {
@@ -2368,6 +2368,7 @@ function updateStagedSection(st) {
   const running = [...S.jobs.values()].filter((j) => j.state === "running").length;
   const ready = st.remote && st.helper;
   const when = draft(k + "when", "now");
+  const needBackup = st.databaseServer && p.newMigrations.length > 0;
   const cancel = (e) => act(e.currentTarget, () => send("update.cancel"), st.scheduled ? tr("예약을 취소하고 올린 패키지를 지웠어요.") : tr("올린 패키지를 지웠어요.")).then((r) => { if (r) { S.ui.upd = r; render(); } });
   const apply = async (btn) => {
     let at = null;
@@ -2376,9 +2377,11 @@ function updateStagedSection(st) {
       at = v ? Math.floor(new Date(v).getTime() / 1000) : NaN;
       if (!Number.isFinite(at) || at <= nowSec()) return toast(tr("앞으로 올 시각을 골라 주세요."), true);
     }
-    const r = await act(btn, () => send("update.apply", { version: p.version, at, password: S.draft[k + "pw"] || "" }),
+    if (needBackup && !S.draft[k + "backedUp"]) return toast(tr("DB를 백업했는지 확인해 주세요."), true);
+    const r = await act(btn, () => send("update.apply", { version: p.version, at, password: S.draft[k + "pw"] || "", dbBackedUp: !!S.draft[k + "backedUp"] }),
       at ? tr("{when}에 적용하도록 예약했어요.", { when: fmtWhen(at) }) : tr("업데이트를 시작했어요. 곧 서버가 다시 시작해요."));
     delete S.draft[k + "pw"];
+    delete S.draft[k + "backedUp"];
     if (r) {
       S.ui.upd = r;
       if (!at) S.ui.updWatch = { version: p.version, at: nowSec() - 5 };
@@ -2396,13 +2399,18 @@ function updateStagedSection(st) {
         : tr("없어요")),
       p.notes ? [el("dt", {}, tr("릴리스 노트")), el("dd", { style: "white-space:pre-wrap" }, /^https?:\/\/\S+$/.test(p.notes.trim()) ? el("a", { href: p.notes.trim(), target: "_blank", rel: "noopener" }, p.notes.trim()) : p.notes)] : null),
     el("p", { class: "note", style: "margin:12px 0 10px" },
-      tr("적용하는 동안 서버가 멈춰요. 바꾸기 전에 DB를 데이터 폴더의 backups에 복사해 두고, 새 버전이 뜨지 않으면 이전 버전으로 되돌려요."),
-      p.newMigrations.length ? " " + tr("DB 마이그레이션이 있어서 되돌리면 업데이트 뒤에 바뀐 내용은 잃어요.") : ""),
+      st.databaseServer
+        ? tr("적용하는 동안 서버가 멈춰요. 새 버전이 뜨지 않으면 이전 버전으로 되돌려요. DB 서버는 복사해 두지 않아요.")
+        : tr("적용하는 동안 서버가 멈춰요. 바꾸기 전에 DB를 데이터 폴더의 backups에 복사해 두고, 새 버전이 뜨지 않으면 이전 버전으로 되돌려요."),
+      p.newMigrations.length ? " " + (st.databaseServer
+        ? tr("DB 마이그레이션이 있어서 적용한 뒤에는 이 화면에서 되돌릴 수 없어요. 되돌리려면 이전 패키지를 설치하고 DB를 백업에서 복원해요.")
+        : tr("DB 마이그레이션이 있어서 되돌리면 업데이트 뒤에 바뀐 내용은 잃어요.")) : ""),
     running ? el("p", { class: "err", style: "margin:0 0 10px" }, tr("실행 중인 작업이 {count}개 있어요. 작업이 끝나야 적용할 수 있어요.", cnt(running)), " ", el("a", { href: "#/imports" }, tr("작업 보기"))) : null,
     st.service ? null : el("p", { class: "note", style: "margin:0 0 10px" }, tr("서비스로 실행하지 않아서 바꾼 뒤 서버를 직접 다시 시작해야 해요.")),
     scheduled ? el("div", { class: "confirm info", style: "margin:0 0 10px" }, tr("{when}에 적용하도록 예약돼 있어요. {user} 요청.", { when: fmtWhen(scheduled.notBefore), user: scheduled.requestedBy })) : null,
     !ready ? el("p", { class: "err", style: "margin:0 0 10px" }, !st.remote ? tr("원격 업데이트가 꺼져 있어서 적용할 수 없어요. 아래 켜는 방법을 봐 주세요.") : tr("업데이트 도우미가 준비되지 않아서 적용할 수 없어요. 아래 켜는 방법을 봐 주세요.")) : null,
     ready && !scheduled ? [
+      needBackup ? el("div", { style: "margin-bottom:8px" }, checkbox(k + "backedUp", tr("DB 서버를 백업했어요"), false)) : null,
       el("div", { class: "inline", style: "margin-bottom:8px" },
         field(tr("언제"), select(k + "when", [["now", "지금"], ["later", "시각 정하기"]], "now", () => render())),
         when === "later" ? field(tr("적용할 시각"), input(k + "at", { type: "datetime-local" })) : null),

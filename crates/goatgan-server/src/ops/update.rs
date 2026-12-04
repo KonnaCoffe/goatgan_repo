@@ -53,6 +53,9 @@ pub struct Status {
     pub last: Option<Outcome>,
     /// The newest release the daily check saw (`update.check`).
     pub latest: Option<String>,
+    /// The metadata is on a database server, which the update cannot copy:
+    /// an update that migrates it needs `dbBackedUp`.
+    pub database_server: bool,
 }
 
 fn settings(svc: &Service) -> OpResult<(PathBuf, UpdateConfig, Option<PathBuf>)> {
@@ -104,6 +107,7 @@ pub async fn status(svc: &Service) -> OpResult<Status> {
         applying: remote::read_json(&d.request()),
         last: remote::read_json(&d.result()).or_else(|| remote::read_json(&d.last_result())),
         latest,
+        database_server: !svc.db.is_file(),
     })
 }
 
