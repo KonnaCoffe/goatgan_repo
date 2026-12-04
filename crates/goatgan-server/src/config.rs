@@ -11,7 +11,7 @@ use crate::account::settings::{EmailConfig, SecurityConfig};
 use crate::visibility::Visibility;
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Config {
     pub server: ServerConfig,
     pub data: DataConfig,
@@ -69,7 +69,7 @@ impl Default for Config {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServerConfig {
     pub listen: String,
     pub base_url: String,
@@ -127,7 +127,7 @@ impl Default for ServerConfig {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct DataConfig {
     pub dir: PathBuf,
 }
@@ -158,7 +158,7 @@ pub enum StorageType {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct StorageConfig {
     #[serde(rename = "type")]
     pub kind: StorageType,
@@ -203,7 +203,7 @@ impl std::str::FromStr for NetworkMode {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct NetworkConfig {
     pub mode: NetworkMode,
     pub probe_url: String,
@@ -238,7 +238,7 @@ fn opt_duration<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Duratio
 
 /// Background upkeep (docs/architecture.md chapter 10).
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct MaintenanceConfig {
     /// How often download times collected in memory are written to the database.
     #[serde(deserialize_with = "duration")]
@@ -256,7 +256,7 @@ impl Default for MaintenanceConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct GcConfig {
     /// Run blob GC this often; empty = only when started by hand.
     #[serde(deserialize_with = "opt_duration")]
@@ -281,7 +281,7 @@ impl Default for GcConfig {
 
 /// `GET /metrics`.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct MetricsConfig {
     /// Serve metrics without credentials (for a scraper on a trusted network).
     /// Otherwise an admin's password or token is needed.
@@ -290,7 +290,7 @@ pub struct MetricsConfig {
 
 /// `telemetry` (docs/architecture.md 10.5).
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct TelemetryConfig {
     /// Off when absent.
     pub otlp: Option<OtlpConfig>,
@@ -298,7 +298,7 @@ pub struct TelemetryConfig {
 
 /// OTLP over HTTP with protobuf bodies.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct OtlpConfig {
     /// The collector's base URL; `/v1/traces` and `/v1/metrics` are added.
     pub endpoint: String,
@@ -331,7 +331,7 @@ impl Default for OtlpConfig {
 
 /// `database` (docs/architecture.md 7.3).
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct DatabaseConfig {
     /// `sqlite:<file>`, `postgres://`, `mysql://`, `mariadb://` or
     /// `sqlserver://`. Empty: `sqlite:<data.dir>/goatgan.db`.
@@ -394,7 +394,7 @@ impl HeaderValue {
 
 /// `update` (docs/architecture.md, 14).
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateConfig {
     /// Where `goatgan update` and the daily check find releases.
     pub source: String,
@@ -416,7 +416,7 @@ impl Default for UpdateConfig {
 
 /// `/mcp` (docs/architecture.md, 13).
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpConfig {
     /// Offer the tools that delete files (`libraries.delete`, `libraries.cleanup`).
     pub destructive: bool,
@@ -424,21 +424,21 @@ pub struct McpConfig {
 
 /// `/api/docs` (docs/control-ui.md 5.5).
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct ApiConfig {
     /// Serve the OpenAPI reference page at `/api/docs`.
     pub docs: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct FormatsConfig {
     pub extra_dir: Option<PathBuf>,
 }
 
 /// Language packs for the web pages (`crate::i18n`).
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct I18nConfig {
     /// `*.json` packs read at startup: new languages, or overrides of
     /// built-in messages. A missing folder adds nothing.
@@ -754,6 +754,20 @@ mod tests {
             group.settings.group.as_ref().unwrap().members[0],
             "maven-releases"
         );
+    }
+
+    #[test]
+    fn unknown_keys_are_refused() {
+        // A misspelled or retired key would otherwise fall back to the
+        // default silently (an S3 storage becoming an empty local one).
+        for yaml in [
+            "storage:\n  type: s3\n",
+            "server:\n  listn: \":8081\"\n",
+            "storages:\n  default:\n    s3:\n      bukket: x\n",
+        ] {
+            let err = serde_yaml::from_str::<Config>(yaml).unwrap_err().to_string();
+            assert!(err.contains("unknown field"), "{yaml}: {err}");
+        }
     }
 
     #[test]
