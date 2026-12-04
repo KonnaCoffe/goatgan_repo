@@ -436,8 +436,8 @@ fn routes() -> Vec<Route> {
             "/api/admin/server/endpoint",
             "/api/admin/server/endpoint",
             || json!({ "baseUrl": "https://repo.example.com" }),
-            [["system:edit"]],
-            SYSTEM
+            [["admin"]],
+            ADMIN
         ),
         route!(
             "GET",
@@ -1490,4 +1490,38 @@ async fn new_roles_log_in_to_npm_and_the_registry_but_not_the_console() {
     // npm tokens stay `read,write`: no management even for a manager.
     e.ok("GET", "/repository/a/f.txt", &token, none()).await;
     e.forbidden("GET", "/api/admin/repos", &token, none()).await;
+}
+
+#[tokio::test]
+async fn only_admins_give_a_repository_a_docker_domain() {
+    let e = world().await;
+    let manager = login("system_manager");
+    let repo = |name: &str| {
+        json!({ "name": name, "format": "docker", "kind": "hosted",
+                "settings": { "docker": { "domain": "reg.test" } } })
+    };
+    let (s, v) = e
+        .send("POST", "/api/admin/repos", Some(&manager), repo("d1"))
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    let (s, v) = e
+        .send("POST", "/api/admin/repos", Some(&e.admin), repo("d1"))
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    // Keeping or removing the domain stays with whoever edits the repository.
+    for settings in [json!({ "docker": { "domain": "reg.test" } }), json!({})] {
+        let (s, v) = e
+            .send("PUT", "/api/admin/repos/d1", Some(&manager), settings)
+            .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    let (s, v) = e
+        .send(
+            "PUT",
+            "/api/admin/repos/d1",
+            Some(&manager),
+            json!({ "docker": { "domain": "other.test" } }),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
 }

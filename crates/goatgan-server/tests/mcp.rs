@@ -468,3 +468,28 @@ async fn resources_are_the_api_and_the_rule_sets() {
         .await;
     assert!(v.get("error").is_some(), "{v}");
 }
+
+#[tokio::test]
+async fn importing_a_bundle_needs_what_rest_needs() {
+    let e = setup(false).await;
+    let args = json!({ "file": "ghost.tar", "create": true });
+    for scopes in [
+        &["system:edit"][..],
+        &["system:edit", "write"][..],
+        &["system:edit", "repo:create"][..],
+    ] {
+        let token = e.token("admin", scopes).await;
+        assert_eq!(
+            e.call(&token, "libraries.importBundle", args.clone()).await,
+            Err("forbidden".into()),
+            "{scopes:?}"
+        );
+    }
+    let token = e
+        .token("admin", &["system:edit", "write", "repo:create"])
+        .await;
+    assert_eq!(
+        e.call(&token, "libraries.importBundle", args).await,
+        Err("not_found".into())
+    );
+}

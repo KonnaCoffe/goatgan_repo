@@ -143,10 +143,17 @@ GET /repository/{repo}/{path}
        │              404 → 네거티브 캐시        오류 → serveStaleOnError면 stale 제공
        └─ group : 멤버를 순서대로 조회
                   룰의 merge가 비어 있으면 첫 히트, 있으면 Format::merge로 병합
+                  hosted 멤버에 그 패키지가 있으면 뒤의 proxy 멤버는 묻지 않아요
 PUT /repository/{repo}/{path}   (hosted만, write 권한)
   └─ 임시 파일에 스풀하며 sha256 → Format::validate_upload → 저장소별 락
      → redeploy 규칙 확인 → 블롭 저장 → assets upsert → Format::on_changed (메타데이터 재생성)
 ```
+
+**group의 hosted 우선**: 앞순위 hosted 멤버(중첩 group 안의 것 포함)가 가진 패키지는 뒤의 proxy 멤버에서 버전도 파일도
+받지 않아요. 공개 레지스트리에 같은 이름으로 올린 패키지가 내부 패키지를 대신하지 못해요. 패키지는 `Format::package_of`로
+정해요(maven2 `groupId:artifactId`, npm·NuGet·Cargo 패키지 이름, Docker 이미지). raw는 패키지가 없어 첫 히트 그대로예요.
+공개 패키지를 고쳐 hosted에 올리면 그 이름의 공개 버전은 group에서 보이지 않아요. 둘 다 필요하면 이름을 바꿔 올려요.
+proxy를 hosted보다 앞에 두면 이 규칙은 적용되지 않아요.
 
 **프로토콜 엔드포인트가 있는 포맷**(NuGet, npm, Cargo)은 `Format::intercepts()`가 참이에요. 이때 서버는 경로 끝의 `/` 하나를 떼고
 (`dotnet`이 붙여 보내요), 인증 뒤 `Format::intercept`에 먼저 물어봐요. hosted 쓰기 요청은 본문을 임시 파일로
@@ -154,6 +161,12 @@ PUT /repository/{repo}/{path}   (hosted만, write 권한)
 요청 경로를 저장 경로로 바꿔요(`v3/flatcontainer/Foo/...` → `foo/...`). `Format::public_path`가 참인 경로
 (NuGet 서비스 인덱스)는 로그인 없이 읽을 수 있어요. 이 메서드들은 모두 기본 구현이 있는 trait 메서드예요.
 NuGet은 `X-NuGet-ApiKey` 헤더의 `goatgan_` 토큰으로도 인증해요.
+
+`/repository/`와 `/v2/` 아래의 응답에는 `Content-Security-Policy: sandbox`와 `X-Content-Type-Options: nosniff`를 붙여요.
+업로드 때 내용을 검사하는 파일(`.pom`, Docker manifest·tag)은 메모리에 읽어서 16 MiB를 넘으면 400이에요.
+
+저장된 파일은 콘솔과 같은 출처라서, 브라우저가 열어도 로그인한 사람의 세션으로 스크립트가 돌지 않게 해요. 스스로 정책을
+정하는 서버 페이지는 그 값을 지켜요.
 
 ### 3.2 npm
 
@@ -236,6 +249,8 @@ Cargo는 sparse index 방식만 지원해요(`formats/cargo.yaml`, `goatgan-form
   `dep:`·`?/`를 쓰는 기능은 `features2`와 `v: 2`로, `pubtime` 추가). `.crate`를 먼저 저장하고 index를 실패하면 지워요.
 * 같은 버전(빌드 메타데이터만 다른 것 포함)과 대소문자만 다른 이름은 409로 막아요.
   일반 `DELETE`로 `.crate`를 지우면 `on_changed`가 그 버전 줄을 index에서 빼요.
+* hosted는 레지스트리 API로만 써요. 그 밖의 경로에 `PUT`하면 405이고, 일반 `DELETE`는 `admin` 역할만 해요.
+  index 파일이나 `.crate`를 직접 쓰면 소유자 확인을 지나치기 때문이에요. 메타데이터를 읽지 못하는 publish는 400이에요.
 * 인증: `cargo login` 토큰은 `Authorization` 헤더에 스킴 없이 들어와서, `goatgan_`로 시작하면 Bearer처럼 받아요.
   Cargo는 `config.json`을 먼저 익명으로 받고 401이면 토큰을 붙여 다시 요청해요. 그래서 `auth-required`는
   "이 요청이 인증되었는가"로 정해요. 비공개 저장소에서만 참이 돼요. Cargo 쪽은 인증 레지스트리에
@@ -459,6 +474,8 @@ WWW-Authenticate: Bearer realm="<server.baseUrl>/v2/token",service="<baseUrl의 
 * 챌린지의 realm은 그 도메인(`<baseUrl의 scheme>://<Host>/v2/token`)이에요. 도메인으로만 닿는 클라이언트도 토큰을 받을 수
   있고, 토큰 엔드포인트가 `Host`로 저장소를 알아요. `Host`에 포트가 붙어도 도메인과 맞으면 같은 저장소예요.
 * 도메인은 Docker 저장소에만, 소문자 호스트 이름(`host` 또는 `host:port`)으로, 저장소 하나에만 줄 수 있어요(아니면 400·409).
+  도메인을 주거나 바꾸는 것은 `admin`만 해요. 그 호스트의 레지스트리 전체(다른 저장소 이미지 이름까지)를 가져가기
+  때문이에요. 그대로 두거나 비우는 것은 `repo:edit`로 돼요.
   관리 API·콘솔 설정에서 바꾸면 바로 반영돼요. 비우면 해제예요. config 파일로 만든 저장소는 이 검사를 거치지 않아서 겹치면
   이름순 첫 저장소가 받아요.
 * `Host` 헤더만 봐요. 리버스 프록시는 원래 `Host`를 넘겨야 해요(nginx `proxy_set_header Host $host;`).
@@ -498,6 +515,7 @@ WWW-Authenticate: Bearer realm="<server.baseUrl>/v2/token",service="<baseUrl의 
 
 * `401` + Bearer 챌린지를 받으면 realm에서 토큰을 받아 한 번 더 보내요(Docker Hub, GHCR, Harbor가 쓰는 방식).
   proxy 설정의 `username`/`password`는 이 토큰 요청에 쓰고, https realm이나 upstream과 같은 호스트일 때만 보내요.
+  다른 출처로 리다이렉트된 곳의 챌린지는 따르지 않아요. realm을 마음대로 정해 비밀번호를 받아 갈 수 있기 때문이에요.
   토큰은 만료 전까지 메모리에 두지만, 요청은 매번 토큰 없이 먼저 보내서 upstream 요청이 두 번 나가요.
 * 토큰을 받고도 `401`/`403`이면(Docker Hub가 없거나 비공개인 저장소에 주는 응답) 404로 보고 네거티브 캐시해요.
 * Docker Hub(호스트 `registry-1.docker.io`, `docker.io` 등)에는 `/`가 없는 이름에 `library/`를 붙여 요청해요.
@@ -641,9 +659,9 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 | 요청 | 스코프 | 역할 | 더 보는 것 |
 |---|---|---|---|
 | `GET /api/admin/repos` | `system:read` 또는 `repo:edit` | A S | |
-| `POST /api/admin/repos` | `repo:create` | A S | group이면 멤버 읽기 |
+| `POST /api/admin/repos` | `repo:create` | A S | group이면 멤버 읽기, `docker.domain`을 주면 `admin` |
 | `GET /api/admin/repos/{name}` | `system:read` 또는 `repo:edit` | A S | |
-| `PUT /api/admin/repos/{name}` | `repo:edit` | A S | group이면 멤버 읽기, 정리 정책을 바꾸면 `write` |
+| `PUT /api/admin/repos/{name}` | `repo:edit` | A S | group이면 멤버 읽기, 정리 정책을 바꾸면 `write`, `docker.domain`을 바꾸면 `admin` |
 | `PUT /api/admin/repos/{name}/active` | `repo:edit` | A S | |
 | `DELETE /api/admin/repos/{name}` | `repo:delete` | A S | |
 | `DELETE /api/admin/repos/{name}/assets` | `repo:edit` + `write` | A S | |
@@ -661,6 +679,7 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 | `POST /api/admin/bundles/import` (`path`) | `admin` | A | 서버 파일 |
 | `GET /api/admin/network` | `system:read` | A S | |
 | `PUT /api/admin/network` | `system:edit` | A S | |
+| `PUT /api/admin/server/endpoint` | `admin` | A | |
 | `GET /api/admin/audit` | `system:read` | A S | |
 | `GET /api/admin/jobs`, `GET …/jobs/{id}` | `system:read` | A S | 저장소 스코프만 있으면 `?wait=true`로 결과를 받아요 |
 | `DELETE /api/admin/jobs/{id}` | `system:edit` | A S | |
@@ -722,6 +741,8 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 
 * 로그인 없이 받는 POST 네 개는 `X-Requested-With: goatgan`이 있어야 해요(없으면 403). 다른 출처의 페이지가 방문자의 브라우저로
   관리자를 만들거나 메일을 보내게 하지 못해요. npm 로그인 화면도 같은 방법을 써요.
+* 브라우저는 캐시한 Basic 인증을 다른 사이트의 요청에도 붙여요. 그래서 Basic으로 오는 바꾸기 요청은
+  `Sec-Fetch-Site`(없으면 `Origin`)가 다른 출처를 가리키면 403이에요. 브라우저가 아닌 클라이언트는 둘 다 보내지 않아요.
 
 ### 4.2 계정 정보
 
@@ -1266,6 +1287,7 @@ goatgan-server/src/host/
   포트를 잡지 못하면 실패로 보고하고 0이 아닌 코드로 종료해서 OS의 재시작 정책이 동작하게 해요.
 * **주소 바꾸기**: 듣는 주소(`server.listen`)와 서버 주소(`server.baseUrl`)는 콘솔 설정 화면(명령 `server.setEndpoint`)이나
   `PUT /api/admin/server/endpoint`로 실행 중에 바꿔요(`src/endpoint.rs`, `src/ops/server.rs`).
+  * `admin`만 바꿔요. 재설정 메일 링크, Docker 토큰 realm, npm 웹 로그인이 사람과 자격 증명을 `baseUrl`로 보내기 때문이에요.
   * 바꾼 값은 DB의 `server_settings`에 두고, 다음 시작부터도 설정 파일 값보다 앞서요. `null`이나 설정 파일과 같은 값을 보내면
     그 키를 지워 설정 파일 값으로 돌아가요.
   * 새 `listen`은 먼저 열어 보고, 열리면 저장해요. 열지 못하면 아무것도 바뀌지 않고 `400`이에요. 새 리스너로 바로 받기 시작하고,
@@ -2202,7 +2224,7 @@ claude mcp add --transport http goatgan http://repo.example.local:8081/mcp --hea
 | 도구 | 하는 일 | 권한 |
 |---|---|---|
 | `libraries.importArchive` `{ repo, uploadId, strip?, wait? }` | 에이전트가 REST `POST /api/admin/uploads`로 올린 zip·tar.gz를 hosted 저장소에 반입해요(`import.archive`) | `repo:<이름>:edit`와 `write` |
-| `libraries.importBundle` `{ file, repos?, map?, create?, wait? }` | 번들 폴더의 망분리 번들을 가져와요(`bundle.import`). `path`는 받지 않아요 | `system:edit` |
+| `libraries.importBundle` `{ file, repos?, map?, create?, wait? }` | 번들 폴더의 망분리 번들을 가져와요(`bundle.import`). `path`는 받지 않아요 | `system:edit`와 `write`, `create`면 `repo:create`도 |
 | `libraries.prefetch` `{ repo, paths[], wait? }` | proxy 저장소가 원격에서 받아 캐시에 채워요. 의존성 목록을 미리 받아 두는 용도예요. 작업과 감사 기록 이름은 `cache.prefetch`이고 결과는 `{ fetched, missing, failed }`예요. 호출당 1000개, `offline`이면 `unavailable`, proxy가 아니면 `bad_request` | `repo:<이름>:edit` |
 
 **라이브러리 일괄 삭제**

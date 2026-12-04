@@ -439,6 +439,21 @@ impl Format for Maven {
         format!("{group}:{artifact}")
     }
 
+    fn package_of(&self, path: &str) -> Option<String> {
+        let path = trim_checksum(path).map_or(path, |(b, _)| b);
+        if base(path) != METADATA {
+            return parse_coordinates(path).map(|c| self.project_key(&c.namespace, &c.name));
+        }
+        // `<group>/<artifact>[/<version>-SNAPSHOT]/maven-metadata.xml`
+        let mut dirs: Vec<&str> = path.split('/').collect();
+        dirs.pop();
+        if dirs.last().is_some_and(|d| d.ends_with("-SNAPSHOT")) {
+            dirs.pop();
+        }
+        let artifact = dirs.pop()?;
+        (!dirs.is_empty()).then(|| self.project_key(&dirs.join("."), artifact))
+    }
+
     fn version_order(&self) -> Option<fn(&str, &str) -> Ordering> {
         Some(compare_versions)
     }

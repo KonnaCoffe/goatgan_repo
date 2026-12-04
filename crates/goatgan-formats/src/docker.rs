@@ -368,6 +368,15 @@ impl Format for Docker {
         &self.rules
     }
 
+    fn package_of(&self, path: &str) -> Option<String> {
+        let (Stored::Blob(image, _)
+        | Stored::Manifest(image, _)
+        | Stored::Tag(image, _)
+        | Stored::TagList(image)
+        | Stored::Referrers(image, _)) = classify(path)?;
+        Some(image.into())
+    }
+
     fn parse_coordinates(&self, path: &str) -> Option<Coordinates> {
         let Some(Stored::Tag(name, tag)) = classify(path) else {
             return None;

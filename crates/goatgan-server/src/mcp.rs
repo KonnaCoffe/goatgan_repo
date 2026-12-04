@@ -30,7 +30,7 @@ use crate::auth::{Access, Principal, TOKEN_PREFIX};
 use crate::config::{CleanupPolicy, RepoKind};
 use crate::http::AppState;
 use crate::ops::{self, bad, conflict, forbidden, not_found, OpError, OpResult};
-use crate::permissions::{Permission, RepoAction};
+use crate::permissions::{Permission, RepoAction, Scope};
 use crate::service::Service;
 
 /// Most files one `libraries.delete` call removes.
@@ -647,6 +647,10 @@ impl Mcp {
                     wait,
                 } = args(a)?;
                 permitted(who, Permission::SystemEdit)?;
+                need(who.holds(Scope::Write), "the write scope")?;
+                if create {
+                    permitted(who, Permission::RepoCreate)?;
+                }
                 // Only files in the bundle folder: a server path reaches its configuration.
                 let id = ops::bundles::import(
                     svc,

@@ -295,3 +295,116 @@ async fn proxy_caches_forever_and_group_falls_through() {
     );
     assert_eq!(e.hits.load(Ordering::SeqCst), hits);
 }
+
+/// Repository files share the console's origin, so the browser must not run them.
+#[tokio::test]
+async fn files_are_served_sandboxed() {
+    let e = setup().await;
+    let f = "/repository/raw/page.html";
+    let put = e.call("PUT", f, true, "<script></script>").await.0;
+    assert_eq!(put, StatusCode::CREATED);
+    for method in ["GET", "HEAD"] {
+        let req = Request::builder()
+            .method(method)
+            .uri(f)
+            .body(Body::empty())
+            .unwrap();
+        let resp = e.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.headers()["content-security-policy"], "sandbox");
+        assert_eq!(resp.headers()["x-content-type-options"], "nosniff");
+    }
+}
+
+/// A host an upstream redirects to cannot ask for the upstream password.
+#[tokio::test]
+async fn a_redirect_target_gets_no_upstream_password() {
+    use axum::http::{header, HeaderMap};
+    let leaked = Arc::new(AtomicUsize::new(0));
+    let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let other_url = format!("http://{}", other.local_addr().unwrap());
+    let (seen, realm) = (leaked.clone(), format!("{other_url}/token"));
+    let app = axum::Router::new().fallback(move |uri: axum::http::Uri, h: HeaderMap| {
+        let (seen, realm) = (seen.clone(), realm.clone());
+        async move {
+            if uri.path() == "/token" {
+                if h.contains_key(header::AUTHORIZATION) {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                }
+                return (StatusCode::OK, HeaderMap::new(), r#"{"token":"t"}"#);
+            }
+            let mut out = HeaderMap::new();
+            let challenge = format!(r#"Bearer realm="{realm}""#);
+            out.insert(header::WWW_AUTHENTICATE, challenge.parse().unwrap());
+            (StatusCode::UNAUTHORIZED, out, "")
+        }
+    });
+    tokio::spawn(async move { axum::serve(other, app).await.unwrap() });
+    let up = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up_url = format!("http://{}/", up.local_addr().unwrap());
+    let app = axum::Router::new().fallback(move || {
+        let to = format!("{other_url}/file");
+        async move { axum::response::Redirect::temporary(&to) }
+    });
+    tokio::spawn(async move { axum::serve(up, app).await.unwrap() });
+
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = format!(
+        r#"
+data: {{ dir: '{}' }}
+network: {{ mode: online }}
+repositories:
+  - {{ name: mirror, format: raw, kind: proxy, anonymousRead: true, proxy: {{ url: "{up_url}", username: u, password: secret }} }}
+"#,
+        dir.path().display()
+    );
+    let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
+    let svc = goatgan_server::build(&cfg).await.unwrap();
+    goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
+        .await
+        .unwrap();
+    let app = goatgan_server::http::router(goatgan_server::http::AppState::new(svc, &cfg));
+    let req = Request::builder()
+        .uri("/repository/mirror/file")
+        .body(Body::empty())
+        .unwrap();
+    let status = app.oneshot(req).await.unwrap().status();
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(leaked.load(Ordering::SeqCst), 0);
+}
+
+/// A browser repeats a cached Basic login on another site's form post.
+#[tokio::test]
+async fn cross_site_basic_writes_are_refused() {
+    let e = setup().await;
+    let post = |headers: &'static [(&str, &str)]| {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/admin/gc")
+            .header("host", "repo.test")
+            .header("authorization", &e.admin);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let app = e.app.clone();
+        async move {
+            app.oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+                .status()
+        }
+    };
+    for h in [
+        &[("sec-fetch-site", "cross-site")][..],
+        &[("origin", "http://evil.test")][..],
+    ] {
+        assert_eq!(post(h).await, StatusCode::FORBIDDEN, "{h:?}");
+    }
+    for h in [
+        &[][..],
+        &[("sec-fetch-site", "same-origin")][..],
+        &[("origin", "http://repo.test")][..],
+    ] {
+        // Past the guard; a collection still running answers 409.
+        assert_ne!(post(h).await, StatusCode::FORBIDDEN, "{h:?}");
+    }
+}

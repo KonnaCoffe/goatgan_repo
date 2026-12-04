@@ -526,7 +526,8 @@ async fn group_merges_index_lines() {
     )
     .await;
 
-    // Anonymous reads through the group; hosted comes first and wins 0.1.0.
+    // Anonymous reads through the group; hosted comes first and holds the
+    // crate, so upstream's versions of it are not offered.
     let entries = lines(
         &e.want("GET", "/repository/cargo-public/de/mo/demo", None, "", 200)
             .await,
@@ -535,10 +536,9 @@ async fn group_merges_index_lines() {
         .iter()
         .map(|e| (e["vers"].as_str().unwrap(), e["cksum"].as_str().unwrap()))
         .collect();
-    assert_eq!(got.len(), 2);
+    assert_eq!(got.len(), 1);
     assert_eq!(got[0].0, "0.1.0");
     assert_ne!(got[0].1, "upstream");
-    assert_eq!(got[1], ("0.2.0", "up2"));
 
     // Downloads: first member that has it.
     assert_eq!(
@@ -598,8 +598,8 @@ async fn console_sees_where_index_files_came_from() {
     )
     .await;
     let demo = "/repository/cargo-public/de/mo/demo";
-    e.want("GET", demo, None, "", 200).await; // merged: upstream fetched
-    e.want("GET", demo, None, "", 200).await; // merged: both cached
+    e.want("GET", demo, None, "", 200).await; // hosted only
+    e.want("GET", demo, None, "", 200).await;
     let dl = "/repository/cargo-public/api/v1/crates/itoa/1.0.0/download";
     e.want("GET", dl, None, "", 200).await;
     e.want("GET", "/repository/cargo-public/config.json", None, "", 200)
@@ -612,7 +612,7 @@ async fn console_sees_where_index_files_came_from() {
         reported(&e),
         [
             ("cargo-hosted".into(), None, Outcome::Upload),
-            (public(), via("crates-io"), Outcome::Fetch),
+            (public(), via("cargo-hosted"), Outcome::Hit),
             (public(), via("cargo-hosted"), Outcome::Hit),
             (public(), via("crates-io"), Outcome::Fetch),
             (public(), None, Outcome::Hit),
@@ -896,4 +896,40 @@ async fn crate_owners() {
         404,
     )
     .await;
+}
+
+#[tokio::test]
+async fn only_owners_change_a_crate() {
+    let e = setup().await;
+    let alice = e.user("alice", Some("write")).await;
+    let bob = e.user("bob", Some("write")).await;
+    e.publish("owned", "0.1.0", &alice, 200).await;
+
+    // Metadata the owner check cannot read is refused, not skipped.
+    let mut meta = Vec::new();
+    let json = json!({ "name": "owned", "vers": "0.2.0", "deps": [], "features": {},
+                       "description": 1 })
+    .to_string();
+    let krate = b"\x1f\x8bCRATE";
+    meta.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    meta.extend_from_slice(json.as_bytes());
+    meta.extend_from_slice(&(krate.len() as u32).to_le_bytes());
+    meta.extend_from_slice(krate);
+    let new = "/repository/cargo-hosted/api/v1/crates/new";
+    e.want("PUT", new, Some(&bob), meta, 400).await;
+
+    // Index files and packages are written by the registry API only.
+    for path in [
+        "ow/ne/owned",
+        "crates/owned/owned-0.3.0.crate",
+        "api/v1/crates/owned/0.3.0/download",
+    ] {
+        let uri = format!("/repository/cargo-hosted/{path}");
+        e.want("PUT", &uri, Some(&bob), "x", 405).await;
+        e.want("PUT", &uri, Some(&e.admin), "x", 405).await;
+    }
+    for path in ["ow/ne/owned", "crates/owned/owned-0.1.0.crate"] {
+        let uri = format!("/repository/cargo-hosted/{path}");
+        e.want("DELETE", &uri, Some(&bob), "", 405).await;
+    }
 }
