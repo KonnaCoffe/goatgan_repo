@@ -85,13 +85,15 @@ pub async fn health_url(cfg: &Config) -> anyhow::Result<String> {
         .await?
         .unwrap_or_else(|| cfg.server.listen.clone());
     db.close().await;
-    let port = super::listen_port(&listen).with_context(|| format!("listen address {listen:?}"))?;
-    Ok(format!("http://127.0.0.1:{port}/health?verbose"))
+    Ok(format!(
+        "{}?verbose",
+        super::local_health_url(cfg, &listen)?
+    ))
 }
 
 /// Waits for `/health?verbose` to answer `version`.
 pub async fn wait_for_version(url: &str, version: &str, within: Duration) -> anyhow::Result<()> {
-    let c = reqwest::Client::new();
+    let c = super::local_client();
     let until = tokio::time::Instant::now() + within;
     let mut last = String::from("no answer");
     while tokio::time::Instant::now() < until {

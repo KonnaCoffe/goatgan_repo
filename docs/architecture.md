@@ -1176,10 +1176,33 @@ goatgan-server/src/host/
   * 새 `listen`은 먼저 열어 보고, 열리면 저장해요. 열지 못하면 아무것도 바뀌지 않고 `400`이에요. 새 리스너로 바로 받기 시작하고,
     이전 리스너는 10초 뒤에 닫아서 콘솔이 새 주소로 옮겨 갈 시간을 줘요.
   * 주소가 필요한 곳(콘솔 WebSocket의 허용 `Origin`, 보안 쿠키, npm 웹 로그인, OCI 토큰 realm, 재설정 메일 링크, 번들 출처,
-    둘러보기의 클라이언트 예시)은 쓸 때마다 지금 값을 읽어요. `baseUrl`이 없으면 `http://localhost:<포트>`로 추정해요.
+    둘러보기의 클라이언트 예시)은 쓸 때마다 지금 값을 읽어요. `baseUrl`이 없으면 `http://localhost:<포트>`(`server.tls`가 있으면 `https`)로 추정해요.
   * 콘솔 WebSocket은 `Origin`이 `baseUrl`의 출처이거나, 요청의 `Host`와 같은 호스트일 때 받아요. 그래서 `baseUrl`을 정하기 전에도
     다른 주소로 연 콘솔이 붙어요. 로그인 쿠키나 1회용 티켓이 따로 있어서 DNS rebinding으로는 붙지 못해요.
   * 감사 기록 `server.endpoint`를 남기고 `service` 토픽으로 새 값을 알려요.
+* **내장 TLS** (`server.tls`, `src/tls.rs`): 설정하면 `listen` 포트가 HTTPS만 받아요. 같은 포트에서 평문을 함께 받지 않고,
+  HTTP→HTTPS 리다이렉트 포트도 열지 않아요. 리버스 프록시 뒤에 두는 구성도 그대로 돼요.
+
+  ```yaml
+  server:
+    tls:
+      cert: /etc/goatgan/tls/fullchain.pem   # PEM 인증서 체인 (서버 인증서가 먼저)
+      key: /etc/goatgan/tls/privkey.pem      # PEM 개인키 (PKCS#8, PKCS#1 RSA, SEC1 EC)
+      reloadCheck: 30s                       # 파일이 바뀌었는지 보는 주기 (기본 30s)
+  ```
+
+  * 시작할 때 두 파일을 읽고 키가 인증서와 짝인지 확인해요. 읽지 못하면 서버가 뜨지 않아요. 상대 경로는 설정 파일 폴더 기준이에요.
+  * `reloadCheck`마다 두 파일의 수정 시각을 보고, 바뀌었으면 다시 읽어 바꿔 끼워요. 새 연결부터 새 인증서를 받아요. 읽지 못하거나
+    짝이 맞지 않으면(반쯤 쓴 파일 등) 경고 로그를 남기고 지금 인증서를 계속 써요. 다음에 파일이 또 바뀌면 다시 시도해요.
+    인증서 갱신 도구가 파일만 바꾸면 되고 서버를 다시 시작할 필요가 없어요. 파일 감시 API는 쓰지 않아요(NFS, Windows에서 일정하지 않아서).
+  * 핸드셰이크는 연결마다 따로 돌고 10초 안에 끝나야 해요. 느린 클라이언트가 다른 연결을 막지 않아요.
+  * TLS 1.2, 1.3. 암호 공급자는 aws-lc-rs예요. ALPN은 `http/1.1`만 알려요(서버가 HTTP/2를 켜지 않아서). 클라이언트 인증서(mTLS)는 받지 않아요.
+  * 콘솔에서 `listen`을 바꾸면 새 주소도 같은 인증서로 TLS예요.
+  * `goatgan healthcheck`, `service status`, 업데이트 뒤의 버전 확인은 `https://127.0.0.1:<포트>/health`로 물어요. 인증서의 이름이
+    127.0.0.1이 아니라서 이 요청만 인증서를 확인하지 않아요(이 PC로 가는 요청이고 비밀이 없어요).
+  * Linux 서비스(8.3)는 `ProtectSystem=strict`라 `/etc` 아래 파일은 읽을 수 있지만, `ProtectHome=true`라 `/home` 아래는 보지 못해요.
+    인증서는 `/etc/goatgan/tls`처럼 `/home` 밖에 둬요.
+  * 시험: `tests/tls.rs`(HTTPS 응답, 평문 요청 거절, 파일 교체 반영, 깨진 파일 무시, 콘솔의 주소 바꾸기 뒤 TLS, 짝이 맞지 않으면 시작 실패).
 * **방화벽**: 다른 PC가 서버에 닿도록 OS 방화벽 규칙을 확인하고 더하거나 지워요(`host/firewall.rs`). 콘솔 설정 화면(명령
   `server.firewall`, `server.setFirewall`), `GET`·`PUT /api/admin/server/firewall`, `service install --open-firewall`이 같은 코드예요.
 
@@ -1196,7 +1219,7 @@ goatgan-server/src/host/
   * 바꿀 때 감사 기록 `server.firewall`을 남겨요. `service uninstall`과 msi 제거는 규칙을 지워요.
 * **설정 경로 해석**: `--config` → `GOATGAN_CONFIG` → OS 기본 경로 → 내장 기본값 순서예요.
   서비스는 작업 디렉터리가 `/`나 `C:\Windows\System32`이므로, 설정 파일 안의 **상대 경로
-  (`data.dir`, `formats.extraDir`, `i18n.extraDir`)는 설정 파일이 있는 폴더 기준**으로 해석해요.
+  (`data.dir`, `formats.extraDir`, `i18n.extraDir`, `server.tls`의 `cert`·`key`)는 설정 파일이 있는 폴더 기준**으로 해석해요.
 
 | 항목 | Linux | Windows |
 |---|---|---|
@@ -1944,13 +1967,12 @@ CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 * 콘솔에 관한 제안은 [control-ui.md](control-ui.md) 7장에 있어요.
 * seed 명령(12.4)과 설정 파일의 `repositories`가 겹치는 범위. seed가 사용자·권한까지 다루는 쪽으로 나누려고 해요.
 * 저장소별 storage를 둘 때 중복 제거와 GC를 storage별로 나누는 방법.
-* 외부 DB를 둘 때 경로 길이 한도와 SQL Server 드라이버를 기본 빌드에 넣을지([next-features.md](next-features.md) 5.11).
+* 외부 DB를 둘 때 경로 길이 한도와 SQL Server 드라이버를 기본 빌드에 넣을지([next-features.md](next-features.md) 4.11).
 
 ### 12.4 앞으로 할 일
 
 | 넣을 것 | 내용 | 걸리는 점 |
 |---|---|---|
-| 내장 TLS | `server.tls: { cert, key }`(rustls). 인증서 파일이 바뀌면 다시 읽어요 | 지금은 리버스 프록시를 권해요. 넣은 뒤에도 둘 다 돼요 |
 | OTLP | 추적·지표를 OpenTelemetry로 내보내기(`telemetry.otlp`), 기본은 꺼짐 | Prometheus `GET /metrics`는 그대로예요 |
 | seed 명령 | `goatgan seed --file seed.yaml`로 저장소·사용자·권한·토큰을 한 번에 만들어요. 이미 있으면 건너뛰어요 | 설정 파일의 `repositories`와 겹쳐요(12.3) |
 | 저장소별 storage | storage를 여러 개 두고 저장소마다 고르기(로컬 여러 경로, S3 여러 버킷). 저장소는 만들 때 정한 storage에 묶여요 | 지금은 서버에 `BlobStore` 하나예요. 중복 제거와 GC가 storage별로 나뉘어요 |
@@ -1965,7 +1987,7 @@ CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 
 ### 13.1 엔드포인트: 같은 포트의 `/mcp`
 
-* 포트를 따로 열지 않아요. `server.listen`(예시 설정은 `:8081`)의 Axum 라우터에 `/mcp`가 붙어 있어요. 방화벽, TLS(리버스 프록시),
+* 포트를 따로 열지 않아요. `server.listen`(예시 설정은 `:8081`)의 Axum 라우터에 `/mcp`가 붙어 있어요. 방화벽, TLS(`server.tls`나 리버스 프록시),
   `server.baseUrl`은 다른 경로와 같아요.
 * 전송은 MCP 표준의 Streamable HTTP예요(공식 Rust SDK `rmcp`). 세션을 두지 않고(stateless) POST마다 JSON으로 답해요.
   서버를 다시 시작해도 클라이언트가 세션을 다시 맺을 필요가 없어요.

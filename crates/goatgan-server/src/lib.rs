@@ -36,6 +36,7 @@ pub mod search;
 pub mod server_api;
 pub mod service;
 pub mod throttle;
+pub mod tls;
 pub mod token_vault;
 pub mod update;
 pub mod update_api;

@@ -75,6 +75,35 @@ pub struct ServerConfig {
     /// Reverse proxies (addresses or CIDR blocks) whose `X-Forwarded-For` is
     /// believed; see [`crate::client_addr`]. Empty: nobody's.
     pub trusted_proxies: Vec<crate::client_addr::IpNet>,
+    /// HTTPS on `listen` instead of plain HTTP (docs/architecture.md 8.2).
+    pub tls: Option<TlsConfig>,
+}
+
+/// `server.tls`: the certificate chain and key in PEM files, read again when
+/// they change.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TlsConfig {
+    pub cert: PathBuf,
+    pub key: PathBuf,
+    /// How often the files are checked for changes.
+    #[serde(default = "default_reload_check", deserialize_with = "duration")]
+    pub reload_check: Duration,
+}
+
+fn default_reload_check() -> Duration {
+    Duration::from_secs(30)
+}
+
+impl ServerConfig {
+    /// `https` with `tls`, else `http`.
+    pub fn scheme(&self) -> &'static str {
+        if self.tls.is_some() {
+            "https"
+        } else {
+            "http"
+        }
+    }
 }
 
 impl Default for ServerConfig {
@@ -85,6 +114,7 @@ impl Default for ServerConfig {
             base_url_guessed: false,
             shutdown_timeout: Duration::from_secs(30),
             trusted_proxies: Vec::new(),
+            tls: None,
         }
     }
 }
@@ -465,7 +495,7 @@ impl Config {
         cfg.apply_env()?;
         if cfg.server.base_url.is_empty() {
             let port = cfg.server.listen.rsplit(':').next().unwrap_or("8081");
-            cfg.server.base_url = format!("http://localhost:{port}");
+            cfg.server.base_url = format!("{}://localhost:{port}", cfg.server.scheme());
             cfg.server.base_url_guessed = true;
         }
         cfg.server.base_url = cfg.server.base_url.trim_end_matches('/').to_string();
@@ -475,6 +505,13 @@ impl Config {
     fn resolve_relative(&mut self, base: &Path) {
         if self.data.dir.is_relative() {
             self.data.dir = clean_join(base, &self.data.dir);
+        }
+        if let Some(t) = self.server.tls.as_mut() {
+            for p in [&mut t.cert, &mut t.key] {
+                if p.is_relative() {
+                    *p = clean_join(base, p);
+                }
+            }
         }
         if let Some(d) = self.formats.extra_dir.as_mut().filter(|d| d.is_relative()) {
             *d = clean_join(base, d);
