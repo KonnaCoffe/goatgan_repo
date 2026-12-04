@@ -1499,10 +1499,13 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
 
 | 시점 | deb | rpm |
 |---|---|---|
-| 설치 | 설정 `root:root 0600` → `/var/lib/goatgan` `0750` → 활성화·시작 | 같음 (설정 파일 권한은 rpm이 바로 정해요) |
-| 업그레이드 | 수정한 설정은 유지(conffile, 바뀌었으면 dpkg가 물어봄) → `restart` | 수정한 설정은 유지(`%config(noreplace)`, 새 파일은 `.rpmnew`) → `try-restart` |
+| 설치 | `/usr/share/goatgan/goatgan.yaml`을 `/etc/goatgan/goatgan.yaml`로 복사(`root:root 0600`) → `/var/lib/goatgan` `0750` → 활성화·시작 | 같음 (설정 파일 권한은 rpm이 바로 정해요) |
+| 업그레이드 | 설정은 건드리지 않음 → `restart`(멈춰 있으면 시작) | 수정한 설정은 유지(`%config(noreplace)`, 새 파일은 `.rpmnew`) → 실행 중이면 `try-restart`, 멈췄지만 활성화돼 있으면 `%post`가 시작 |
 | 제거 | 중지·비활성화, 설정 파일은 남음(`remove`) | 중지·비활성화, 수정한 설정은 `.rpmsave`로 남음 |
 | purge | 설정 삭제. **데이터는 남김** | 해당 없음 |
+
+* deb의 설정 파일은 conffile이 아니에요. 처음 설치할 때 한 번 복사하고 그 뒤로는 관리자의 파일이라, 업그레이드가 설정 파일을 두고
+  묻다가 멈추지 않아요. 새 기본값은 `/usr/share/goatgan/goatgan.yaml`에 있어요.
 
 * rpm도 설치 때 활성화·시작해요(RHEL 계열은 보통 패키지 설치로 서비스를 켜지 않아요). 두 배포판에서 같은 절차로 운영하려는 것이고,
   실행 중인 systemd가 없으면(이미지 빌드, chroot) 활성화만 해요.
@@ -2021,6 +2024,9 @@ telemetry:
 설정 파일 안의 상대 경로는 설정 파일이 있는 폴더 기준이에요(8.2). 서비스로 실행하면 작업 디렉터리가 정해져 있지 않아서
 설정 파일 위치를 기준으로 삼아요. 설정 파일 없이 실행하면 작업 디렉터리 기준이에요.
 
+설정 파일에 모르는 키가 있으면 시작하지 않아요(`unknown field`). 잘못 쓴 키가 조용히 기본값으로 바뀌면, 예를 들어 S3 storage가
+빈 로컬 storage로 뜰 수 있어서예요. 저장소 정의(`repositories`)의 항목만 예외예요.
+
 ### 11.7 리버스 프록시 신뢰 (`server.trustedProxies`, `src/client_addr.rs`)
 
 클라이언트 주소는 연결 상대의 주소예요. 리버스 프록시 뒤에서는 `X-Forwarded-For`를 읽는데, 믿을 수 있는 상대가 보낸 요청에서만 읽어요.
@@ -2134,7 +2140,7 @@ CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 
 ### 12.4 앞으로 할 일
 
-자체 업데이트에서 고칠 점은 [next-features.md](next-features.md)에 있어요.
+지금 정해 둔 것은 없어요.
 
 ## 13. MCP와 에이전트
 
@@ -2302,9 +2308,9 @@ deb(`/var/lib/dpkg/info/goatgan.list`가 있을 때)나 rpm, Windows에서 `Prog
 | 설치 방식 | 교체 |
 |---|---|
 | tar.gz·zip | 새 바이너리를 `goatgan.new`로 풀고 `--version`이 패키지 버전인지 먼저 확인해요. 그 뒤 `goatgan` → `goatgan.old`, `goatgan.new` → `goatgan` 순서로 rename해요. Windows도 실행 중인 exe의 이름은 바꿀 수 있어요 |
-| deb | `dpkg -i <파일>` |
+| deb | `dpkg --force-confdef --force-confold -i <파일>` (설정 파일을 묻지 않아요) |
 | rpm | `rpm -U <파일>` |
-| msi | `msiexec /i <파일> /qn /l*v <data.dir>\update\msiexec.log` |
+| msi | `msiexec /i <파일> /qn /l*v <data.dir>\update\msiexec.log`. 실행 중인 `goatgan.exe`는 바로 바뀌지 않아서 CLI는 복사본으로 다시 실행해요(14.4) |
 | macOS | 압축 파일 설치와 같아요. 서비스가 없어서 다시 시작은 사람이 해요. 원격 업데이트(14.5)는 쓸 수 없어요 |
 | 컨테이너 | 바꾸지 않아요. 업데이트 패키지에 컨테이너용 파일이 없어서 `wrong_install`이에요. 새 이미지로 컨테이너를 다시 만들어요 |
 
@@ -2317,12 +2323,12 @@ deb(`/var/lib/dpkg/info/goatgan.list`가 있을 때)나 rpm, Windows에서 `Prog
    DB 폴더별 이름) 가운데 그 DB에 아직 없는 것이 있으면, 운영자가 DB를 백업했다는 확인(CLI `--db-backed-up`, 콘솔 `dbBackedUp`)이
    있어야 진행하고 없으면 `db_backup_required`로 거절해요.
 3. 위 표대로 바꿔요.
-4. 서비스를 시작하고 `/health?verbose`가 새 버전을 줄 때까지 기다려요(120초).
+4. 서비스를 시작하고(패키지가 이미 시작했으면 그대로) `/health?verbose`가 새 버전을 줄 때까지 기다려요(120초).
 5. 실패하면 압축 파일 설치는 `.old` 바이너리와 DB 백업을 되돌리고 다시 시작해요. deb·rpm·msi는 이전 패키지를 설치하고 DB를 백업에서
    복사하라고 결과에 적어요.
    DB 서버에 마이그레이션이 있던 업데이트는 바이너리를 되돌리지 않고, DB를 백업에서 복원하라고(`rollback_needs_db_restore`) 결과에 적어요.
-6. 결과를 `<data.dir>/update/result.json`에 써요. 서버는 시작할 때 이 파일을 읽어 감사 기록(`update.applied`, `update.rolledBack`,
-   `update.failed`)을 남기고 `last-result.json`으로 옮겨요.
+6. 결과를 `<data.dir>/update/result.json`에 써요. 서버는 시작할 때와 실행 중 30초마다 이 파일을 찾아 감사 기록(`update.applied`,
+   `update.rolledBack`, `update.failed`)을 남기고 `last-result.json`으로 옮겨요. 도우미는 새 서버가 뜬 뒤에 이 파일을 써요.
 
 `goatgan update rollback`은 압축 파일 설치를 가장 최근 백업과 `.old`로 되돌려요. 패키지 설치는 이전 패키지를 설치하는 것으로 되돌려요.
 DB 서버에 마이그레이션을 적용한 업데이트는 되돌리지 않고 `rollback_needs_db_restore`로 거절해요. 이전 바이너리는 새 스키마를 열지
@@ -2340,6 +2346,8 @@ goatgan update rollback                        직전 업데이트 되돌리기 
 `--db-backed-up`은 DB 서버(7.3)를 쓰고 패키지가 그 DB에 마이그레이션을 더할 때, 운영자가 DB를 백업했다는 확인이에요(14.3).
 
 * root 또는 관리자 권한으로 실행해요. `service install`처럼 스스로 권한을 올리지 않아요.
+* msi 설치본에서는 `<data.dir>\update\cli-<pid>\`에 자기 복사본을 만들어 같은 명령을 다시 실행하고, 그 복사본이 설치된 `goatgan.exe`를
+  바꿔요. 실행 중인 파일은 msiexec가 재부팅 뒤로 미루기 때문이에요.
 * 최신 버전은 `<update.source>/latest/download/SHA256SUMS`(서명 확인)에 있는 업데이트 패키지 이름에서 읽고, 받는 곳은 그 버전의
   `<update.source>/download/v<버전>/`이에요. `update.source`에 내부 raw 저장소 URL을 주면 같은 경로 구조로 거기서 받아요. 외부망
   goatgan이 raw proxy로 릴리스를 캐시하고 이송 번들(9장)로 넘기면 폐쇄망 서버도 이 길을 써요.
