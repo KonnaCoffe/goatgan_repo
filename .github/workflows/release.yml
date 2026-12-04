@@ -1,11 +1,10 @@
 name: Release
 
-# A pushed tag vX.Y.Z builds the packages and attaches them to the GitHub release of that tag
-# (created if missing). "Run workflow" with a tag rebuilds and replaces the files of an existing
-# release. Pull requests that touch packaging build everything without publishing.
+# A pushed tag vX.Y.Z on main builds the packages and attaches them to the GitHub release of that
+# tag (created if missing). "Run workflow" with a tag rebuilds and replaces the files of an existing
+# release. A tag on a commit that is not on main is refused.
 # Update packages and SHA256SUMS are signed with the RELEASE_SIGNING_KEY secret (an Ed25519
 # private key in PEM; its public key is crates/goatgan-server/update/release-keys.pem).
-# Pull requests sign with a throwaway key.
 # The release is published when Linux and Windows build; a macOS build that fails (hosted
 # macOS runners are sometimes unavailable) leaves the macOS files out. "Run workflow" with the
 # same tag later rebuilds everything and replaces the files and SHA256SUMS.
@@ -17,13 +16,6 @@ on:
       tag:
         description: "Tag to build, for example v0.1.0"
         required: true
-  pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - packaging/**
-      - crates/goatgan-server/wix/**
-      - crates/goatgan-server/Cargo.toml
-      - crates/goatgan-server/update/**
 
 env:
   CARGO_TERM_COLOR: always
@@ -36,7 +28,6 @@ jobs:
     outputs:
       ref: ${{ steps.v.outputs.ref }}
       version: ${{ steps.read.outputs.version }}
-      publish: ${{ steps.v.outputs.publish }}
     steps:
       - id: v
         env:
@@ -44,22 +35,30 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           case "$EVENT" in
-            push)              echo "ref=$GITHUB_REF_NAME"  >> "$GITHUB_OUTPUT"; echo publish=true  >> "$GITHUB_OUTPUT" ;;
-            workflow_dispatch) echo "ref=$INPUT_TAG"        >> "$GITHUB_OUTPUT"; echo publish=true  >> "$GITHUB_OUTPUT" ;;
-            *)                 echo "ref=$GITHUB_SHA"       >> "$GITHUB_OUTPUT"; echo publish=false >> "$GITHUB_OUTPUT" ;;
+            push)              echo "ref=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT" ;;
+            workflow_dispatch) echo "ref=$INPUT_TAG"       >> "$GITHUB_OUTPUT" ;;
           esac
       - uses: actions/checkout@v7
         with:
           ref: ${{ steps.v.outputs.ref }}
+          fetch-depth: 0
+      - name: The tag is on main
+        env:
+          REF: ${{ steps.v.outputs.ref }}
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$REF is not on main"
+            exit 1
+          fi
       - name: Read the version and match it to the tag
         id: read
         env:
           REF: ${{ steps.v.outputs.ref }}
-          PUBLISH: ${{ steps.v.outputs.publish }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ "$PUBLISH" = true ] && [ "$REF" != "v$version" ]; then
+          if [ "$REF" != "v$version" ]; then
             echo "::error::tag $REF does not match Cargo.toml version $version"
             exit 1
           fi
@@ -218,7 +217,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       V: ${{ needs.version.outputs.version }}
-      PUBLISH: ${{ needs.version.outputs.publish }}
       RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
     steps:
       - uses: actions/checkout@v7
@@ -231,14 +229,11 @@ jobs:
       - name: Signing key
         run: |
           key="$RUNNER_TEMP/release-key.pem"
-          if [ -n "$RELEASE_SIGNING_KEY" ]; then
-            printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
-          elif [ "$PUBLISH" = true ]; then
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
             echo "::error::the RELEASE_SIGNING_KEY secret is not set"
             exit 1
-          else
-            openssl genpkey -algorithm ed25519 -out "$key"
           fi
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
           chmod 600 "$key"
           echo "KEY=$key" >> "$GITHUB_ENV"
       - name: Update packages (one per platform, holding that platform's release files)
@@ -262,7 +257,7 @@ jobs:
 
   publish:
     needs: [version, linux, windows, macos, updates]
-    if: always() && needs.version.outputs.publish == 'true' && needs.updates.result == 'success'
+    if: always() && needs.updates.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
