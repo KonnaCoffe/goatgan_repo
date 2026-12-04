@@ -138,14 +138,22 @@ pub(crate) fn noted(mut resp: Response, note: RepoNote) -> Response {
     resp
 }
 
-/// Counts in-flight requests and publishes finished repository requests.
+/// Counts in-flight requests, publishes finished repository requests, and
+/// wraps each request in a span (exported with `telemetry.otlp.traces`).
 async fn track(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    use tracing::Instrument;
     let started = Instant::now();
     let method = req.method().clone();
+    let span = request_span(&req);
     st.console.inflight.fetch_add(1, Ordering::Relaxed);
-    let resp = next.run(req).await;
+    let resp = next.run(req).instrument(span.clone()).await;
     st.console.inflight.fetch_sub(1, Ordering::Relaxed);
+    span.record("http.response.status_code", resp.status().as_u16());
+    if resp.status().is_server_error() {
+        span.record("otel.status_code", "error");
+    }
     if let Some(note) = resp.extensions().get::<RepoNote>().cloned() {
+        span.record("goatgan.repo", note.repo.as_str());
         let status = resp.status();
         let outcome = note.outcome.unwrap_or(if status == StatusCode::NOT_FOUND {
             Outcome::Miss
@@ -169,6 +177,31 @@ async fn track(State(st): State<AppState>, req: Request, next: Next) -> Response
         });
     }
     resp
+}
+
+/// Named by the route template, not the path, so names stay few. A request
+/// that carries a W3C `traceparent` continues the caller's trace.
+fn request_span(req: &Request) -> tracing::Span {
+    use opentelemetry::propagation::TextMapPropagator;
+    use tracing_opentelemetry::OpenTelemetrySpanExt;
+    let route = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or("unmatched", |m| m.as_str());
+    let span = tracing::info_span!(
+        "http.request",
+        otel.name = %format!("{} {route}", req.method()),
+        otel.kind = "server",
+        otel.status_code = tracing::field::Empty,
+        http.request.method = %req.method(),
+        http.route = route,
+        http.response.status_code = tracing::field::Empty,
+        goatgan.repo = tracing::field::Empty,
+    );
+    let parent = opentelemetry_sdk::propagation::TraceContextPropagator::new()
+        .extract(&opentelemetry_http::HeaderExtractor(req.headers()));
+    let _ = span.set_parent(parent);
+    span
 }
 
 pub(crate) fn text(status: StatusCode, msg: impl Into<String>) -> Response {

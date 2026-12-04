@@ -54,6 +54,11 @@ tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 utoipa = { version = "6.0.0", features = ["axum_extras", "preserve_order", "preserve_path_order"] }
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2"] }
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace", "metrics"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "metrics"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "metrics"] }
+tracing-opentelemetry = { version = "0.34.0", default-features = false }
+opentelemetry-http = { version = "0.33.1", default-features = false }
 
 [dev-dependencies]
 ed25519-dalek = { version = "3.0.0", default-features = false }

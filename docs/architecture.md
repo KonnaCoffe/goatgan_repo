@@ -1834,6 +1834,34 @@ maintenance:
   요청은 group 이름으로 세고, upstream 상태는 실제로 답한 proxy 멤버에 매겨요.
 * 카운터는 프로세스 시작부터예요. 다시 켜면 0부터 세요(Prometheus `rate()`가 알아서 처리해요). 지운 저장소의 카운터는 다시 켤 때까지 남아요.
 * 저장 용량은 `assets`를 저장소별로 모으는 쿼리라 10초 동안 재사용해요.
+* 값은 한 번에 모은 `metrics::Snapshot`에서 나와요. `GET /metrics`는 이것을 텍스트로 찍고, OTLP(10.5)는 같은 값을 보내요.
+
+### 10.5 OpenTelemetry (`telemetry.otlp`, `src/telemetry.rs`)
+
+추적과 지표를 OpenTelemetry Collector로 보내요. 기본은 꺼져 있고 `telemetry.otlp`가 있으면 켜져요.
+
+```yaml
+telemetry:
+  otlp:
+    endpoint: http://otel-collector:4318     # /v1/traces, /v1/metrics를 붙여요
+    headers: { authorization: { env: OTLP_AUTH } }   # 값을 그대로 적거나 환경 변수에서 읽어요
+    traces: true
+    metrics: true
+    sampleRatio: 0.1                         # 새 추적 중 남기는 비율(기본 1)
+    interval: 60s                            # 지표 내보내기 주기
+    serviceName: goatgan
+```
+
+* OTLP/HTTP(protobuf)만 보내요. gRPC가 필요하면 Collector가 바꿔 줘요. 내보내기는 자기 스레드에서 돌아서 로그와 함께
+  런타임보다 먼저 시작해요(`host::init_logging`). 끝날 때 남은 스팬과 지표를 보내고 멈춰요.
+* **추적**: `tracing` 스팬이 OTLP 스팬이 돼요. 스팬은 HTTP 요청(`http.rs`의 `track`, 이름은 `GET /repository/{repo}/{*path}`처럼
+  라우트 틀), proxy의 upstream 요청(`upstream.fetch`), 작업(`job <이름>`, 시작부터 끝까지)이에요. DB 쿼리는 스팬을 만들지 않아요.
+* 들어온 요청의 W3C `traceparent`는 이어받고 표본 결정도 따라요. upstream으로 나가는 요청에는 넣지 않아요(공개 저장소에
+  내부 추적 ID를 보내지 않아요).
+* **지표**: 10.4의 counter·gauge가 같은 이름과 레이블로 나가요. 10초마다 모은 Snapshot을 observable 계기가 읽어요.
+  `goatgan_request_duration_seconds`는 요청이 끝날 때 OTel 히스토그램에 직접 기록해요(버킷은 10.4와 같아요).
+* 설정을 바꾸면 다시 시작해야 해요. 헤더의 환경 변수가 없거나 `sampleRatio`가 0~1 밖이면 서버가 뜨지 않아요.
+* 시험: `tests/otlp.rs`(가짜 Collector에 스팬과 지표가 도착하는지).
 
 ## 11. 세부 동작
 
@@ -2007,13 +2035,12 @@ CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 
 * 콘솔에 관한 제안은 [control-ui.md](control-ui.md) 7장에 있어요.
 * 저장소별 storage를 둘 때 중복 제거와 GC를 storage별로 나누는 방법.
-* 외부 DB를 둘 때 경로 길이 한도와 SQL Server 드라이버를 기본 빌드에 넣을지([next-features.md](next-features.md) 3.11).
+* 외부 DB를 둘 때 경로 길이 한도와 SQL Server 드라이버를 기본 빌드에 넣을지([next-features.md](next-features.md) 2.11).
 
 ### 12.4 앞으로 할 일
 
 | 넣을 것 | 내용 | 걸리는 점 |
 |---|---|---|
-| OTLP | 추적·지표를 OpenTelemetry로 내보내기(`telemetry.otlp`), 기본은 꺼짐 | Prometheus `GET /metrics`는 그대로예요 |
 | 저장소별 storage | storage를 여러 개 두고 저장소마다 고르기(로컬 여러 경로, S3 여러 버킷). 저장소는 만들 때 정한 storage에 묶여요 | 지금은 서버에 `BlobStore` 하나예요. 중복 제거와 GC가 storage별로 나뉘어요 |
 | 외부 DB | `database.url`로 PostgreSQL, SQL Server, MySQL, MariaDB. 없으면 SQLite | SQLite가 기본이에요. SQL Server는 sqlx가 지원하지 않아 드라이버가 따로예요 |
 

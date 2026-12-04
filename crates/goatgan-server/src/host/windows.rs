@@ -140,7 +140,11 @@ fn run_under_scm() -> anyhow::Result<()> {
         .parent()
         .map(|d| d.join("logs"))
         .unwrap_or_else(|| program_data().join(WINDOWS_DIR_NAME).join("logs"));
-    let _guard = super::init_logging(Some(&log_dir))?;
+    // Read before logging starts, which needs `telemetry`; a bad file is
+    // logged and reported below like any other start error.
+    let loaded = Config::load(Some(&config));
+    let otlp = loaded.as_ref().ok().and_then(|c| c.telemetry.otlp.as_ref());
+    let _guard = super::init_logging(Some(&log_dir), otlp)?;
 
     let token = CancellationToken::new();
     let stop = token.clone();
@@ -168,7 +172,7 @@ fn run_under_scm() -> anyhow::Result<()> {
 
     // Errors from here on are reported as a failed stop, so the SCM's
     // recovery actions (restart) apply to a bad configuration as well.
-    let res = Config::load(Some(&config))
+    let res = loaded
         .with_context(|| format!("load {}", config.display()))
         .and_then(|cfg| {
             let rt = tokio::runtime::Runtime::new()?;

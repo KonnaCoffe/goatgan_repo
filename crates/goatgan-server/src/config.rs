@@ -22,6 +22,8 @@ pub struct Config {
     pub repositories: Vec<RepoConfig>,
     pub maintenance: MaintenanceConfig,
     pub metrics: MetricsConfig,
+    /// Traces and metrics sent to an OpenTelemetry collector.
+    pub telemetry: TelemetryConfig,
     /// The `/mcp` endpoint for agents.
     pub mcp: McpConfig,
     /// The management API's reference page.
@@ -51,6 +53,7 @@ impl Default for Config {
             repositories: Vec::new(),
             maintenance: MaintenanceConfig::default(),
             metrics: MetricsConfig::default(),
+            telemetry: TelemetryConfig::default(),
             mcp: McpConfig::default(),
             api: ApiConfig::default(),
             security: SecurityConfig::default(),
@@ -273,6 +276,66 @@ pub struct MetricsConfig {
     /// Serve metrics without credentials (for a scraper on a trusted network).
     /// Otherwise an admin's password or token is needed.
     pub anonymous: bool,
+}
+
+/// `telemetry` (docs/architecture.md 10.5).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TelemetryConfig {
+    /// Off when absent.
+    pub otlp: Option<OtlpConfig>,
+}
+
+/// OTLP over HTTP with protobuf bodies.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OtlpConfig {
+    /// The collector's base URL; `/v1/traces` and `/v1/metrics` are added.
+    pub endpoint: String,
+    /// Sent with every export, e.g. `authorization`.
+    pub headers: std::collections::BTreeMap<String, HeaderValue>,
+    pub traces: bool,
+    pub metrics: bool,
+    /// Share of new traces kept (0 to 1). A request that arrives with a
+    /// `traceparent` follows the caller's decision.
+    pub sample_ratio: f64,
+    /// How often metrics are exported.
+    #[serde(deserialize_with = "duration")]
+    pub interval: Duration,
+    pub service_name: String,
+}
+
+impl Default for OtlpConfig {
+    fn default() -> Self {
+        Self {
+            endpoint: "http://localhost:4318".into(),
+            headers: Default::default(),
+            traces: true,
+            metrics: true,
+            sample_ratio: 1.0,
+            interval: Duration::from_secs(60),
+            service_name: "goatgan".into(),
+        }
+    }
+}
+
+/// A header value written out, or read from an environment variable.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum HeaderValue {
+    Value(String),
+    Env { env: String },
+}
+
+impl HeaderValue {
+    pub fn resolve(&self) -> anyhow::Result<String> {
+        match self {
+            HeaderValue::Value(v) => Ok(v.clone()),
+            HeaderValue::Env { env } => {
+                std::env::var(env).with_context(|| format!("environment variable {env} is not set"))
+            }
+        }
+    }
 }
 
 /// `update` (docs/architecture.md, 14).
