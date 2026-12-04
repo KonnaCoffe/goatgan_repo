@@ -118,6 +118,9 @@ struct UpdateArgs {
     /// The database server was backed up (needed when the update migrates one).
     #[arg(long)]
     db_backed_up: bool,
+    /// The installed binary to replace. Default: this one.
+    #[arg(long, hide = true)]
+    exe: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -377,6 +380,15 @@ async fn update(cfg: Config, args: UpdateArgs) -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    let installed = match &args.exe {
+        Some(p) => p.clone(),
+        None => exe()?,
+    };
+    if args.exe.is_none() && Target::of(installed.clone()).kind == update::InstallKind::Msi {
+        // msiexec cannot replace the goatgan.exe that is running this
+        // command until a reboot, so a copy runs the update.
+        std::process::exit(up::run_from_copy(&cfg.data.dir, &installed)?);
+    }
     let work = remote::Dirs::new(&cfg.data.dir)
         .root
         .join(format!("cli-{}", std::process::id()));
@@ -400,7 +412,7 @@ async fn update(cfg: Config, args: UpdateArgs) -> anyhow::Result<()> {
         let pkg = update::package::open(&file, &work.join("package"), &keys)
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         update::check_upgrade(&pkg.manifest, &current, args.allow_downgrade)?;
-        let target = Target::of(exe()?);
+        let target = Target::of(installed);
         println!(
             "{current} → {} ({} install{}, binary {})",
             pkg.manifest.version,

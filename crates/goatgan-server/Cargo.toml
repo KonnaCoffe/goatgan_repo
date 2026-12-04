@@ -100,12 +100,12 @@ hosted, proxy and group repositories. Runs as the systemd service goatgan."""
 maintainer-scripts = "../../packaging/debian/"
 assets = [
     ["target/release/goatgan", "usr/bin/", "755"],
-    ["../../packaging/linux/goatgan.yaml", "etc/goatgan/goatgan.yaml", "600"],
+    ["../../packaging/linux/goatgan.yaml", "usr/share/goatgan/goatgan.yaml", "644"],
     ["../../packaging/linux/goatgan-update.path", "usr/lib/systemd/system/", "644"],
     ["../../packaging/linux/goatgan-update.service", "usr/lib/systemd/system/", "644"],
     ["../../README.md", "usr/share/doc/goatgan/README.md", "644"],
 ]
-# Files under /etc are conffiles automatically: upgrades keep local edits.
+# No files under /etc: postinst copies the config there once (not a conffile).
 
 [package.metadata.deb.systemd-units]
 unit-scripts = "../../packaging/linux/"

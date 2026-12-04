@@ -438,7 +438,17 @@ pub async fn apply(
                 .and_then(|_| std::fs::rename(&new_bin, &t.exe))
                 .context("replace the binary")
         }
-        InstallKind::Deb => run("dpkg", &["-i".as_ref(), file.as_os_str()]),
+        // Never stop to ask about a changed configuration file: there is
+        // nobody to answer the helper.
+        InstallKind::Deb => run(
+            "dpkg",
+            &[
+                "--force-confdef".as_ref(),
+                "--force-confold".as_ref(),
+                "-i".as_ref(),
+                file.as_os_str(),
+            ],
+        ),
         InstallKind::Rpm => run("rpm", &["-U".as_ref(), file.as_os_str()]),
         InstallKind::Msi => {
             let log = cfg.data.dir.join("update").join("msiexec.log");
@@ -473,9 +483,12 @@ pub async fn apply(
             format!("installed {to}; start goatgan again to run it"),
         ));
     };
-    if t.kind == InstallKind::Archive {
-        println!("starting the service");
-        service("start")?;
+    // Packages restart a running service at most; the update stopped it.
+    println!("starting the service");
+    if let Err(e) = service("start") {
+        if t.kind == InstallKind::Archive {
+            return Err(e);
+        }
     }
     match wait_for_version(&health, &to, HEALTH_WAIT).await {
         Ok(()) => Ok(outcome(true, false, format!("{to} is running"))),
@@ -543,6 +556,23 @@ pub async fn rollback(cfg: &Config, t: &Target) -> anyhow::Result<Backup> {
         .context("no update of this binary to go back from")?;
     rollback_to(cfg, t, &b).await?;
     Ok(b)
+}
+
+/// `goatgan update` again from a copy of `exe`, replacing `exe` (`--exe`):
+/// an installer cannot replace a running binary. Returns the copy's exit code.
+pub fn run_from_copy(data_dir: &Path, exe: &Path) -> anyhow::Result<i32> {
+    let dir = Dirs::new(data_dir).root.join(format!("cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let copy = dir.join(exe.file_name().context("binary name")?);
+    std::fs::copy(exe, &copy).context("copy the binary for the update")?;
+    let status = std::process::Command::new(&copy)
+        .args(std::env::args_os().skip(1))
+        .arg("--exe")
+        .arg(exe)
+        .status()
+        .context("run the update from a copy");
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(status?.code().unwrap_or(1))
 }
 
 /// Where the helper copies a staged package before checking it again, out of
