@@ -300,8 +300,8 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | `tokens.revoke` | `{ id }` | `{}` | 그 토큰으로 붙은 콘솔 연결은 `4401`로 닫아요. 보관한 값도 함께 지워요 |
 | `cleanup.preview` | `{ repo, policy? }` | 정리 계획 `{ repo, policy, stored, remove, unused, snapshots, maxSize, sample }` | 아무것도 지우지 않아요. `policy`를 주면 저장된 정책 대신 써요([architecture.md](architecture.md) 10.1). 정책이 없거나 저장소 종류에 맞지 않으면 `bad_request` |
 | `cleanup.run` | `{ repo, policy? }` | `{ jobId }` | 정리를 작업으로 실행해요. 결과는 `{ removed, bytes, skipped, … }`. 같은 저장소가 이미 돌고 있으면 `conflict` |
-| `update.status` | `{}` | `{ current, remote, helper, installKind, service, staged, scheduled, applying, last, latest }` | 지금 버전, 원격 업데이트를 쓸 수 있는지(`remote`, `helper`), 올라온 패키지, 예약, 적용 중인 요청, 마지막 결과([architecture.md](architecture.md) 14.5). REST `GET /api/admin/update` |
-| `update.apply` | `{ version, at?, password }` | `update.status`와 같아요 | 올라온 패키지를 지금 또는 `at`(Unix 초)에 적용해요. 비밀번호로 로그인한 콘솔만 되고(토큰 연결은 `forbidden`), 자기 비밀번호를 다시 넣어요. `update.remote`가 꺼졌거나 도우미가 없으면 `unavailable`, 실행 중인 작업이 있거나 이미 적용 중이면 `conflict`, 올라온 버전과 다르면 `not_found` |
+| `update.status` | `{}` | `{ current, remote, helper, installKind, service, staged, scheduled, applying, last, latest, databaseServer }` | 지금 버전, 원격 업데이트를 쓸 수 있는지(`remote`, `helper`), 올라온 패키지, 예약, 적용 중인 요청, 마지막 결과, 메타데이터가 DB 서버에 있는지(`databaseServer`)([architecture.md](architecture.md) 14.5). REST `GET /api/admin/update` |
+| `update.apply` | `{ version, at?, password, dbBackedUp? }` | `update.status`와 같아요 | 올라온 패키지를 지금 또는 `at`(Unix 초)에 적용해요. 비밀번호로 로그인한 콘솔만 되고(토큰 연결은 `forbidden`), 자기 비밀번호를 다시 넣어요. `update.remote`가 꺼졌거나 도우미가 없으면 `unavailable`, 실행 중인 작업이 있거나 이미 적용 중이면 `conflict`, 올라온 버전과 다르면 `not_found`. DB 서버를 쓰는데 패키지에 새 마이그레이션이 있으면 `dbBackedUp: true`(운영자가 DB를 백업했다는 확인)가 있어야 하고, 없으면 `db_backup_required` |
 | `update.cancel` | `{}` | `update.status`와 같아요 | 예약을 취소하고 올라온 패키지를 지워요. 이미 적용 중이면 `conflict` |
 | `gc.run` | `{ dryRun? }` | `{ jobId }` | 블롭 GC([architecture.md](architecture.md) 10.3). `dryRun`이면 세기만 해요. 이미 돌고 있으면 `conflict` |
 | `blobs.verify` | `{}` | `{ jobId }` | 모든 블롭을 다시 읽어 sha256 주소와 맞춰 봐요([architecture.md](architecture.md) 3.5). 결과는 `{ scanned, bytes, corrupt, missing, bad }`(`bad[].storage`는 블롭이 있는 storage), 고치거나 지우지 않아요. REST는 `POST /api/admin/blobs/verify`, 감사 기록 `blobs.verify`(대상 없음). 이미 돌고 있으면 `conflict` |
@@ -611,7 +611,7 @@ goatgan-server/console/   index.html, console.css, console.js, 글꼴
     두 명령이 같은 함수(`ops::audit::time_arg`)로 읽어요. 형식이 틀리면 `bad_request`예요.
   * 빈 문자열과 빈 목록은 거르지 않는다는 뜻이에요. 조건은 모두 AND, `actions` 안은 OR예요.
   * `limit`이 500보다 크면 500으로 줄이고, 1보다 작으면 `bad_request`예요. 모르는 인자도 `bad_request`예요.
-  * `target`의 대소문자 무시는 SQLite `LIKE`라 ASCII만이에요. `actions` 접두사도 `LIKE`로 비교하고 이스케이프해요.
+  * `target`의 대소문자 무시는 SQLite에서 `LIKE`라 ASCII만이고, 다른 DB에서는 `LOWER`·`ILIKE`라 DB가 아는 문자 모두예요. `actions` 접두사도 `LIKE`로 비교하고 이스케이프해요.
 * **REST도 같은 거르기를 받아요.** `GET /api/admin/audit?user=&action=&target=&since=&until=`(`action`은 여러 번).
   응답은 배열이에요. 다음 페이지는 마지막 `id`를 `before`로 보내요.
   `limit`은 `audit.query`와 같아요. 기본 100이고 500보다 크면 500으로 줄이고, 1보다 작으면 400이에요. 숫자가 아닌 `limit`·`before`와 틀린 시각은 400이에요.
