@@ -99,6 +99,7 @@ fn rebuild(r: &Repo, formats: &HashMap<String, Arc<dyn Format>>) -> OpResult<Rep
         r.id,
         r.name.clone(),
         r.kind,
+        r.storage.clone(),
         f,
         r.settings.clone(),
         r.created_at,

@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -16,7 +17,7 @@ use super::{
 use crate::config::RepoKind;
 use crate::ops::{bad, conflict, not_found, OpResult};
 use crate::service::{valid_path, Service};
-use goatgan_storage::BlobReader;
+use goatgan_storage::{BlobReader, BlobStore};
 
 #[derive(Debug, Default, Clone)]
 pub struct ExportOptions {
@@ -34,6 +35,8 @@ pub struct ExportOptions {
 
 struct Blob {
     sha256: String,
+    /// A storage that holds it (of the first file that uses it).
+    store: Arc<dyn BlobStore>,
     size: u64,
     part: u32,
     /// How many files use this content (progress counts files).
@@ -151,7 +154,10 @@ pub async fn plan(
 
     let mut files = Vec::new();
     let mut infos = Vec::new();
+    // The storage each file's content is in.
+    let mut stores: HashMap<String, String> = HashMap::new();
     for r in &repos {
+        stores.insert(r.name.clone(), r.storage.clone());
         let mut n = 0;
         for a in svc.db.list_assets(r.id, &prefix).await? {
             if o.since.is_some_and(|s| a.cached_at < s) {
@@ -183,14 +189,17 @@ pub async fn plan(
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut blobs: Vec<Blob> = Vec::new();
     let mut missing = Vec::new();
-    let mut gone: HashMap<String, bool> = HashMap::new();
+    let mut gone: HashMap<(String, String), bool> = HashMap::new();
     let mut kept = Vec::with_capacity(files.len());
     for f in files {
-        let lost = match gone.get(&f.sha256) {
+        let storage = stores[&f.repo].clone();
+        let store = svc.stores.get(&storage);
+        let key = (storage, f.sha256.clone());
+        let lost = match gone.get(&key) {
             Some(l) => *l,
             None => {
-                let l = !svc.blobs.exists(&f.sha256).await.unwrap_or(false);
-                gone.insert(f.sha256.clone(), l);
+                let l = !store.exists(&f.sha256).await.unwrap_or(false);
+                gone.insert(key, l);
                 l
             }
         };
@@ -205,6 +214,7 @@ pub async fn plan(
                 index.insert(f.sha256.clone(), blobs.len());
                 blobs.push(Blob {
                     sha256: f.sha256.clone(),
+                    store,
                     size: f.size,
                     part: 1,
                     files: 1,
@@ -378,14 +388,13 @@ fn header(path: &str, size: u64, mtime: i64) -> io::Result<tar::Header> {
 /// `Ok(None)` when cancelled; partial files are removed on any early end.
 pub fn write(
     rt: &tokio::runtime::Handle,
-    svc: &Service,
     plan: &Plan,
     out_dir: &Path,
     p: &dyn Progress,
 ) -> anyhow::Result<Option<ExportResult>> {
     std::fs::create_dir_all(out_dir)?;
     let mut written: Vec<PathBuf> = Vec::new();
-    let res = write_parts(rt, svc, plan, out_dir, p, &mut written);
+    let res = write_parts(rt, plan, out_dir, p, &mut written);
     match res {
         Ok(Some(parts)) => {
             let mut repos = BTreeMap::new();
@@ -415,7 +424,6 @@ pub fn write(
 
 fn write_parts(
     rt: &tokio::runtime::Handle,
-    svc: &Service,
     plan: &Plan,
     out_dir: &Path,
     p: &dyn Progress,
@@ -447,7 +455,7 @@ fn write_parts(
             if p.cancelled() {
                 return Ok(None);
             }
-            let reader = rt.block_on(svc.blobs.open(&b.sha256))?;
+            let reader = rt.block_on(b.store.open(&b.sha256))?;
             let mut src = BlobRead {
                 rt,
                 r: reader,

@@ -312,6 +312,9 @@ pub struct RepoView {
     pub name: String,
     pub format: String,
     pub kind: RepoKind,
+    /// The named storage that holds its files; absent for a group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage: Option<String>,
     /// Unix seconds.
     pub created_at: i64,
     /// `false`: the repository is disabled and refuses every request.

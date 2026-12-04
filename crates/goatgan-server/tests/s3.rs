@@ -31,15 +31,16 @@ async fn maven_on_s3() {
         r#"
 data: {{ dir: '{data}' }}
 network: {{ mode: offline }}
-storage:
-  type: s3
-  s3:
-    endpoint: "{endpoint}"
-    bucket: "{bucket}"
-    region: "{region}"
-    prefix: "server-test/{run}"
-    accessKeyId: "{key}"
-    secretAccessKey: "{secret}"
+storages:
+  default:
+    type: s3
+    s3:
+      endpoint: "{endpoint}"
+      bucket: "{bucket}"
+      region: "{region}"
+      prefix: "server-test/{run}"
+      accessKeyId: "{key}"
+      secretAccessKey: "{secret}"
 repositories:
   - {{ name: releases, format: maven2, kind: hosted }}
   - {{ name: public, format: maven2, kind: group, anonymousRead: true, group: {{ members: [releases] }} }}
@@ -51,7 +52,7 @@ repositories:
         secret = env("GOATGAN_TEST_S3_SECRET_KEY").unwrap_or_default(),
     );
     let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
-    assert_eq!(cfg.storage.kind, StorageType::S3);
+    assert_eq!(cfg.storages["default"].kind, StorageType::S3);
     let svc = goatgan_server::build(&cfg).await.unwrap();
     goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
         .await
@@ -109,7 +110,7 @@ repositories:
     assert_eq!(s, StatusCode::OK);
     assert!(String::from_utf8_lossy(&meta).contains("<version>1.0</version>"));
 
-    let s3 = S3Store::new(&cfg.storage.s3).unwrap();
+    let s3 = S3Store::new(&cfg.storages["default"].s3).unwrap();
     assert!(s3.exists(&sha256_hex(&jar)).await.unwrap());
     assert!(!dir.path().join("blobs").exists());
     // Spool files are gone once uploaded.

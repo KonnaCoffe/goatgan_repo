@@ -43,6 +43,16 @@ impl Service {
         let pol = r.rules.matches(p).ok_or_else(|| {
             Error::BadRequest(format!("path not allowed by {} rules", r.format.name()))
         })?;
+        // A link shares the stored content, so both must be in one storage;
+        // otherwise the client uploads the bytes.
+        let same_storage = src.repo_id == r.id
+            || self
+                .repos()
+                .iter()
+                .any(|o| o.id == src.repo_id && o.storage == r.storage);
+        if !same_storage {
+            return Err(Error::NotFound);
+        }
         if r.format
             .content_sha256(p)
             .is_some_and(|want| want != src.blob_sha256)
@@ -76,7 +86,7 @@ impl Service {
                 last_modified: "",
             })
             .await?;
-        self.drop_blob(orphan).await;
+        self.drop_blob(r, orphan).await;
         drop(_g);
         self.index_path(r, p).await;
         Ok(())

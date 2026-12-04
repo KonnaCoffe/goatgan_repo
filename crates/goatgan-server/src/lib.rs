@@ -131,6 +131,7 @@ pub(crate) fn repo_from_row(row: db::RepoRow, format: Arc<dyn Format>) -> anyhow
         row.id,
         row.name,
         kind,
+        row.storage,
         format,
         settings,
         row.created_at,
@@ -139,28 +140,61 @@ pub(crate) fn repo_from_row(row: db::RepoRow, format: Arc<dyn Format>) -> anyhow
     .with_context(|| format!("repository {name}"))
 }
 
-async fn open_blobs(cfg: &Config) -> anyhow::Result<Arc<dyn goatgan_storage::BlobStore>> {
-    Ok(match cfg.storage.kind {
-        StorageType::Local => Arc::new(
-            goatgan_storage::LocalStore::open(
-                cfg.data.dir.join("blobs"),
-                cfg.storage.fsync == Fsync::Always,
-            )
-            .await?,
-        ),
-        StorageType::S3 => {
-            let s3 = &cfg.storage.s3;
-            tracing::info!(endpoint = %s3.endpoint, bucket = %s3.bucket, prefix = %s3.prefix, "blob storage: s3");
-            Arc::new(goatgan_storage::S3Store::new(s3)?)
+/// Opens every storage in `storages`. Two storages may not share a folder
+/// or a bucket prefix: GC of one would take the other's content for strays.
+async fn open_stores(cfg: &Config) -> anyhow::Result<service::Stores> {
+    let mut by_name = std::collections::BTreeMap::new();
+    // Paths compare by component, so `/` and `\` spell the same folder.
+    #[derive(PartialEq)]
+    enum Place {
+        Local(std::path::PathBuf),
+        S3(String),
+    }
+    let mut places: Vec<(Place, &str)> = Vec::new();
+    for (name, s) in &cfg.storages {
+        anyhow::ensure!(
+            ops::repos::valid_name(name),
+            "storages: invalid name {name:?} (use letters, digits, '.', '_', '-')"
+        );
+        let (place, store): (Place, Arc<dyn goatgan_storage::BlobStore>) = match s.kind {
+            StorageType::Local => {
+                let dir = cfg.storage_dir(name, s);
+                let place = Place::Local(dir.clone());
+                let store = goatgan_storage::LocalStore::open(dir, s.fsync == Fsync::Always)
+                    .await
+                    .with_context(|| format!("storage {name}"))?;
+                (place, Arc::new(store))
+            }
+            StorageType::S3 => {
+                let s3 = &s.s3;
+                tracing::info!(storage = %name, endpoint = %s3.endpoint, bucket = %s3.bucket, prefix = %s3.prefix, "blob storage: s3");
+                let place = Place::S3(format!("{} {} {}", s3.endpoint, s3.bucket, s3.prefix));
+                let store =
+                    goatgan_storage::S3Store::new(s3).with_context(|| format!("storage {name}"))?;
+                (place, Arc::new(store))
+            }
+        };
+        if let Some((_, other)) = places.iter().find(|(p, _)| *p == place) {
+            anyhow::bail!("storages {other} and {name} point at the same place");
         }
-    })
+        places.push((place, name));
+        by_name.insert(name.clone(), store);
+    }
+    service::Stores::new(by_name)
 }
 
 /// Opens storage, applies the config's repositories and returns the service.
 pub async fn build(cfg: &Config) -> anyhow::Result<Arc<Service>> {
     std::fs::create_dir_all(&cfg.data.dir)?;
     let db = Db::open(&cfg.data.dir.join("goatgan.db")).await?;
-    let blobs = open_blobs(cfg).await?;
+    let stores = open_stores(cfg).await?;
+    // A repository keeps the storage it was made with.
+    for (repo, storage) in db.repo_storages().await? {
+        anyhow::ensure!(
+            stores.contains(&storage),
+            "repository {repo} uses storage {storage:?}, which is not under storages in the configuration"
+        );
+    }
     let spool_dir = cfg.data.dir.join("tmp");
     std::fs::create_dir_all(&spool_dir)?;
     // A bad `email` or password rule stops the start before anything is made.
@@ -178,7 +212,7 @@ pub async fn build(cfg: &Config) -> anyhow::Result<Arc<Service>> {
     let net = Arc::new(Network::new(&cfg.network, http.clone(), events.clone()));
     let svc = Arc::new(Service::new(
         db.clone(),
-        blobs,
+        stores,
         spool_dir,
         net,
         events,

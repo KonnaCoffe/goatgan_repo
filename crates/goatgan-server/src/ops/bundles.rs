@@ -124,7 +124,7 @@ pub async fn export(svc: &Arc<Service>, who: &str, args: ExportArgs) -> OpResult
     let rt = tokio::runtime::Handle::current();
     tokio::spawn(async move {
         let run = tokio::task::spawn_blocking(move || {
-            let res = export::write(&rt, &svc, &plan, &out, &h);
+            let res = export::write(&rt, &plan, &out, &h);
             (res, h, svc, plan)
         });
         let Ok((res, h, svc, plan)) = run.await else {

@@ -28,12 +28,14 @@ mod intercept;
 mod members;
 mod npm_search;
 mod projects;
+mod stores;
 mod verify;
 pub use bundle::Site;
 pub use cleanup::{check_policy as cleanup_check, CleanupPlan, CleanupReport};
 pub use docs::DocCache;
 pub use gc::{GcOptions, GcReport};
 pub use intercept::{Incoming, MAX_BODY};
+pub use stores::Stores;
 pub use verify::{BadBlob, VerifyReport};
 mod oci;
 
@@ -68,6 +70,8 @@ pub struct Repo {
     pub id: i64,
     pub name: String,
     pub kind: RepoKind,
+    /// The named storage that holds its files (`storages` in the config).
+    pub storage: String,
     pub format: Arc<dyn Format>,
     /// The format's rules with this repository's overrides applied.
     pub rules: RuleSet,
@@ -83,6 +87,7 @@ impl Repo {
         id: i64,
         name: String,
         kind: RepoKind,
+        storage: String,
         format: Arc<dyn Format>,
         settings: RepoSettings,
         created_at: i64,
@@ -95,6 +100,7 @@ impl Repo {
             id,
             name,
             kind,
+            storage,
             format,
             rules,
             settings,
@@ -126,6 +132,8 @@ pub struct Served {
     pub content_type: String,
     pub size: u64,
     pub sha256: Option<String>,
+    /// The storage a `Body::Blob` comes from, for ranged reads by `sha256`.
+    pub store: Option<Arc<dyn BlobStore>>,
     pub body: Body,
     /// Where the bytes came from, for the console.
     pub outcome: Outcome,
@@ -139,6 +147,7 @@ impl Served {
             content_type: content_type.into(),
             size: data.len() as u64,
             sha256: Some(hex::encode(Sha256::digest(&data))),
+            store: None,
             body: Body::Bytes(data.into()),
             outcome: Outcome::Hit,
             via: None,
@@ -206,8 +215,9 @@ impl KeyedLocks {
 
 pub struct Service {
     pub db: Db,
-    pub blobs: Arc<dyn BlobStore>,
-    /// Spool files for uploads and imports, handed to `blobs.put_file` when complete.
+    /// Blob storages by name; a repository uses the one it names.
+    pub stores: Stores,
+    /// Spool files for uploads and imports, handed to `put_file` when complete.
     spool_dir: PathBuf,
     pub net: Arc<Network>,
     pub events: Arc<Events>,
@@ -298,7 +308,7 @@ impl Service {
 
     pub fn new(
         db: Db,
-        blobs: Arc<dyn BlobStore>,
+        stores: Stores,
         spool_dir: PathBuf,
         net: Arc<Network>,
         events: Arc<Events>,
@@ -307,7 +317,7 @@ impl Service {
         Self {
             uploads: crate::uploads::Uploads::new(spool_dir.clone()),
             db,
-            blobs,
+            stores,
             spool_dir,
             net,
             jobs: Arc::new(crate::jobs::Jobs::new(events.clone())),
@@ -327,6 +337,24 @@ impl Service {
             vault: Default::default(),
             endpoint: Default::default(),
         }
+    }
+
+    /// The storage of `r`'s files.
+    pub fn blobs_of(&self, r: &Repo) -> Arc<dyn BlobStore> {
+        self.stores.get(&r.storage)
+    }
+
+    /// The storage of the repository with id `repo_id` (an asset's).
+    pub fn blobs_of_id(&self, repo_id: i64) -> Arc<dyn BlobStore> {
+        let storage = self
+            .repos
+            .read()
+            .unwrap()
+            .values()
+            .find(|r| r.id == repo_id)
+            .map(|r| r.storage.clone());
+        self.stores
+            .get(storage.as_deref().unwrap_or(crate::config::DEFAULT_STORAGE))
     }
 
     pub fn set_repos(&self, repos: Vec<Repo>) {
@@ -419,7 +447,8 @@ impl Service {
     }
 
     async fn open_asset(&self, a: &Asset) -> Result<Served> {
-        let reader = self.blobs.open(&a.blob_sha256).await.inspect_err(|_| {
+        let store = self.blobs_of_id(a.repo_id);
+        let reader = store.open(&a.blob_sha256).await.inspect_err(|_| {
             tracing::error!(path = %a.path, sha256 = %a.blob_sha256, "blob missing for asset");
         })?;
         self.maintenance.access.touch(a.id);
@@ -427,6 +456,7 @@ impl Service {
             content_type: a.content_type.clone(),
             size: a.size as u64,
             sha256: Some(a.blob_sha256.clone()),
+            store: Some(store),
             body: Body::Blob(reader),
             outcome: Outcome::Hit,
             via: None,
@@ -747,7 +777,7 @@ impl Service {
     ) -> anyhow::Result<()> {
         {
             let _g = self.blob_lock.lock().await;
-            self.blobs.put_file(&s.path, &s.sha256).await?;
+            self.blobs_of(r).put_file(&s.path, &s.sha256).await?;
             let orphan = self
                 .db
                 .upsert_asset(&NewAsset {
@@ -763,15 +793,16 @@ impl Service {
                     last_modified,
                 })
                 .await?;
-            self.drop_blob(orphan).await;
+            self.drop_blob(r, orphan).await;
         }
         self.index_path(r, p).await;
         Ok(())
     }
 
-    async fn drop_blob(&self, orphan: Option<String>) {
+    /// Deletes content no row of `r`'s storage refers to any more.
+    async fn drop_blob(&self, r: &Repo, orphan: Option<String>) {
         if let Some(sha) = orphan {
-            if let Err(e) = self.blobs.delete(&sha).await {
+            if let Err(e) = self.blobs_of(r).delete(&sha).await {
                 tracing::warn!(sha256 = %sha, err = %e, "delete orphan blob");
             }
         }
@@ -852,7 +883,7 @@ impl Service {
             // The server answers with its own checksum; a stored one would only go stale.
             let lock = self.repo_locks.get(&r.id.to_string());
             let _guard = lock.lock().await;
-            self.remove(r.id, p).await?;
+            self.remove(r, p).await?;
             return Ok(());
         }
 
@@ -969,7 +1000,7 @@ impl Service {
         }
         let lock = self.repo_locks.get(&r.id.to_string());
         let _guard = lock.lock().await;
-        if !self.remove(r.id, p).await? {
+        if !self.remove(r, p).await? {
             return Err(Error::NotFound);
         }
         r.format
@@ -989,7 +1020,7 @@ impl Service {
         let _guard = lock.lock().await;
         let mut removed = Vec::new();
         for a in self.db.list_assets(r.id, prefix).await? {
-            if self.remove(r.id, &a.path).await? {
+            if self.remove(r, &a.path).await? {
                 removed.push(a.path);
             }
         }
@@ -1004,7 +1035,7 @@ impl Service {
         if r.kind != RepoKind::Proxy {
             return Err(Error::ReadOnly);
         }
-        if !self.remove(r.id, p).await? {
+        if !self.remove(r, p).await? {
             return Err(Error::NotFound);
         }
         Ok(())
@@ -1034,17 +1065,17 @@ impl Service {
         // bytes in between would otherwise reference a blob about to be deleted.
         let _g = self.blob_lock.lock().await;
         for sha in self.db.delete_repo(r.id).await? {
-            self.drop_blob(Some(sha)).await;
+            self.drop_blob(r, Some(sha)).await;
         }
         Ok(())
     }
 
-    async fn remove(&self, repo_id: i64, p: &str) -> anyhow::Result<bool> {
+    async fn remove(&self, r: &Repo, p: &str) -> anyhow::Result<bool> {
         let _g = self.blob_lock.lock().await;
-        match self.db.delete_asset(repo_id, p).await? {
+        match self.db.delete_asset(r.id, p).await? {
             None => Ok(false),
             Some(orphan) => {
-                self.drop_blob(orphan).await;
+                self.drop_blob(r, orphan).await;
                 Ok(true)
             }
         }
@@ -1084,7 +1115,11 @@ struct StoredOpener<'a> {
 impl Opener for StoredOpener<'_> {
     async fn open(&self, path: &str) -> Option<Reader> {
         let a = self.svc.db.get_asset(self.repo_id, path).await.ok()??;
-        self.svc.blobs.open(&a.blob_sha256).await.ok()
+        self.svc
+            .blobs_of_id(self.repo_id)
+            .open(&a.blob_sha256)
+            .await
+            .ok()
     }
 }
 
@@ -1136,7 +1171,7 @@ impl RepoAccess for HostedAccess<'_> {
         };
         let mut out = Vec::new();
         self.svc
-            .blobs
+            .blobs_of(self.repo)
             .open(&a.blob_sha256)
             .await?
             .read_to_end(&mut out)
@@ -1159,7 +1194,7 @@ impl RepoAccess for HostedAccess<'_> {
     }
 
     async fn delete(&self, path: &str) -> anyhow::Result<()> {
-        self.svc.remove(self.repo.id, path).await.map(|_| ())
+        self.svc.remove(self.repo, path).await.map(|_| ())
     }
 
     async fn exists(&self, path: &str) -> anyhow::Result<bool> {

@@ -41,8 +41,8 @@ const DURATION_HELP: &str = "Time to answer a repository request.";
 /// Storage figures come from a GROUP BY over all assets: reuse them briefly.
 const USAGE_TTL: Duration = Duration::from_secs(10);
 
-/// Per-repository usage and blob totals, with when they were read.
-type Usage = (Instant, Vec<RepoUsage>, (i64, i64));
+/// Per-repository usage and blob totals per storage, with when they were read.
+type Usage = (Instant, Vec<RepoUsage>, Vec<(String, i64, i64)>);
 
 #[derive(Default, Clone)]
 struct RepoCounters {
@@ -137,16 +137,19 @@ impl RequestMetrics {
         }
     }
 
-    async fn usage(&self, db: &crate::db::Db) -> anyhow::Result<(Vec<RepoUsage>, (i64, i64))> {
+    async fn usage(
+        &self,
+        db: &crate::db::Db,
+    ) -> anyhow::Result<(Vec<RepoUsage>, Vec<(String, i64, i64)>)> {
         let mut cached = self.usage.lock().await;
         if let Some((at, rows, totals)) = cached.as_ref() {
             if at.elapsed() < USAGE_TTL {
-                return Ok((rows.clone(), *totals));
+                return Ok((rows.clone(), totals.clone()));
             }
         }
         let rows = db.repo_usage().await?;
-        let totals = db.blob_totals().await?;
-        *cached = Some((Instant::now(), rows.clone(), totals));
+        let totals = db.blob_totals_by_storage().await?;
+        *cached = Some((Instant::now(), rows.clone(), totals.clone()));
         Ok((rows, totals))
     }
 }
@@ -371,7 +374,7 @@ pub async fn snapshot(st: &AppState) -> anyhow::Result<Snapshot> {
     }
 
     // ---- storage ----
-    let (usage, (blobs, blob_bytes)) = m.usage(&svc.db).await?;
+    let (usage, totals) = m.usage(&svc.db).await?;
     let all = svc.repos();
     o.family(
         "goatgan_repository_info",
@@ -415,18 +418,32 @@ pub async fn snapshot(st: &AppState) -> anyhow::Result<Snapshot> {
             stored(r.id).1 as f64,
         );
     }
+    // Every configured storage, empty ones too.
+    let by_storage: BTreeMap<&str, (i64, i64)> = totals
+        .iter()
+        .map(|(s, n, b)| (s.as_str(), (*n, *b)))
+        .collect();
+    let storages: Vec<(&str, (i64, i64))> = svc
+        .stores
+        .names()
+        .map(|s| (s, by_storage.get(s).copied().unwrap_or_default()))
+        .collect();
     o.family(
         "goatgan_blobs",
         "gauge",
-        "Distinct contents in blob storage.",
+        "Distinct contents in a blob storage.",
     );
-    o.sample("goatgan_blobs", &[], blobs as f64);
+    for (s, (n, _)) in &storages {
+        o.sample("goatgan_blobs", &[("storage", s)], *n as f64);
+    }
     o.family(
         "goatgan_blob_bytes",
         "gauge",
-        "Bytes in blob storage (each content once).",
+        "Bytes in a blob storage (each content once).",
     );
-    o.sample("goatgan_blob_bytes", &[], blob_bytes as f64);
+    for (s, (_, b)) in &storages {
+        o.sample("goatgan_blob_bytes", &[("storage", s)], *b as f64);
+    }
 
     // ---- network and upstreams ----
     let net = svc.net.status();

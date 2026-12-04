@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{bad, conflict, not_found, OpResult};
-use crate::config::{DockerSettings, RepoKind, RepoSettings};
+use crate::config::{DockerSettings, RepoKind, RepoSettings, DEFAULT_STORAGE};
 use crate::console::views;
 use crate::events::Topic;
 use crate::service::{valid_path, Repo, Service};
@@ -19,6 +19,10 @@ pub struct NewRepo {
     pub name: String,
     pub format: String,
     pub kind: RepoKind,
+    /// A storage under `storages` in the configuration; `default` when absent.
+    /// It holds the repository's files for good. A group has none.
+    #[serde(default)]
+    pub storage: Option<String>,
     #[serde(default)]
     pub settings: RepoSettings,
 }
@@ -50,14 +54,36 @@ pub async fn create(svc: &Service, who: &str, n: NewRepo) -> OpResult<Arc<Repo>>
     let format = svc
         .format(&n.format)
         .ok_or_else(|| bad(format!("unknown format {:?}", n.format)))?;
+    let storage = match (n.kind, n.storage) {
+        (RepoKind::Group, Some(_)) => {
+            return Err(bad("a group stores no files, so it takes no storage"))
+        }
+        (_, Some(s)) if !svc.stores.contains(&s) => {
+            let known: Vec<&str> = svc.stores.names().collect();
+            return Err(bad(format!(
+                "no storage {s:?} (configured: {})",
+                known.join(", ")
+            )));
+        }
+        (_, s) => s.unwrap_or_else(|| DEFAULT_STORAGE.to_string()),
+    };
     let settings = normalize(svc, &n.name, &n.format, n.kind, n.settings)?;
     let json = serde_json::to_string(&settings).map_err(anyhow::Error::from)?;
     // Validated above, so building cannot fail on the overrides.
-    let probe = Repo::new(0, n.name.clone(), n.kind, format.clone(), settings, 0, true)
-        .map_err(|e| bad(e.to_string()))?;
+    let probe = Repo::new(
+        0,
+        n.name.clone(),
+        n.kind,
+        storage.clone(),
+        format.clone(),
+        settings,
+        0,
+        true,
+    )
+    .map_err(|e| bad(e.to_string()))?;
     let (id, created_at) = match svc
         .db
-        .create_repo(&n.name, &n.format, n.kind.as_str(), &json)
+        .create_repo(&n.name, &n.format, n.kind.as_str(), &storage, &json)
         .await
     {
         Ok(v) => v,
@@ -107,6 +133,7 @@ pub async fn update(
         old.id,
         old.name.clone(),
         old.kind,
+        old.storage.clone(),
         old.format.clone(),
         settings,
         old.created_at,
@@ -151,6 +178,7 @@ pub async fn delete(svc: &Service, who: &str, name: &str) -> OpResult<()> {
             r.id,
             r.name.clone(),
             r.kind,
+            r.storage.clone(),
             r.format.clone(),
             r.settings.clone(),
             r.created_at,

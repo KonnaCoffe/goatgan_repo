@@ -10,17 +10,21 @@ server:
   #   reloadCheck: 30s
 data:
   dir: "./data"
-storage:
-  type: local           # local (data.dir/blobs) | s3
-  fsync: batch          # batch | always | never (local only)
-  # s3:                 # used when type: s3. The database and spool files stay in data.dir.
-  #   endpoint: "http://minio.internal:9000"   # empty: AWS S3
-  #   bucket: goatgan
-  #   region: us-east-1                        # empty: AWS_REGION, else us-east-1
-  #   prefix: blobs
-  #   pathStyle: true                          # default: true with endpoint, false on AWS
-  #   accessKeyId: goatgan                       # empty: AWS_ACCESS_KEY_ID
-  #   secretAccessKey: "..."                   # empty: AWS_SECRET_ACCESS_KEY
+storages:               # named blob storages; a repository picks one with `storage:` (default: default)
+  default:
+    type: local         # local (data.dir/blobs) | s3
+    fsync: batch        # batch | always | never (local only)
+    # s3:               # used when type: s3. The database and spool files stay in data.dir.
+    #   endpoint: "http://minio.internal:9000"   # empty: AWS S3
+    #   bucket: goatgan
+    #   region: us-east-1                        # empty: AWS_REGION, else us-east-1
+    #   prefix: blobs
+    #   pathStyle: true                        # default: true with endpoint, false on AWS
+    #   accessKeyId: goatgan                     # empty: AWS_ACCESS_KEY_ID
+    #   secretAccessKey: "..."                 # empty: AWS_SECRET_ACCESS_KEY
+  # archive:            # another storage, e.g. for releases kept long
+  #   type: local
+  #   path: /mnt/archive/goatgan   # local default: data.dir/storages/<name>
 network:
   mode: auto            # online | offline | auto
   probeUrl: "https://repo1.maven.org/maven2/"

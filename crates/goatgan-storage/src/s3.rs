@@ -23,7 +23,7 @@ use crate::{check_id, is_hex_name, sha256_hex, BlobInfo, BlobReader, BlobStore, 
 /// with parts of this size (S3 needs at least 5 MiB per part).
 pub const DEFAULT_PART_SIZE: usize = 16 * 1024 * 1024;
 
-/// `storage.s3` in goatgan.yaml. Empty strings mean "not set": credentials and
+/// `storages.<name>.s3` in goatgan.yaml. Empty strings mean "not set": credentials and
 /// region then come from the standard `AWS_*` environment variables.
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -85,7 +85,7 @@ impl S3Store {
     pub fn new(cfg: &S3Config) -> Result<Self> {
         let invalid = |m: String| Error::Io(io::Error::new(io::ErrorKind::InvalidInput, m));
         if cfg.bucket.is_empty() {
-            return Err(invalid("storage.s3.bucket is required".into()));
+            return Err(invalid("s3.bucket is required".into()));
         }
         let mut b = AmazonS3Builder::from_env().with_bucket_name(&cfg.bucket);
         if !cfg.region.is_empty() {
@@ -112,7 +112,7 @@ impl S3Store {
         if !cfg.session_token.is_empty() {
             b = b.with_token(&cfg.session_token);
         }
-        let store = b.build().map_err(|e| invalid(format!("storage.s3: {e}")))?;
+        let store = b.build().map_err(|e| invalid(format!("s3: {e}")))?;
         Ok(Self::with_store(Arc::new(store), &cfg.prefix))
     }
 

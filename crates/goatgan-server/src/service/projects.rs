@@ -50,7 +50,7 @@ impl Service {
             return Ok(None);
         }
         let mut buf = Vec::with_capacity(a.size as usize);
-        self.blobs
+        self.blobs_of(r)
             .open(&a.blob_sha256)
             .await?
             .read_to_end(&mut buf)

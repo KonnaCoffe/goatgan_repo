@@ -43,6 +43,7 @@ pub struct RepoRow {
     pub name: String,
     pub format: String,
     pub kind: String,
+    pub storage: String,
     pub config_json: String,
     pub created_at: i64,
     pub active: bool,
@@ -227,13 +228,15 @@ impl Db {
         name: &str,
         format: &str,
         kind: &str,
+        storage: &str,
         config_json: &str,
     ) -> anyhow::Result<(i64, i64)> {
         let now = now_unix();
-        let res = sqlx::query("INSERT INTO repositories(name, format, kind, config_json, created_at, updated_at) VALUES (?,?,?,?,?,?)")
+        let res = sqlx::query("INSERT INTO repositories(name, format, kind, storage, config_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?)")
             .bind(name)
             .bind(format)
             .bind(kind)
+            .bind(storage)
             .bind(config_json)
             .bind(now)
             .bind(now)
@@ -256,9 +259,14 @@ impl Db {
     }
 
     /// Deletes a repository with its assets, negative cache and grants, and
-    /// releases its blob references. Returns blobs nothing references any more.
+    /// releases its blob references. Returns blobs of its storage nothing
+    /// references any more.
     pub async fn delete_repo(&self, id: i64) -> anyhow::Result<Vec<String>> {
         let mut tx = self.write_tx().await?;
+        let (storage,): (String,) = sqlx::query_as("SELECT storage FROM repositories WHERE id=?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
         let refs: Vec<(String, i64)> = sqlx::query_as(
             "SELECT blob_sha256, COUNT(*) FROM assets WHERE repo_id=? GROUP BY blob_sha256",
         )
@@ -271,15 +279,18 @@ impl Db {
             .await?;
         let mut orphans = Vec::new();
         for (sha, n) in refs {
-            sqlx::query("UPDATE blobs SET ref_count=ref_count-? WHERE sha256=?")
+            sqlx::query("UPDATE blobs SET ref_count=ref_count-? WHERE storage=? AND sha256=?")
                 .bind(n)
+                .bind(&storage)
                 .bind(&sha)
                 .execute(&mut *tx)
                 .await?;
-            let gone = sqlx::query("DELETE FROM blobs WHERE sha256=? AND ref_count<=0")
-                .bind(&sha)
-                .execute(&mut *tx)
-                .await?;
+            let gone =
+                sqlx::query("DELETE FROM blobs WHERE storage=? AND sha256=? AND ref_count<=0")
+                    .bind(&storage)
+                    .bind(&sha)
+                    .execute(&mut *tx)
+                    .await?;
             if gone.rows_affected() > 0 {
                 orphans.push(sha);
             }
@@ -301,7 +312,7 @@ impl Db {
 
     pub async fn list_repos(&self) -> anyhow::Result<Vec<RepoRow>> {
         Ok(sqlx::query_as(
-            "SELECT id, name, format, kind, config_json, created_at, active FROM repositories ORDER BY name",
+            "SELECT id, name, format, kind, storage, config_json, created_at, active FROM repositories ORDER BY name",
         )
         .fetch_all(&self.pool)
         .await?)
@@ -381,9 +392,11 @@ impl Db {
         let old = old.map(|o| o.0);
         if old.as_deref() != Some(a.blob_sha256) {
             sqlx::query(
-                "INSERT INTO blobs(sha256, size, created_at, ref_count) VALUES (?,?,?,1)
-                 ON CONFLICT(sha256) DO UPDATE SET ref_count=ref_count+1",
+                "INSERT INTO blobs(storage, sha256, size, created_at, ref_count)
+                 VALUES ((SELECT storage FROM repositories WHERE id=?),?,?,?,1)
+                 ON CONFLICT(storage, sha256) DO UPDATE SET ref_count=ref_count+1",
             )
+            .bind(a.repo_id)
             .bind(a.blob_sha256)
             .bind(a.size)
             .bind(now)
@@ -414,7 +427,7 @@ impl Db {
         .execute(&mut *tx)
         .await?;
         let orphan = match old {
-            Some(sha) if sha != a.blob_sha256 => dec_ref(&mut tx, &sha).await?,
+            Some(sha) if sha != a.blob_sha256 => dec_ref(&mut tx, a.repo_id, &sha).await?,
             _ => None,
         };
         tx.commit().await?;
@@ -495,7 +508,7 @@ impl Db {
         if let Some(l) = link {
             projects::prune(&mut tx, l).await?;
         }
-        let orphan = dec_ref(&mut tx, &sha).await?;
+        let orphan = dec_ref(&mut tx, repo_id, &sha).await?;
         tx.commit().await?;
         Ok(Some(orphan))
     }
@@ -822,20 +835,29 @@ impl Db {
     }
 }
 
+/// Drops one reference to `sha` in the storage of repository `repo_id`.
 async fn dec_ref(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    repo_id: i64,
     sha: &str,
 ) -> anyhow::Result<Option<String>> {
-    sqlx::query("UPDATE blobs SET ref_count=ref_count-1 WHERE sha256=?")
+    let (storage,): (String,) = sqlx::query_as("SELECT storage FROM repositories WHERE id=?")
+        .bind(repo_id)
+        .fetch_one(&mut **tx)
+        .await?;
+    sqlx::query("UPDATE blobs SET ref_count=ref_count-1 WHERE storage=? AND sha256=?")
+        .bind(&storage)
         .bind(sha)
         .execute(&mut **tx)
         .await?;
-    let (rc,): (i64,) = sqlx::query_as("SELECT ref_count FROM blobs WHERE sha256=?")
+    let (rc,): (i64,) = sqlx::query_as("SELECT ref_count FROM blobs WHERE storage=? AND sha256=?")
+        .bind(&storage)
         .bind(sha)
         .fetch_one(&mut **tx)
         .await?;
     if rc <= 0 {
-        sqlx::query("DELETE FROM blobs WHERE sha256=?")
+        sqlx::query("DELETE FROM blobs WHERE storage=? AND sha256=?")
+            .bind(&storage)
             .bind(sha)
             .execute(&mut **tx)
             .await?;
@@ -1071,21 +1093,24 @@ impl Db {
         if let Some(l) = link {
             projects::prune(&mut tx, l).await?;
         }
-        let orphan = dec_ref(&mut tx, &sha).await?;
+        let orphan = dec_ref(&mut tx, repo_id, &sha).await?;
         tx.commit().await?;
         Ok(Some(orphan))
     }
 
-    /// Up to `limit` known blob ids in `(after, upto]` (open ends when `None`), ascending.
+    /// Up to `limit` known blob ids of `storage` in `(after, upto]` (open ends when `None`), ascending.
     pub async fn blob_ids(
         &self,
+        storage: &str,
         after: Option<&str>,
         upto: Option<&str>,
         limit: i64,
     ) -> anyhow::Result<Vec<String>> {
         let rows: Vec<(String,)> = sqlx::query_as(
-            "SELECT sha256 FROM blobs WHERE sha256>? AND (? IS NULL OR sha256<=?) ORDER BY sha256 LIMIT ?",
+            "SELECT sha256 FROM blobs WHERE storage=? AND sha256>? AND (? IS NULL OR sha256<=?)
+             ORDER BY sha256 LIMIT ?",
         )
+        .bind(storage)
         .bind(after.unwrap_or(""))
         .bind(upto)
         .bind(upto)
@@ -1095,46 +1120,60 @@ impl Db {
         Ok(rows.into_iter().map(|r| r.0).collect())
     }
 
-    pub async fn blob_known(&self, sha256: &str) -> anyhow::Result<bool> {
-        let row: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM blobs WHERE sha256=?")
-            .bind(sha256)
-            .fetch_optional(&self.pool)
-            .await?;
+    pub async fn blob_known(&self, storage: &str, sha256: &str) -> anyhow::Result<bool> {
+        let row: Option<(i64,)> =
+            sqlx::query_as("SELECT 1 FROM blobs WHERE storage=? AND sha256=?")
+                .bind(storage)
+                .bind(sha256)
+                .fetch_optional(&self.pool)
+                .await?;
         Ok(row.is_some())
     }
 
-    /// Blobs whose reference count is wrong or that nothing refers to.
-    pub async fn blob_ref_mismatches(&self) -> anyhow::Result<Vec<RefMismatch>> {
+    /// Blobs of `storage` whose reference count is wrong or that nothing refers to.
+    pub async fn blob_ref_mismatches(&self, storage: &str) -> anyhow::Result<Vec<RefMismatch>> {
         Ok(sqlx::query_as(
             "SELECT b.sha256, b.size, b.ref_count, COUNT(a.id) AS actual FROM blobs b
-             LEFT JOIN assets a ON a.blob_sha256 = b.sha256
+             LEFT JOIN (assets a JOIN repositories r ON r.id = a.repo_id AND r.storage = ?)
+               ON a.blob_sha256 = b.sha256
+             WHERE b.storage = ?
              GROUP BY b.sha256 HAVING b.ref_count != COUNT(a.id) OR COUNT(a.id) = 0",
         )
+        .bind(storage)
+        .bind(storage)
         .fetch_all(&self.pool)
         .await?)
     }
 
     /// Recounts one blob's references. Returns its size if nothing refers to
     /// it any more (the row is then gone and the caller deletes the content).
-    pub async fn recount_blob(&self, sha256: &str) -> anyhow::Result<Option<i64>> {
+    pub async fn recount_blob(&self, storage: &str, sha256: &str) -> anyhow::Result<Option<i64>> {
         let mut tx = self.write_tx().await?;
-        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM assets WHERE blob_sha256=?")
-            .bind(sha256)
-            .fetch_one(&mut *tx)
-            .await?;
-        let size: Option<(i64,)> = sqlx::query_as("SELECT size FROM blobs WHERE sha256=?")
-            .bind(sha256)
-            .fetch_optional(&mut *tx)
-            .await?;
+        let (n,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM assets a JOIN repositories r ON r.id = a.repo_id
+             WHERE a.blob_sha256=? AND r.storage=?",
+        )
+        .bind(sha256)
+        .bind(storage)
+        .fetch_one(&mut *tx)
+        .await?;
+        let size: Option<(i64,)> =
+            sqlx::query_as("SELECT size FROM blobs WHERE storage=? AND sha256=?")
+                .bind(storage)
+                .bind(sha256)
+                .fetch_optional(&mut *tx)
+                .await?;
         let gone = if n == 0 {
-            sqlx::query("DELETE FROM blobs WHERE sha256=?")
+            sqlx::query("DELETE FROM blobs WHERE storage=? AND sha256=?")
+                .bind(storage)
                 .bind(sha256)
                 .execute(&mut *tx)
                 .await?;
             size.map(|s| s.0)
         } else {
-            sqlx::query("UPDATE blobs SET ref_count=? WHERE sha256=?")
+            sqlx::query("UPDATE blobs SET ref_count=? WHERE storage=? AND sha256=?")
                 .bind(n)
+                .bind(storage)
                 .bind(sha256)
                 .execute(&mut *tx)
                 .await?;
@@ -1144,11 +1183,31 @@ impl Db {
         Ok(gone)
     }
 
-    /// Distinct stored contents: count and bytes.
-    pub async fn blob_totals(&self) -> anyhow::Result<(i64, i64)> {
+    /// Distinct stored contents of `storage`: count and bytes.
+    pub async fn blob_totals(&self, storage: &str) -> anyhow::Result<(i64, i64)> {
         Ok(
-            sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM blobs")
+            sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM blobs WHERE storage=?")
+                .bind(storage)
                 .fetch_one(&self.pool)
+                .await?,
+        )
+    }
+
+    /// Distinct stored contents per storage: name, count and bytes. Storages
+    /// without content are absent.
+    pub async fn blob_totals_by_storage(&self) -> anyhow::Result<Vec<(String, i64, i64)>> {
+        Ok(sqlx::query_as(
+            "SELECT storage, COUNT(*), COALESCE(SUM(size), 0) FROM blobs GROUP BY storage",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Storage names repositories use, for the check against the configuration.
+    pub async fn repo_storages(&self) -> anyhow::Result<Vec<(String, String)>> {
+        Ok(
+            sqlx::query_as("SELECT name, storage FROM repositories ORDER BY name")
+                .fetch_all(&self.pool)
                 .await?,
         )
     }
@@ -1172,12 +1231,18 @@ impl Db {
     }
 
     /// Up to `limit` `repository/path` names of the assets holding a blob.
-    pub async fn blob_assets(&self, sha256: &str, limit: i64) -> anyhow::Result<Vec<String>> {
+    pub async fn blob_assets(
+        &self,
+        storage: &str,
+        sha256: &str,
+        limit: i64,
+    ) -> anyhow::Result<Vec<String>> {
         let rows: Vec<(String,)> = sqlx::query_as(
             "SELECT r.name || '/' || a.path FROM assets a JOIN repositories r ON r.id = a.repo_id
-             WHERE a.blob_sha256=? ORDER BY r.name, a.path LIMIT ?",
+             WHERE a.blob_sha256=? AND r.storage=? ORDER BY r.name, a.path LIMIT ?",
         )
         .bind(sha256)
+        .bind(storage)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;

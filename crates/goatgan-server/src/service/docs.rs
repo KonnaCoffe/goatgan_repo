@@ -120,6 +120,7 @@ impl Served {
             content_type,
             size: doc.data.len() as u64,
             sha256: Some(doc.sha256),
+            store: None,
             body: Body::Bytes(doc.data),
             outcome: crate::events::Outcome::Hit,
             via: None,

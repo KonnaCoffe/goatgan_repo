@@ -6,8 +6,9 @@ server:
   shutdownTimeout: 30s
 data:
   dir: 'data'
-storage:
-  fsync: batch          # batch | always | never
+storages:
+  default:
+    fsync: batch        # batch | always | never
 network:
   mode: auto            # online | offline | auto
   probeUrl: "https://repo1.maven.org/maven2/"

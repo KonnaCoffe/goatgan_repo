@@ -3,7 +3,6 @@
 use axum::body::Body as AxumBody;
 use tokio_util::io::ReaderStream;
 
-use super::Ctx;
 use crate::service::{Body, Served};
 
 /// A single `Range: bytes=...` against a blob of `size` bytes: `None` when the
@@ -48,12 +47,7 @@ pub(super) fn parse_range(h: &str, size: u64) -> Option<Result<(u64, u64), ()>> 
 
 /// `len` bytes from `start` of a served blob: a ranged read from the store
 /// when possible, else by skipping through the body.
-pub(super) async fn slice(
-    ctx: &Ctx<'_>,
-    served: Served,
-    start: u64,
-    len: u64,
-) -> anyhow::Result<AxumBody> {
+pub(super) async fn slice(served: Served, start: u64, len: u64) -> anyhow::Result<AxumBody> {
     use tokio::io::AsyncReadExt;
     let mut r = match served.body {
         Body::Bytes(b) => {
@@ -63,8 +57,8 @@ pub(super) async fn slice(
         }
         Body::Blob(r) => r,
     };
-    if let Some(sha) = &served.sha256 {
-        match ctx.st.svc.blobs.open_range(sha, start, len).await {
+    if let (Some(sha), Some(store)) = (&served.sha256, &served.store) {
+        match store.open_range(sha, start, len).await {
             Ok(part) => return Ok(AxumBody::from_stream(ReaderStream::new(part))),
             Err(e) => tracing::debug!(%sha, err = %e, "ranged read failed; skipping instead"),
         }

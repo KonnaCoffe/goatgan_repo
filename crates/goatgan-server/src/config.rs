@@ -1,6 +1,6 @@
 //! `goatgan.yaml`. Every key is optional.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,7 +15,8 @@ use crate::visibility::Visibility;
 pub struct Config {
     pub server: ServerConfig,
     pub data: DataConfig,
-    pub storage: StorageConfig,
+    /// Named blob storages; `default` always exists (docs/architecture.md 2.1).
+    pub storages: BTreeMap<String, StorageConfig>,
     pub network: NetworkConfig,
     pub formats: FormatsConfig,
     pub i18n: I18nConfig,
@@ -46,7 +47,7 @@ impl Default for Config {
             data: DataConfig {
                 dir: PathBuf::from("./data"),
             },
-            storage: StorageConfig::default(),
+            storages: BTreeMap::from([(DEFAULT_STORAGE.to_string(), StorageConfig::default())]),
             network: NetworkConfig::default(),
             formats: FormatsConfig::default(),
             i18n: I18nConfig::default(),
@@ -138,14 +139,18 @@ pub enum Fsync {
     Never,
 }
 
+/// The storage a repository uses when it names none, and the one that must exist.
+pub const DEFAULT_STORAGE: &str = "default";
+
 /// Where blobs live. The database and spool files stay under `data.dir` either way.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StorageType {
-    /// `data.dir/blobs`.
+    /// A local folder: `path`, else `data.dir/blobs` for `default` and
+    /// `data.dir/storages/<name>` for the others.
     #[default]
     Local,
-    /// An S3-compatible bucket (`storage.s3`).
+    /// An S3-compatible bucket (`s3`).
     S3,
 }
 
@@ -154,6 +159,8 @@ pub enum StorageType {
 pub struct StorageConfig {
     #[serde(rename = "type")]
     pub kind: StorageType,
+    /// Local storage only.
+    pub path: Option<PathBuf>,
     /// Local storage only.
     pub fsync: Fsync,
     pub s3: goatgan_storage::S3Config,
@@ -531,6 +538,9 @@ pub struct RepoConfig {
     pub name: String,
     pub format: String,
     pub kind: RepoKind,
+    /// A name under `storages`; `default` when absent. Fixed once the repository exists.
+    #[serde(default)]
+    pub storage: Option<String>,
     #[serde(flatten)]
     pub settings: RepoSettings,
 }
@@ -576,11 +586,31 @@ impl Config {
                 }
             }
         }
+        for s in self.storages.values_mut() {
+            if let Some(p) = s.path.as_mut().filter(|p| p.is_relative()) {
+                *p = clean_join(base, p);
+            }
+        }
         if let Some(d) = self.formats.extra_dir.as_mut().filter(|d| d.is_relative()) {
             *d = clean_join(base, d);
         }
         if let Some(d) = self.i18n.extra_dir.as_mut().filter(|d| d.is_relative()) {
             *d = clean_join(base, d);
+        }
+    }
+
+    fn default_storage(&mut self) -> &mut StorageConfig {
+        self.storages
+            .entry(DEFAULT_STORAGE.to_string())
+            .or_default()
+    }
+
+    /// The local folder of a `local` storage.
+    pub fn storage_dir(&self, name: &str, s: &StorageConfig) -> PathBuf {
+        match &s.path {
+            Some(p) => p.clone(),
+            None if name == DEFAULT_STORAGE => self.data.dir.join("blobs"),
+            None => self.data.dir.join("storages").join(name),
         }
     }
 
@@ -595,12 +625,13 @@ impl Config {
         if let Some(v) = env("GOATGAN_NETWORK_MODE") {
             self.network.mode = v.parse().map_err(anyhow::Error::msg)?;
         }
+        // Both change the `default` storage.
         if let Some(v) = env("GOATGAN_STORAGE_TYPE") {
-            self.storage.kind =
+            self.default_storage().kind =
                 serde_yaml::from_str(&v).context("GOATGAN_STORAGE_TYPE must be local or s3")?;
         }
         if let Some(v) = env("GOATGAN_FSYNC") {
-            self.storage.fsync =
+            self.default_storage().fsync =
                 serde_yaml::from_str(&v).context("GOATGAN_FSYNC must be batch, always or never")?;
         }
         Ok(())
@@ -637,8 +668,8 @@ mod tests {
             .find(|r| r.name == "maven-public")
             .unwrap();
         assert_eq!(group.kind, RepoKind::Group);
-        assert_eq!(cfg.storage.kind, StorageType::Local);
-        assert_eq!(cfg.storage.fsync, Fsync::Batch);
+        assert_eq!(cfg.storages[DEFAULT_STORAGE].kind, StorageType::Local);
+        assert_eq!(cfg.storages[DEFAULT_STORAGE].fsync, Fsync::Batch);
         assert_eq!(
             group.settings.group.as_ref().unwrap().members[0],
             "maven-releases"
@@ -664,23 +695,27 @@ mod tests {
     fn storage_type_and_s3() {
         let cfg: Config = serde_yaml::from_str(
             r#"
-storage:
-  type: s3
-  s3:
-    endpoint: "http://minio:9000"
-    bucket: goatgan
-    region: us-east-1
-    prefix: blobs
-    pathStyle: true
-    accessKeyId: goatgan
-    secretAccessKey: secret
+storages:
+  default:
+    type: s3
+    s3:
+      endpoint: "http://minio:9000"
+      bucket: goatgan
+      region: us-east-1
+      prefix: blobs
+      pathStyle: true
+      accessKeyId: goatgan
+      secretAccessKey: secret
+  archive: { path: /srv/archive }
 "#,
         )
         .unwrap();
-        assert_eq!(cfg.storage.kind, StorageType::S3);
-        assert_eq!(cfg.storage.s3.bucket, "goatgan");
-        assert_eq!(cfg.storage.s3.path_style, Some(true));
-        assert!(serde_yaml::from_str::<Config>("storage: { type: nfs }").is_err());
+        let s = &cfg.storages[DEFAULT_STORAGE];
+        assert_eq!(s.kind, StorageType::S3);
+        assert_eq!(s.s3.bucket, "goatgan");
+        assert_eq!(s.s3.path_style, Some(true));
+        assert_eq!(cfg.storages["archive"].kind, StorageType::Local);
+        assert!(serde_yaml::from_str::<Config>("storages: { default: { type: nfs } }").is_err());
     }
 
     #[test]

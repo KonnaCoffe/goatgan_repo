@@ -229,6 +229,7 @@ pub async fn prepare(
                     name: dst,
                     format,
                     kind: RepoKind::Hosted,
+                    storage: None,
                     settings: RepoSettings::default(),
                 };
                 let r = crate::ops::repos::create(svc, who, n).await?;
