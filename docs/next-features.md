@@ -169,3 +169,20 @@ PostgreSQL 13, MySQL 8.0, MariaDB 10.6, SQL Server 2019 모두 통과했어요. 
 4. CI Linux 작업에 DB 서비스 컨테이너 넷과 `GOATGAN_TEST_DATABASES`를 더해요.
 5. 문서: architecture.md 7.x에 현재형으로 옮기고 12.4 줄 정리, README.md·README.ko.md, 설정 예시,
    CLAUDE.md의 마이그레이션 규칙(폴더 넷), 업데이트 화면의 `dbBackedUp` 안내. 끝나면 이 문서를 지워요.
+
+#### self update
+
+6~10은 코드와 패키징 스크립트를 읽고 찾았고 실제 설치로 재현하지 않았어요. 업데이트는 설치되어 있는 버전의 코드가 실행하므로,
+6~8은 고친 코드가 깔리기 전의 서버가 올라갈 때도 되는 방법(새 패키지의 설치 스크립트, 안내)을 함께 정해요.
+
+6. rpm: `apply`는 서비스를 멈춘 뒤 압축 파일 설치만 다시 시작하고, `packaging/rpm/post-uninstall.sh`의 `try-restart`는 멈춘 서비스를
+   켜지 않아요. 업데이트 뒤 서버가 꺼진 채 120초 뒤 실패로 남아요.
+7. deb: 수정한 `goatgan.yaml`이 있는데 패키지 기본 설정도 바뀌면 `dpkg -i`가 물어보고, 입력이 없는 업데이트 도우미에서는 실패해요.
+   이때 새 바이너리가 이미 풀렸을 수 있는데 결과는 `rolledBack`이에요. `--force-confold`를 검토해요.
+   이 브랜치는 `packaging/linux/goatgan.yaml`을 바꾸므로 해당돼요.
+8. msi + CLI `goatgan update`: 설치된 `goatgan.exe`가 실행 중인 채 `msiexec`를 불러 교체가 재부팅 뒤로 밀리고(종료 코드 3010)
+   실패로 보고될 가능성이 높아요. 콘솔 업데이트처럼 복사본에서 설치하게 해요.
+9. 설정 최상위에 `deny_unknown_fields`가 없어서 `storage:` 항목이 조용히 무시될 것으로 보여요. S3를 쓰는 서버가 업데이트 뒤 빈 로컬
+    저장소로 뜰 수 있어요. 모르는 키는 시작을 거절하는 쪽을 검토해요(새 서버가 안 뜨면 압축 파일 설치는 되돌려져요).
+10. 업데이트 감사 기록(`update.applied` 등)은 서버 시작 때만 남겨요. 도우미는 새 서버가 뜬 뒤 `result.json`을 쓰므로 다음 재시작까지
+    밀려요.
