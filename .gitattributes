@@ -4,7 +4,7 @@
 packaging/** text eol=lf
 crates/goatgan-server/wix/goatgan.yaml text eol=lf
 # sqlx takes migration checksums over the bytes: keep them the same in every checkout.
-crates/goatgan-server/migrations/*.sql text eol=lf
+crates/goatgan-server/migrations/**/*.sql text eol=lf
 # Compiled event log message table (crates/goatgan-server/windows/eventlog.mc).
 *.bin binary
 # Scalar's script for /api/docs, built by crates/goatgan-server/api-docs/update.sh.
