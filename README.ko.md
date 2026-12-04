@@ -67,7 +67,8 @@ cargo run --release -p goatgan-server -- --config configs/goatgan.example.yaml
 들어가요. 로그인하지 않은 사람은 공개 저장소 화면을 봐요.
 
 터미널에서는 `goatgan setup --config configs/goatgan.example.yaml`로 관리자를 만들어요(`--listen`, `--base-url`로 주소도 정해요).
-무인 설치라면 첫 실행 전에 `GOATGAN_ADMIN_PASSWORD`로 `admin`의 비밀번호를 정해요. 비밀번호는 DB에만 있고, 잊으면
+무인 설치라면 첫 실행 전에 `GOATGAN_ADMIN_PASSWORD`로 `admin`의 비밀번호를 정해요.
+`goatgan seed --file seed.yaml`은 저장소·사용자·권한·토큰을 한 번에 만들고, 이미 있는 이름은 건너뛰어요([docs/architecture.md](docs/architecture.md) 8.7). 비밀번호는 DB에만 있고, 잊으면
 `goatgan reset-password <아이디>`로 새로 정해요. 주소와 포트는 나중에 콘솔의 **설정**에서 바꿀 수 있어요. 설정 파일 안의
 상대 경로(`data.dir` 등)는 설정 파일이 있는 폴더 기준이에요.
 

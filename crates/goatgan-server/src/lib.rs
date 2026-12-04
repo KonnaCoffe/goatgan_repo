@@ -169,26 +169,6 @@ pub async fn build(cfg: &Config) -> anyhow::Result<Arc<Service>> {
     // A bad language pack stops the start, like a bad rule set.
     i18n::Packs::load(cfg)?;
     let formats = load_formats(cfg)?;
-    let existing: Vec<String> = db.list_repos().await?.into_iter().map(|r| r.name).collect();
-    for rc in &cfg.repositories {
-        if existing.contains(&rc.name) {
-            continue; // the config never modifies existing repositories
-        }
-        anyhow::ensure!(
-            formats.contains_key(&rc.format),
-            "repository {}: unknown format {:?}",
-            rc.name,
-            rc.format
-        );
-        db.create_repo(
-            &rc.name,
-            &rc.format,
-            rc.kind.as_str(),
-            &serde_json::to_string(&rc.settings)?,
-        )
-        .await?;
-    }
-
     let http = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .read_timeout(std::time::Duration::from_secs(60))
@@ -215,5 +195,20 @@ pub async fn build(cfg: &Config) -> anyhow::Result<Arc<Service>> {
         update: cfg.update.clone(),
         config_path: cfg.path.clone(),
     });
+    // The configuration file's repositories, made once: the seed code
+    // skips the names that exist.
+    if !cfg.repositories.is_empty() {
+        let seed = ops::seed::Seed {
+            repositories: cfg.repositories.clone(),
+            ..Default::default()
+        };
+        let by = ops::seed::system_principal("config");
+        let report = ops::seed::run(&svc, seed, ops::seed::Source::Config, &by, false)
+            .await
+            .map_err(|e| anyhow::anyhow!("repositories in the configuration: {}", e.message))?;
+        for i in report.items.iter().filter(|i| i.outcome == "failed") {
+            anyhow::bail!("repository {}: {}", i.name, i.reason);
+        }
+    }
     Ok(svc)
 }

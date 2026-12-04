@@ -41,6 +41,7 @@ pub fn routes() -> Router<AppState> {
             axum::routing::post(upload_maven),
         )
         .route("/api/admin/uploads", axum::routing::post(upload))
+        .route("/api/admin/seed", axum::routing::post(seed))
         .route("/api/admin/bundles", get(list_bundles))
         .route(
             "/api/admin/bundles/export",
@@ -981,4 +982,39 @@ async fn reload_rules(State(st): State<AppState>, headers: HeaderMap) -> ApiResu
     let who = authz::permitted(&st.svc, &headers, Permission::SystemEdit).await?;
     let r = ops::rules::reload(&st.svc, &who.username).await?;
     Ok(Json(r).into_response())
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(rename_all = "camelCase")]
+struct SeedQuery {
+    /// Check the seed and report what would be made, without making it.
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Creates repositories, users, grants and tokens from a seed (docs/architecture.md 8.7).
+/// Names that exist are skipped. Passwords are given as `{ value }`. New
+/// token values are in the answer, once. Administrators only.
+#[utoipa::path(
+    post, path = "/api/admin/seed", tag = "users",
+    params(SeedQuery),
+    request_body(content = String, content_type = "application/yaml", description = "The seed file: repositories, users, tokens (JSON is accepted too)"),
+    responses(
+        (status = 200, description = "What was made, skipped or failed", body = ops::seed::Report),
+        (status = 400, response = crate::openapi::BadRequest),
+    ),
+)]
+async fn seed(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<SeedQuery>,
+    b: axum::body::Bytes,
+) -> ApiResult {
+    let who = authz::caller(&st.svc, &headers).await?;
+    authz::need(who.is_admin(), "the admin role")?;
+    let text = std::str::from_utf8(&b).map_err(|_| ops::bad("the seed is not UTF-8"))?;
+    let parsed = ops::seed::parse(text)?;
+    let report = ops::seed::run(&st.svc, parsed, ops::seed::Source::Rest, &who, q.dry_run).await?;
+    Ok(Json(report).into_response())
 }

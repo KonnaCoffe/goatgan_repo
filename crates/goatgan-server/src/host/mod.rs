@@ -111,6 +111,21 @@ pub fn listen_port(listen: &str) -> Option<u16> {
     listen.rsplit(':').next()?.parse().ok()
 }
 
+/// Writes a file only its owner reads (Unix mode 0600).
+pub fn write_private(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    use std::io::Write;
+    o.open(path)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
+}
+
 /// The container image sets `GOATGAN_INSTALL=container`. Such a server has no
 /// OS service to install and is updated by running a newer image.
 pub fn in_container() -> bool {

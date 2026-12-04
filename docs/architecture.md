@@ -1136,6 +1136,7 @@ goatgan service start | stop | restart | status
 goatgan service run --config PATH            OS가 호출하는 진입점 (사람이 직접 쓰지 않음)
 goatgan setup [--username NAME] [--password-stdin] [--listen ADDR] [--base-url URL]   첫 관리자 (4.5)
 goatgan reset-password NAME [--password-stdin]                                       잊은 비밀번호 (4.5)
+goatgan seed --file PATH [--dry-run] [--tokens-out PATH]                             저장소·사용자·권한·토큰 한 번에 만들기 (8.7)
 goatgan healthcheck [--url URL]              /health가 200이면 0, 아니면 1로 끝나요 (컨테이너 HEALTHCHECK, 8.6)
 ```
 
@@ -1494,6 +1495,46 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
   올리고, 태그 push일 때만 `latest`도 옮겨요.
 * 망분리망에서는 이미지 tar를 `docker load`로 넣거나, Goatgan의 docker hosted 저장소(3.6)에 올려 두고 받아요.
 * arm64 이미지는 없어요. Linux 릴리스 바이너리가 x86_64뿐이에요.
+
+### 8.7 seed: 저장소·사용자·권한·토큰을 한 번에
+
+설치를 자동화할 때 저장소, 사용자, 저장소 권한, 토큰을 파일 하나로 만들어요. 코드는 `src/ops/seed.rs`, 시험은 `tests/seed.rs`예요.
+
+```yaml
+repositories:                    # 설정 파일의 repositories와 같은 모양
+  - { name: libs, format: maven2, kind: hosted }
+  - { name: central, format: maven2, kind: proxy, proxy: { url: "https://repo1.maven.org/maven2/" } }
+  - { name: public, format: maven2, kind: group, group: { members: [libs, central] } }
+users:
+  - name: ci
+    role: deployer                       # 기본 reader
+    email: ci@example.local              # 선택. displayName도 받아요
+    password: { env: SEED_CI_PASSWORD }  # 또는 { file: /run/secrets/ci } (첫 줄)
+    permissions: { libs: write, central: read }
+tokens:
+  - { user: ci, name: nightly, scopes: [read, "repo:libs:write"], expiresInDays: 90, keep: true }
+```
+
+```
+goatgan seed --config goatgan.yaml --file seed.yaml [--dry-run] [--tokens-out tokens.env]
+POST /api/admin/seed[?dryRun=true]        (admin 역할만, 본문은 같은 YAML이나 JSON)
+```
+
+* 이름이 이미 있는 것은 건너뛰고 고치지 않아요. 토큰은 같은 사용자에게 같은 이름의 토큰이 있으면 있는 거예요. 있는 사용자의 `permissions`도 건너뛰어요.
+  그래서 같은 파일을 몇 번 돌려도 돼요.
+* 먼저 파일 전체를 확인해요: 이름 규칙, 포맷, 역할, 비밀번호 규칙(4.3), 권한 값, 권한·그룹 멤버·토큰 스코프가 가리키는 저장소와 토큰의 사용자가
+  DB나 파일 안에 있는지. 하나라도 틀리면 모든 문제를 한 번에 알려 주고(`bad_request`) 아무것도 만들지 않아요.
+* 만드는 순서는 저장소(그룹은 마지막) → 사용자와 그 권한 → 토큰이에요. 만들 때만 알 수 있는 오류(룰 덮어쓰기 등)는 그 항목만 `failed`이고,
+  그것에 기대는 항목(그 멤버를 가진 그룹, 그 사용자의 권한과 토큰)은 `skipped`예요. 결과는 항목마다 `{ kind, name, outcome, reason?, token? }`이에요.
+  `outcome`은 `created`, `skipped`, `failed`, `--dry-run`이면 `wouldCreate`예요.
+* 비밀번호를 파일에 직접 쓰지 않아요. `goatgan seed`는 `env`나 `file`만 받아요. REST는 서버의 환경 변수·파일이 호출한 사람의 것이 아니라서
+  `{ value }`만 받아요.
+* 토큰 값은 한 번만 나와요. `--tokens-out`이 있으면 `GOATGAN_TOKEN_<사용자>_<이름>=값` 줄로 그 파일에 쓰고(Linux·macOS 권한 0600) 출력에서 빼요.
+  없으면 결과 JSON에 들어가요. REST는 응답에 들어가요.
+* `goatgan seed`는 서버가 꺼져 있을 때 써요(번들과 같은 `goatgan.lock`, 9.4). 서버가 돌고 있으면 REST를 써요. 실패한 항목이 있으면 0이 아닌 코드로 끝나요.
+* 감사 기록은 항목마다 원래 동작의 이름(`repo.create`, `user.create`, `perm.set`, `token.create`)이고, 사용자는 `cli`나 호출한 관리자예요.
+* 설정 파일의 `repositories`도 시작할 때마다 같은 코드로 적용해요(사용자 `config`). 처음 시작할 때만 만들어지고 그 뒤로는 건너뛰어요.
+  설정 파일에는 비밀값을 두지 않으려고 사용자·토큰은 seed 파일에만 있어요.
 
 ## 9. 망분리 이송 번들
 
@@ -1965,16 +2006,14 @@ CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 ### 12.3 정하지 않은 것
 
 * 콘솔에 관한 제안은 [control-ui.md](control-ui.md) 7장에 있어요.
-* seed 명령(12.4)과 설정 파일의 `repositories`가 겹치는 범위. seed가 사용자·권한까지 다루는 쪽으로 나누려고 해요.
 * 저장소별 storage를 둘 때 중복 제거와 GC를 storage별로 나누는 방법.
-* 외부 DB를 둘 때 경로 길이 한도와 SQL Server 드라이버를 기본 빌드에 넣을지([next-features.md](next-features.md) 4.11).
+* 외부 DB를 둘 때 경로 길이 한도와 SQL Server 드라이버를 기본 빌드에 넣을지([next-features.md](next-features.md) 3.11).
 
 ### 12.4 앞으로 할 일
 
 | 넣을 것 | 내용 | 걸리는 점 |
 |---|---|---|
 | OTLP | 추적·지표를 OpenTelemetry로 내보내기(`telemetry.otlp`), 기본은 꺼짐 | Prometheus `GET /metrics`는 그대로예요 |
-| seed 명령 | `goatgan seed --file seed.yaml`로 저장소·사용자·권한·토큰을 한 번에 만들어요. 이미 있으면 건너뛰어요 | 설정 파일의 `repositories`와 겹쳐요(12.3) |
 | 저장소별 storage | storage를 여러 개 두고 저장소마다 고르기(로컬 여러 경로, S3 여러 버킷). 저장소는 만들 때 정한 storage에 묶여요 | 지금은 서버에 `BlobStore` 하나예요. 중복 제거와 GC가 storage별로 나뉘어요 |
 | 외부 DB | `database.url`로 PostgreSQL, SQL Server, MySQL, MariaDB. 없으면 SQLite | SQLite가 기본이에요. SQL Server는 sqlx가 지원하지 않아 드라이버가 따로예요 |
 
