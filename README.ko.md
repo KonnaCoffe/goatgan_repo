@@ -47,7 +47,7 @@
 | **인증** | Basic(비밀번호 또는 토큰), Bearer 토큰, 역할과 스코프 토큰, `npm login`, `docker login` |
 | **저장** | SQLite + sha256 주소 블롭(중복 제거), 로컬 디스크 또는 S3 호환, fsync 선택 |
 | **둘러보기** | 읽기 전용 `/browse/` 화면(프로젝트·버전·파일), 버전 배지, Markdown 저장소 소개 |
-| **운영** | 실시간 요청을 보는 관리 콘솔, 감사 기록, 정리 정책, 블롭 GC, Prometheus `/metrics`, OpenAPI |
+| **운영** | 실시간 요청을 보는 관리 콘솔, 감사 기록, 정리 정책, 블롭 GC, Prometheus `/metrics`, OpenAPI와 선택해서 켜는 보기 화면(`api.docs`) |
 | **에이전트** | 같은 포트의 MCP 엔드포인트 `/mcp`: 읽기 도구, 일괄 반입, 미리 받기, 확인을 거치는 일괄 삭제. 모두 토큰 스코프 안에서 |
 | **업데이트** | 서명된 릴리스에서 받는 `goatgan update`, 폐쇄망은 관리 콘솔에서 서명된 업데이트 패키지를 올려 적용 |
 | **화면 언어** | 한국어·영어, 언어 팩으로 더하기 |
@@ -84,10 +84,23 @@ cargo run --release -p goatgan-server -- --config configs/goatgan.example.yaml
 | `goatgan-<버전>-windows-x86_64.msi` | Windows x64. Windows 서비스로 설치해요 |
 | `goatgan-<버전>-linux-x86_64.tar.gz`, `goatgan-<버전>-windows-x86_64.zip` | 설치 프로그램 없이 같은 바이너리만 |
 | `goatgan-<버전>-macos-universal.tar.gz` | Apple silicon과 Intel macOS |
+| `goatgan-<버전>-linux-x86_64-image.tar.gz` | 레지스트리가 없는 망에서 `docker load`로 넣는 컨테이너 이미지 |
 
 압축 파일에는 바이너리, `README.md`, `LICENSE`, 예시 `goatgan.yaml`이 들어 있어요. 풀고 `./goatgan --config goatgan.yaml`로
 실행해요. macOS 바이너리는 서명하지 않아서, 먼저 `xattr -d com.apple.quarantine goatgan`으로 내려받은 파일 표시를 지워요.
 `goatgan service install`은 Linux(systemd)와 Windows만 지원하므로 macOS에서는 서버를 터미널에서 직접 실행해요.
+
+## 컨테이너로 실행
+
+```bash
+docker run -d --name goatgan -p 8081:8081 -v goatgan-data:/var/lib/goatgan ghcr.io/konnacoffe/goatgan:latest
+docker exec -it goatgan goatgan setup     # 관리자 만들기
+```
+
+이미지에는 Linux 바이너리와 Linux 패키지의 기본 설정이 들어 있어요. 설정은 `/etc/goatgan/goatgan.yaml` 자리에 설정 파일을
+마운트하거나 `GOATGAN_*` 환경 변수로 바꿔요. 컨테이너는 새 버전 태그의 이미지로 다시 만들어서 업데이트해요.
+`goatgan update`와 콘솔 업데이트는 컨테이너를 바꾸지 않아요. 망분리망에서는 릴리스의 `-image.tar.gz`를 `docker load`로 넣어요.
+Compose 예시는 [examples/compose/compose.yaml](examples/compose/compose.yaml)에 있어요.
 
 ## 서비스로 설치
 

@@ -19,6 +19,9 @@ const KEEP_BACKUPS: usize = 3;
 
 /// How this copy was installed.
 pub fn detect(exe: &Path) -> InstallKind {
+    if super::in_container() {
+        return InstallKind::Container;
+    }
     #[cfg(target_os = "linux")]
     {
         if super::systemd::packaged_unit_path().exists() {
@@ -378,6 +381,9 @@ pub async fn apply(
                 ],
             )
         }
+        InstallKind::Container => Err(anyhow::anyhow!(
+            "a container is updated by running a newer image"
+        )),
     };
     if let Err(e) = replaced {
         // Nothing new runs; start what was there.

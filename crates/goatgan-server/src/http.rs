@@ -31,6 +31,8 @@ pub struct AppState {
     pub i18n: Arc<crate::i18n::Packs>,
     /// `mcp.destructive`: `/mcp` offers the tools that delete files.
     pub mcp_destructive: bool,
+    /// `api.docs`: `/api/docs` shows the API reference page.
+    pub api_docs: bool,
 }
 
 impl AppState {
@@ -49,6 +51,7 @@ impl AppState {
             npm_logins,
             i18n: Arc::new(i18n),
             mcp_destructive: cfg.mcp.destructive,
+            api_docs: cfg.api.docs,
         }
     }
 }
@@ -66,6 +69,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/network", get(get_network).put(set_network))
         .route("/api/admin/tokens", post(create_token))
         .merge(crate::openapi::routes())
+        .merge(crate::api_docs::routes(state.api_docs))
         .merge(crate::admin_api::routes())
         .merge(crate::cleanup_api::routes())
         .merge(crate::repo_active_api::routes())

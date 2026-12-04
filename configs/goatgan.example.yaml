@@ -54,6 +54,9 @@ i18n:
 # MCP endpoint /mcp for agents (docs/architecture.md 13). Bearer tokens only.
 # mcp:
 #   destructive: false          # true: also offer libraries.delete and libraries.cleanup
+# API reference page for /api/openapi.json (docs/control-ui.md 5.5).
+# api:
+#   docs: false                 # true: GET /api/docs shows it
 # Self-update (docs/architecture.md 14): `goatgan update`, and uploads through the admin API.
 # update:
 #   source: https://github.com/KonnaCoffe/goatgan_repo/releases   # or an internal raw repository

@@ -112,6 +112,23 @@ jobs:
           cp configs/goatgan.example.yaml "$dir/goatgan.yaml"
           tar -czf "dist/$dir.tar.gz" "$dir"
           ls -l dist
+      - name: Container image, checked with its own HEALTHCHECK
+        run: |
+          mkdir image-ctx
+          cp target/release/goatgan packaging/linux/goatgan.yaml image-ctx/
+          docker build -f packaging/docker/Dockerfile -t "goatgan:$V" image-ctx
+          docker run -d --name smoke -e GOATGAN_NETWORK_MODE=offline "goatgan:$V"
+          for _ in $(seq 60); do
+            state=$(docker inspect -f '{{.State.Health.Status}}' smoke)
+            [ "$state" = healthy ] && break
+            sleep 2
+          done
+          docker logs smoke
+          [ "$state" = healthy ]
+          docker exec smoke goatgan service install 2>&1 | grep -q "no OS service"
+          docker rm -f smoke
+          docker save "goatgan:$V" | gzip -9 > "dist/goatgan-$V-linux-x86_64-image.tar.gz"
+          ls -l dist
       - uses: actions/upload-artifact@v7
         with:
           name: linux
@@ -274,3 +291,34 @@ jobs:
             gh release create "$TAG" --verify-tag --title "Goatgan Repo ${TAG#v}" --generate-notes
           fi
           gh release upload "$TAG" dist/* --clobber
+
+  image:
+    needs: [version, publish]
+    if: always() && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      V: ${{ needs.version.outputs.version }}
+      EVENT: ${{ github.event_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+          path: dist
+      - name: Push to the GitHub container registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          image="ghcr.io/$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')/goatgan"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker load < "dist/goatgan-$V-linux-x86_64-image.tar.gz"
+          docker tag "goatgan:$V" "$image:$V"
+          docker push "$image:$V"
+          # A rebuild of an older tag ("Run workflow") must not move latest back.
+          if [ "$EVENT" = push ]; then
+            docker tag "goatgan:$V" "$image:latest"
+            docker push "$image:latest"
+          fi

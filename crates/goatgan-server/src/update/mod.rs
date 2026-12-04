@@ -239,6 +239,8 @@ pub enum InstallKind {
     Deb,
     Rpm,
     Msi,
+    /// The container image: a new image tag replaces it, never the server itself.
+    Container,
 }
 
 impl InstallKind {
@@ -253,6 +255,7 @@ impl InstallKind {
             Self::Deb => file.ends_with(".deb"),
             Self::Rpm => file.ends_with(".rpm"),
             Self::Msi => file.ends_with(".msi"),
+            Self::Container => false,
         }
     }
 
@@ -262,6 +265,7 @@ impl InstallKind {
             Self::Deb => "deb",
             Self::Rpm => "rpm",
             Self::Msi => "msi",
+            Self::Container => "container",
         }
     }
 }
