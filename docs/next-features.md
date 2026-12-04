@@ -156,3 +156,16 @@ database:
 1. 경로 한도 768자. 실제 Maven·npm·NuGet·Docker 경로 중 이보다 긴 것이 있는지 확인이 필요해요.
 2. SQL Server 지원을 같은 바이너리에 넣을지, cargo feature로 뺄지. 망분리 배포는 바이너리 하나가 편해서 넣는 쪽을 권해요.
 3. 외부 DB로 갈 때 `goatgan db copy`를 첫 릴리스에 넣을지(빈 DB에서 시작하는 사용자만 받을지).
+
+### 1.12 TODO (이어서 할 일)
+
+구현은 들어갔어요(`src/db/sql.rs`, `backend.rs`, `migrate.rs`, `lease.rs`, `copy.rs`, DB별 `migrations/*/0001_init.sql`,
+`database` 설정, 경로 760자 한도, 업데이트 백업 규칙, `goatgan db copy`). 로컬 컨테이너에서 `tests/databases.rs`가
+PostgreSQL 13, MySQL 8.0, MariaDB 10.6, SQL Server 2019 모두 통과했어요. 남은 일:
+
+1. 전체 시험(`cargo test --workspace`)과 clippy(`-D warnings`, Windows 대상 포함)를 돌리고 고쳐요.
+2. MySQL→다른 DB `db copy`(생성 컬럼 `email_key` 빼기)를 시험으로 확인해요.
+3. MySQL·SQL Server 교착(1213, 1205) 재시도는 아직 없어요. 쓰기 트랜잭션 재시도를 넣을지 정해요.
+4. CI Linux 작업에 DB 서비스 컨테이너 넷과 `GOATGAN_TEST_DATABASES`를 더해요.
+5. 문서: architecture.md 7.x에 현재형으로 옮기고 12.4 줄 정리, README.md·README.ko.md, 설정 예시,
+   CLAUDE.md의 마이그레이션 규칙(폴더 넷), 업데이트 화면의 `dbBackedUp` 안내. 끝나면 이 문서를 지워요.

@@ -19,7 +19,8 @@ for f in "$@"; do
     names="$names $(basename "$f")"
 done
 
-migrations=$(ls crates/goatgan-server/migrations | grep '\.sql$' | sed 's/.*/"&"/' | paste -sd, -)
+# SQLite's files by name, the other databases' as <folder>/<name>.
+migrations=$(cd crates/goatgan-server/migrations && ls *.sql */*.sql | sed 's/.*/"&"/' | paste -sd, -)
 cat > "$work/manifest.json" <<EOF
 {
   "version": "$version",

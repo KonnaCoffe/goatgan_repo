@@ -27,6 +27,9 @@ enum Command {
     /// Export or import an air-gap transfer bundle with the server stopped.
     #[command(subcommand)]
     Bundle(BundleCommand),
+    /// Work on the metadata database with the server stopped.
+    #[command(subcommand)]
+    Db(DbCommand),
     /// Create the first administrator from a terminal, and optionally set the
     /// listen address and base URL. Works with the server stopped or running.
     Setup {
@@ -77,6 +80,21 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum DbCommand {
+    /// Copy every row of the configured database into another, empty one
+    /// (for example from the SQLite file to PostgreSQL). Point
+    /// `database.url` at the new one afterwards.
+    Copy {
+        /// The target: postgres://, mysql://, mariadb://, sqlserver:// or sqlite:<file>.
+        #[arg(long)]
+        to: String,
+        /// An environment variable holding the target's password.
+        #[arg(long, value_name = "NAME")]
+        password_env: Option<String>,
+    },
+}
+
 #[derive(clap::Args)]
 #[command(args_conflicts_with_subcommands = true)]
 struct UpdateArgs {
@@ -97,6 +115,9 @@ struct UpdateArgs {
     /// Allow --version to name an older release.
     #[arg(long)]
     allow_downgrade: bool,
+    /// The database server was backed up (needed when the update migrates one).
+    #[arg(long)]
+    db_backed_up: bool,
 }
 
 #[derive(Subcommand)]
@@ -245,6 +266,11 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             let cfg = load(cli.config)?;
             runtime()?.block_on(reset_password(cfg, username, password_stdin))
         }
+        Command::Db(DbCommand::Copy { to, password_env }) => {
+            let _log = host::init_logging(None, None)?;
+            let cfg = load(cli.config)?;
+            runtime()?.block_on(db_copy(cfg, to, password_env))
+        }
         Command::Seed {
             file,
             dry_run,
@@ -386,7 +412,7 @@ async fn update(cfg: Config, args: UpdateArgs) -> anyhow::Result<()> {
             println!("nothing changed");
             return Ok(None);
         }
-        let o = up::apply(&cfg, &target, &pkg, "cli").await?;
+        let o = up::apply(&cfg, &target, &pkg, "cli", args.db_backed_up).await?;
         remote::write_json(&remote::Dirs::new(&cfg.data.dir).result(), &o)?;
         Ok::<_, anyhow::Error>(Some(o))
     }
@@ -422,6 +448,24 @@ fn new_password(stdin: bool) -> anyhow::Result<String> {
 /// reaches it at once (users), or at its next start (listen address, base URL).
 fn server_running(cfg: &Config) -> bool {
     goatgan_server::bundle::DataLock::acquire(&cfg.data.dir).is_err()
+}
+
+async fn db_copy(cfg: Config, to: String, password_env: Option<String>) -> anyhow::Result<()> {
+    let _lock = goatgan_server::bundle::DataLock::acquire(&cfg.data.dir)?;
+    let password = match password_env {
+        Some(v) => Some(std::env::var(&v).with_context(|| format!("{v} is not set"))?),
+        None => None,
+    };
+    let from = cfg.open_database().await?;
+    let target = goatgan_server::db::Db::connect(&to, password.as_deref(), 4).await?;
+    let copied = goatgan_server::db::copy(&from, &target).await;
+    from.close().await;
+    target.close().await;
+    for (table, n) in copied? {
+        println!("{table:<20} {n}");
+    }
+    println!("copied; set database.url to the new database and start the server");
+    Ok(())
 }
 
 async fn setup(

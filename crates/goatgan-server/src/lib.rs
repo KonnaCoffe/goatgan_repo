@@ -186,7 +186,11 @@ async fn open_stores(cfg: &Config) -> anyhow::Result<service::Stores> {
 /// Opens storage, applies the config's repositories and returns the service.
 pub async fn build(cfg: &Config) -> anyhow::Result<Arc<Service>> {
     std::fs::create_dir_all(&cfg.data.dir)?;
-    let db = Db::open(&cfg.data.dir.join("goatgan.db")).await?;
+    let mut db = cfg.open_database().await?;
+    // One server per database server; a SQLite file is guarded by goatgan.lock.
+    if !db.is_file() {
+        db.take_lease().await?;
+    }
     let stores = open_stores(cfg).await?;
     // A repository keeps the storage it was made with.
     for (repo, storage) in db.repo_storages().await? {

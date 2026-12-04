@@ -88,8 +88,12 @@ server:
   shutdownTimeout: 30s
 data:
   dir: '{data}'
-storage:
-  fsync: batch          # batch | always | never
+# database:             # SQLite in data.dir when not set
+#   url: "postgres://goatgan@db.example.com/goatgan"   # or mysql://, mariadb://, sqlserver://
+#   password: {{ env: GOATGAN_DB_PASSWORD }}
+storages:
+  default:
+    fsync: batch        # batch | always | never
 network:
   mode: auto            # online | offline | auto
   probeUrl: "https://repo1.maven.org/maven2/"

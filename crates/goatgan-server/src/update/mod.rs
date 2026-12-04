@@ -146,7 +146,8 @@ pub struct Manifest {
     /// The oldest version that may go straight to this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_from: Option<String>,
-    /// Migration file names in this version (`migrations/`).
+    /// Migration files in this version: SQLite's by name (`0004_x.sql`),
+    /// the other databases' under their folder (`postgres/0001_init.sql`).
     #[serde(default)]
     pub migrations: Vec<String>,
     #[serde(default)]
@@ -343,4 +344,26 @@ mod tests {
         assert!(verify_sums(msg, &other, &keys).is_err());
         assert!(parse_keys(RELEASE_KEYS).is_ok());
     }
+}
+
+/// The migrations of `manifest` that a database of `dialect`, with the
+/// versions `applied`, does not have yet.
+pub fn new_migrations(
+    manifest: &[String],
+    dialect: crate::db::sql::Dialect,
+    applied: &[i64],
+) -> Vec<String> {
+    let folder = dialect.migrations_folder();
+    manifest
+        .iter()
+        .filter(|m| match m.rsplit_once('/') {
+            Some((f, _)) => f == folder,
+            None => folder.is_empty(),
+        })
+        .filter(|m| {
+            let name = m.rsplit('/').next().unwrap_or(m);
+            !applied.iter().any(|a| name.starts_with(&format!("{a:04}_")))
+        })
+        .cloned()
+        .collect()
 }

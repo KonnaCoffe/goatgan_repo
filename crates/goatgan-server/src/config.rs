@@ -15,6 +15,8 @@ use crate::visibility::Visibility;
 pub struct Config {
     pub server: ServerConfig,
     pub data: DataConfig,
+    /// The metadata database; SQLite in `data.dir` when not set.
+    pub database: DatabaseConfig,
     /// Named blob storages; `default` always exists (docs/architecture.md 2.1).
     pub storages: BTreeMap<String, StorageConfig>,
     pub network: NetworkConfig,
@@ -47,6 +49,7 @@ impl Default for Config {
             data: DataConfig {
                 dir: PathBuf::from("./data"),
             },
+            database: DatabaseConfig::default(),
             storages: BTreeMap::from([(DEFAULT_STORAGE.to_string(), StorageConfig::default())]),
             network: NetworkConfig::default(),
             formats: FormatsConfig::default(),
@@ -322,6 +325,50 @@ impl Default for OtlpConfig {
             sample_ratio: 1.0,
             interval: Duration::from_secs(60),
             service_name: "goatgan".into(),
+        }
+    }
+}
+
+/// `database` (docs/architecture.md 7.3).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DatabaseConfig {
+    /// `sqlite:<file>`, `postgres://`, `mysql://`, `mariadb://` or
+    /// `sqlserver://`. Empty: `sqlite:<data.dir>/goatgan.db`.
+    pub url: String,
+    /// The password, kept out of the URL.
+    pub password: Option<Secret>,
+    pub max_connections: u32,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            password: None,
+            max_connections: 16,
+        }
+    }
+}
+
+/// A secret read from an environment variable or a file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Secret {
+    Env { env: String },
+    File { file: PathBuf },
+}
+
+impl Secret {
+    pub fn resolve(&self) -> anyhow::Result<String> {
+        match self {
+            Secret::Env { env } => {
+                std::env::var(env).with_context(|| format!("environment variable {env} is not set"))
+            }
+            Secret::File { file } => Ok(std::fs::read_to_string(file)
+                .with_context(|| format!("reading {}", file.display()))?
+                .trim_end()
+                .to_string()),
         }
     }
 }
@@ -614,6 +661,36 @@ impl Config {
         }
     }
 
+    /// The database URL, with the SQLite default filled in.
+    pub fn database_url(&self) -> String {
+        if self.database.url.is_empty() {
+            format!("sqlite:{}", self.data.dir.join("goatgan.db").display())
+        } else {
+            self.database.url.clone()
+        }
+    }
+
+    /// The SQLite file, when the database is one.
+    pub fn sqlite_file(&self) -> Option<PathBuf> {
+        let url = self.database_url();
+        let path = url.strip_prefix("sqlite:")?.trim_start_matches("//");
+        Some(PathBuf::from(path))
+    }
+
+    /// Opens the database and applies its migrations.
+    pub async fn open_database(&self) -> anyhow::Result<crate::db::Db> {
+        let password = match &self.database.password {
+            Some(s) => Some(s.resolve().context("database.password")?),
+            None => None,
+        };
+        crate::db::Db::connect(
+            &self.database_url(),
+            password.as_deref(),
+            self.database.max_connections,
+        )
+        .await
+    }
+
     fn apply_env(&mut self) -> anyhow::Result<()> {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         if let Some(v) = env("GOATGAN_LISTEN") {
@@ -621,6 +698,9 @@ impl Config {
         }
         if let Some(v) = env("GOATGAN_DATA_DIR") {
             self.data.dir = v.into();
+        }
+        if let Some(v) = env("GOATGAN_DATABASE_URL") {
+            self.database.url = v;
         }
         if let Some(v) = env("GOATGAN_NETWORK_MODE") {
             self.network.mode = v.parse().map_err(anyhow::Error::msg)?;

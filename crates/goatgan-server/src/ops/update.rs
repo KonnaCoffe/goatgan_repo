@@ -112,6 +112,7 @@ async fn staged_view(svc: &Service, d: &Dirs, version: &str) -> anyhow::Result<S
     let m: Manifest = remote::read_json(&dir.join(update::MANIFEST))
         .ok_or_else(|| anyhow::anyhow!("no manifest"))?;
     let applied = svc.db.applied_migrations().await?;
+    let new_migrations = update::new_migrations(&m.migrations, svc.db.dialect(), &applied);
     let kind = host::detect(&exe());
     let file = std::fs::read_dir(&dir)?
         .filter_map(|e| e.ok())
@@ -125,11 +126,7 @@ async fn staged_view(svc: &Service, d: &Dirs, version: &str) -> anyhow::Result<S
     Ok(Staged {
         version: m.version,
         notes: m.notes,
-        new_migrations: m
-            .migrations
-            .into_iter()
-            .filter(|n| !applied.iter().any(|a| n.starts_with(&format!("{a:04}_"))))
-            .collect(),
+        new_migrations,
         file,
         uploaded_at,
     })
@@ -237,6 +234,11 @@ pub struct Apply {
     pub at: Option<i64>,
     /// The caller's own password again.
     pub password: String,
+    /// The caller backed up the database. Needed when the database is a
+    /// server (it cannot be copied like the SQLite file) and the update
+    /// migrates it.
+    #[serde(default)]
+    pub db_backed_up: bool,
 }
 
 /// Hands the staged package to the helper now, or schedules it.
@@ -274,12 +276,26 @@ pub async fn apply(svc: &Arc<Service>, who: &crate::auth::Principal, a: Apply) -
             a.version
         )));
     }
+    if !svc.db.is_file() && !a.db_backed_up {
+        let view = staged_view(svc, &d, &a.version).await?;
+        if !view.new_migrations.is_empty() {
+            return Err(refuse(
+                "db_backup_required",
+                format!(
+                    "{} changes the database ({}); back it up, then apply with dbBackedUp",
+                    a.version,
+                    view.new_migrations.join(", ")
+                ),
+            ));
+        }
+    }
     let now = crate::db::now_unix();
     let req = Request {
         version: a.version.clone(),
         requested_by: who.username.clone(),
         at: now,
         not_before: a.at.filter(|t| *t > now),
+        db_backed_up: a.db_backed_up,
     };
     if req.not_before.is_some() {
         remote::write_json(&d.schedule(), &req)?;
