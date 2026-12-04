@@ -3,6 +3,9 @@
 //! `cargo owner` (`api/v1/crates/<name>/owners`) and the crate-owner check on
 //! publish and yank.
 //!
+//! A hosted repository is written through the registry API only: a plain
+//! upload or delete of an index file or package would pass the owner check by.
+//!
 //! Owners belong to hosted repositories. A crate's first publisher becomes its
 //! owner; once a crate has owners only they (and administrators) may publish,
 //! yank or change owners. A crate left without owners (their
@@ -27,6 +30,18 @@ use crate::visibility::Visibility;
 /// Search results per page when the client asks for none, and at most.
 const PER_PAGE: usize = 10;
 const MAX_PER_PAGE: usize = 100;
+
+/// A write to a hosted repository outside the registry API. Administrators may
+/// still delete files; nobody uploads them.
+fn refuse_direct_write(inc: &Incoming<'_>) -> Step {
+    if inc.method == "DELETE" && inc.user.is_some_and(|u| u.role == "admin") {
+        return Step::Continue;
+    }
+    Step::Respond(err(
+        405,
+        "a hosted cargo repository is written through the registry API",
+    ))
+}
 
 /// What to do with a Cargo request before the format sees it.
 pub(super) enum Step {
@@ -91,11 +106,16 @@ impl Service {
         body: Option<&Path>,
     ) -> anyhow::Result<Step> {
         let p = inc.path.trim_start_matches('/');
+        let hosted = r.kind == RepoKind::Hosted;
+        let direct_write = hosted && !matches!(inc.method, "GET" | "HEAD");
         let Some(api) = p.strip_prefix("api/v1/crates") else {
-            return Ok(Step::Continue);
+            return Ok(if direct_write {
+                refuse_direct_write(inc)
+            } else {
+                Step::Continue
+            });
         };
         let parts: Vec<&str> = api.trim_start_matches('/').split('/').collect();
-        let hosted = r.kind == RepoKind::Hosted;
         match (inc.method, parts.as_slice()) {
             ("GET" | "HEAD", [""]) => {
                 let (q, per_page) = query_params(inc.query);
@@ -145,9 +165,12 @@ impl Service {
                 };
                 let path = body.to_path_buf();
                 let info = tokio::task::spawn_blocking(move || publish_info(&path)).await??;
-                // A malformed body or name: the format answers with the reason.
+                // Nothing is stored that the owner check could not read.
                 let Some(info) = info.filter(|i| valid_name(&i.name)) else {
-                    return Ok(Step::Continue);
+                    return Ok(Step::Respond(err(
+                        400,
+                        "invalid publish metadata or crate name",
+                    )));
                 };
                 if let Some(resp) = self.refuse_non_owner(r, &info.name, inc.user).await? {
                     return Ok(Step::Respond(resp));
@@ -163,6 +186,7 @@ impl Service {
                     new,
                 }))
             }
+            _ if direct_write => Ok(refuse_direct_write(inc)),
             _ => Ok(Step::Continue),
         }
     }

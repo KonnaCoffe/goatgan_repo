@@ -93,6 +93,18 @@ impl Console {
         origin_of(&self.svc.endpoint.base_url())
     }
 
+    /// Whether a browser says the request comes from another site's page.
+    /// Clients that are not browsers send neither header.
+    pub(crate) fn cross_origin(&self, headers: &HeaderMap) -> bool {
+        let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+        // Sent by browsers to HTTPS and localhost only.
+        if let Some(site) = get("sec-fetch-site") {
+            return !matches!(site, "same-origin" | "none");
+        }
+        get("origin")
+            .is_some_and(|o| origin_of(o) != self.origin() && !same_host(o, headers))
+    }
+
     /// `server.baseUrl` is HTTPS: session cookies get `Secure`.
     pub(crate) fn https(&self) -> bool {
         self.svc

@@ -156,6 +156,12 @@ pub trait Format: Send + Sync + 'static {
         }
     }
 
+    /// The project ([`project::Indexed::key`]) a stored path belongs to, its
+    /// documents and checksums included. `None` = the format cannot tell.
+    fn package_of(&self, path: &str) -> Option<String> {
+        self.index_file(path, None).map(|i| i.key)
+    }
+
     /// Orders two versions of one project; `None` = the format has no order
     /// (Docker tags), so the newest stored one counts as the latest.
     fn version_order(&self) -> Option<fn(&str, &str) -> std::cmp::Ordering> {

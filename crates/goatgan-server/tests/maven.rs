@@ -81,6 +81,12 @@ repositories:
     kind: group
     anonymousRead: true
     group: {{ members: [releases, central] }}
+  # With the proxy first, both members' versions are merged.
+  - name: mirror-first
+    format: maven2
+    kind: group
+    anonymousRead: true
+    group: {{ members: [central, releases] }}
   - {{ name: files, format: raw, kind: hosted }}
   # Push policies as rule overrides.
   - {{ name: rel-only, format: maven2, kind: hosted, ruleOverrides: {{ snapshot: {{ write: {{ allow: false }} }} }} }}
@@ -268,10 +274,20 @@ async fn group_merges_hosted_and_proxied_metadata() {
     let e = setup().await;
     e.put("/repository/releases/com/acme/lib/1.0/lib-1.0.pom", POM)
         .await;
+    // Hosted first: the artifact is ours, so upstream's versions stay out.
+    let own = "/repository/public/com/acme/lib/";
+    let meta = format!("{own}maven-metadata.xml");
+    let (_, doc) = e.call("GET", &meta, None, "").await;
+    assert!(doc.contains("<version>1.0</version>") && !doc.contains("0.9"), "{doc}");
+    let jar = format!("{own}0.9/lib-0.9.jar");
+    assert_eq!(
+        e.call("GET", &jar, None, "").await.0,
+        StatusCode::NOT_FOUND
+    );
     let (s, merged) = e
         .call(
             "GET",
-            "/repository/public/com/acme/lib/maven-metadata.xml",
+            "/repository/mirror-first/com/acme/lib/maven-metadata.xml",
             None,
             "",
         )
@@ -289,7 +305,7 @@ async fn group_merges_hosted_and_proxied_metadata() {
     let (_, sha1) = e
         .call(
             "GET",
-            "/repository/public/com/acme/lib/maven-metadata.xml.sha1",
+            "/repository/mirror-first/com/acme/lib/maven-metadata.xml.sha1",
             None,
             "",
         )
@@ -300,7 +316,7 @@ async fn group_merges_hosted_and_proxied_metadata() {
     let (s, jar) = e
         .call(
             "GET",
-            "/repository/public/com/acme/lib/0.9/lib-0.9.jar",
+            "/repository/mirror-first/com/acme/lib/0.9/lib-0.9.jar",
             None,
             "",
         )
@@ -839,7 +855,7 @@ async fn group_checksums_describe_merged_bytes() {
     let e = setup().await;
     e.put("/repository/releases/com/acme/lib/1.0/lib-1.0.pom", POM)
         .await;
-    let meta = "/repository/public/com/acme/lib/maven-metadata.xml";
+    let meta = "/repository/mirror-first/com/acme/lib/maven-metadata.xml";
     let (_, merged) = e.call("GET", meta, None, "").await;
     assert!(merged.contains("<version>0.9</version>") && merged.contains("<version>1.0</version>"));
     for (ext, want) in [
@@ -901,4 +917,13 @@ async fn proxied_checksums_follow_their_file_ttl() {
         expires("com/acme/lib/maven-metadata.xml.sha1").await,
         "a metadata checksum expires with it"
     );
+}
+
+/// A POM is read into memory to be checked, so it has a size limit.
+#[tokio::test]
+async fn an_oversized_pom_is_refused() {
+    let e = setup().await;
+    let big = format!("{POM}{}", " ".repeat(17 << 20));
+    let uri = "/repository/releases/com/acme/lib/1.0/lib-1.0.pom";
+    assert_eq!(e.put(uri, &big).await, StatusCode::BAD_REQUEST);
 }

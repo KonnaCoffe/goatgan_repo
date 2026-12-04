@@ -436,24 +436,21 @@ async fn proxy_and_group() {
         "packages are cached forever"
     );
 
-    // The group merges version lists from the hosted repo and the proxy.
+    // A package the hosted member holds is not looked up upstream; others are.
     let flat_pub = "/repository/nuget-public/v3/flatcontainer/";
     let merged: Value = serde_json::from_slice(
         &e.want("GET", &format!("{flat_pub}remote.pkg/index.json"), &[], 200)
             .await,
     )
     .unwrap();
-    assert_eq!(
-        merged["versions"],
-        serde_json::json!(["2.0.0", "3.0.0", "9.0.0-internal"])
-    );
+    assert_eq!(merged["versions"], serde_json::json!(["9.0.0-internal"]));
     let merged: Value = serde_json::from_slice(
         &e.want("GET", &format!("{flat_pub}shared.lib/index.json"), &[], 200)
             .await,
     )
     .unwrap();
-    assert_eq!(merged["versions"], serde_json::json!(["1.0.0", "2.0.0"]));
-    // from hosted, and via the proxy
+    assert_eq!(merged["versions"], serde_json::json!(["2.0.0"]));
+    // from hosted, never from the proxy
     let got = e
         .want(
             "GET",
@@ -467,23 +464,23 @@ async fn proxy_and_group() {
         "GET",
         &format!("{flat_pub}remote.pkg/3.0.0/remote.pkg.3.0.0.nupkg"),
         &[],
-        200,
+        404,
     )
     .await;
     e.want("GET", &format!("{flat_pub}nope/index.json"), &[], 404)
         .await;
 
-    // registration for groups and proxies is derived from the (merged) version list
+    // registration for groups and proxies is derived from the version list
     let reg = e
         .json("/repository/nuget-public/v3/registration/remote.pkg/index.json")
         .await;
     let page = &reg["items"][0];
-    assert_eq!(page["count"], 3);
+    assert_eq!(page["count"], 1);
     assert_eq!(page["upper"], "9.0.0-internal");
     assert_eq!(
-        page["items"][1]["packageContent"],
+        page["items"][0]["packageContent"],
         format!(
-            "{}{flat_pub}remote.pkg/3.0.0/remote.pkg.3.0.0.nupkg",
+            "{}{flat_pub}remote.pkg/9.0.0-internal/remote.pkg.9.0.0-internal.nupkg",
             e.base
         )
     );

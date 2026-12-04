@@ -111,6 +111,24 @@ pub(crate) fn cleanup_reach(
     )
 }
 
+/// A Docker domain takes a host name's whole registry, other repositories'
+/// images included, so only administrators give one.
+pub(crate) fn domain_reach(
+    who: &Principal,
+    old: Option<&Repo>,
+    settings: &RepoSettings,
+) -> Result<(), Response> {
+    let name = |s: &RepoSettings| {
+        let d = s.docker.as_ref().map_or("", |d| d.domain.trim());
+        d.to_ascii_lowercase()
+    };
+    let new = name(settings);
+    if new.is_empty() || old.is_some_and(|o| name(&o.settings) == new) {
+        return Ok(());
+    }
+    need(who.is_admin(), "the admin role to set a Docker domain")
+}
+
 /// A group serves its members' files to whoever may read the group, so a
 /// token that defines one must reach everything the group would serve.
 /// Settings of other kinds of repository pass.

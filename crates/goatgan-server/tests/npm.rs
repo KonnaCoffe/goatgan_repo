@@ -102,6 +102,8 @@ repositories:
     kind: group
     anonymousRead: true
     group: {{ members: [npm-hosted, npmjs] }}
+  - {{ name: npm-upstream, format: npm, kind: group, group: {{ members: [npmjs] }} }}
+  - {{ name: npm-all, format: npm, kind: group, group: {{ members: [npm-hosted, npm-upstream] }} }}
 {extra}
 "#,
         data = dir.path().display(),
@@ -614,22 +616,23 @@ async fn group_merges_hosted_and_proxy() {
     )
     .await;
 
+    // A name the hosted member holds is not looked up upstream: neither its
+    // versions nor its files can come from a stranger's package.
     let public = "/repository/npm-public/";
     let pk = e.json(&format!("{public}left-pad"), None).await; // anonymous read on the group
     let vs = &pk["versions"];
-    assert!(vs["1.3.0"].is_object() && vs["9.0.0"].is_object(), "{vs}");
+    assert!(vs["9.0.0"].is_object() && vs["1.3.0"].is_null(), "{vs}");
     assert_eq!(pk["dist-tags"]["latest"], "9.0.0");
-    for (ver, want) in [("1.3.0", "LEFTPAD-TARBALL"), ("9.0.0", "PRIVATE")] {
-        let tb = vs[ver]["dist"]["tarball"].as_str().unwrap();
-        let prefix = format!("http://{HOST}/repository/npm-public/left-pad/-/");
-        assert!(tb.starts_with(&prefix), "group tarball url {tb}");
-        let path = tb.strip_prefix(&format!("http://{HOST}")).unwrap();
-        assert_eq!(
-            e.want("GET", path, None, "", 200).await,
-            want.as_bytes(),
-            "{ver}"
-        );
-    }
+    let tb = vs["9.0.0"]["dist"]["tarball"].as_str().unwrap();
+    let prefix = format!("http://{HOST}/repository/npm-public/left-pad/-/");
+    assert!(tb.starts_with(&prefix), "group tarball url {tb}");
+    let path = tb.strip_prefix(&format!("http://{HOST}")).unwrap();
+    assert_eq!(e.want("GET", path, None, "", 200).await, b"PRIVATE");
+    let upstream = format!("{public}left-pad/-/left-pad-1.3.0.tgz");
+    e.want("GET", &upstream, None, "", 404).await;
+    // Other names still come from upstream, and a nested group keeps the rule.
+    let nested = "/repository/npm-all/left-pad";
+    assert!(e.json(nested, e.admin()).await["versions"]["1.3.0"].is_null());
     let lib = e.json(&format!("{public}internal-lib"), None).await;
     assert_eq!(lib["name"], "internal-lib");
     e.want("GET", &format!("{public}nope-nope"), None, "", 404)
@@ -764,7 +767,7 @@ async fn group_documents_follow_every_change() {
         let v = versions().await;
         assert!(v.contains_key("1.3.0") && v.len() == 1, "{v:?}");
     }
-    // a publish to the hosted member appears in the group at once
+    // a publish to the hosted member takes the name over in the group at once
     let doc = publish_doc("left-pad", "4.0.0", b"t", latest("4.0.0"));
     e.want(
         "PUT",
@@ -775,8 +778,8 @@ async fn group_documents_follow_every_change() {
     )
     .await;
     let v = versions().await;
-    assert!(v.contains_key("4.0.0") && v.contains_key("1.3.0"), "{v:?}");
-    // ... and so does its removal
+    assert!(v.contains_key("4.0.0") && v.len() == 1, "{v:?}");
+    // ... and its removal gives it back
     let pk = e.json("/repository/npm-hosted/left-pad", e.admin()).await;
     let rev = pk["_rev"].as_str().unwrap();
     e.want(
@@ -843,14 +846,14 @@ async fn console_sees_where_documents_came_from() {
         201,
     )
     .await;
-    // A merged packument reports the member that had to go upstream.
+    // A packument the hosted member holds comes from it alone.
     e.want("GET", "/repository/npm-public/left-pad", None, "", 200)
         .await;
     e.want("GET", "/repository/npm-public/left-pad", None, "", 200)
         .await;
     e.want(
         "GET",
-        "/repository/npm-public/left-pad/-/left-pad-1.3.0.tgz",
+        "/repository/npm-public/left-pad/-/left-pad-9.0.0.tgz",
         None,
         "",
         200,
@@ -866,9 +869,9 @@ async fn console_sees_where_documents_came_from() {
         reported(&e),
         [
             ("npm-hosted".into(), None, Outcome::Upload),
-            (public(), via("npmjs"), Outcome::Fetch),
             (public(), via("npm-hosted"), Outcome::Hit),
-            (public(), via("npmjs"), Outcome::Fetch),
+            (public(), via("npm-hosted"), Outcome::Hit),
+            (public(), via("npm-hosted"), Outcome::Hit),
             (public(), None, Outcome::Hit),
             (public(), None, Outcome::Miss),
         ]

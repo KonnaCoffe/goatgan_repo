@@ -317,6 +317,13 @@ impl Format for NuGet {
 
     /// The package and its stored `.nuspec` both belong to the version;
     /// the `.nuspec` describes it.
+    fn package_of(&self, path: &str) -> Option<String> {
+        match path.split('/').collect::<Vec<_>>()[..] {
+            [id, "index.json"] => Some(id.into()),
+            _ => self.index_file(path, None).map(|i| i.key),
+        }
+    }
+
     fn index_file(&self, path: &str, data: Option<&[u8]>) -> Option<project::Indexed> {
         let parts: Vec<&str> = path.split('/').collect();
         let [id, version, file] = parts[..] else {

@@ -985,7 +985,8 @@ async fn proxy_and_group() {
     assert_eq!(e.upstream_hits().len(), before);
     e.svc.net.set_mode(NetworkMode::Online);
 
-    // Group: hosted first, then the proxy; tag lists merge.
+    // Group: hosted first. Once it holds the image, the proxy's image of the
+    // same name is not offered.
     let config = br#"{"local":true}"#.to_vec();
     e.push_blob("docker-hosted/team/app", &config).await;
     let local = manifest(OCI_MANIFEST, &config, &[]);
@@ -1000,7 +1001,7 @@ async fn proxy_and_group() {
     let r = anon("/v2/docker/team/app/tags/list".into()).await;
     assert_eq!(
         r.json(),
-        json!({ "name": "docker/team/app", "tags": ["0.9", "1.0", "local"] })
+        json!({ "name": "docker/team/app", "tags": ["local"] })
     );
     assert_eq!(
         anon("/v2/docker/team/app/manifests/local".into())
@@ -1009,17 +1010,8 @@ async fn proxy_and_group() {
         local
     );
     assert_eq!(
-        anon("/v2/docker/team/app/manifests/1.0".into()).await.body,
-        remote.index
-    );
-    assert_eq!(
-        anon(format!(
-            "/v2/docker/team/app/blobs/{}",
-            digest(&remote.layer)
-        ))
-        .await
-        .body,
-        remote.layer
+        anon("/v2/docker/team/app/manifests/1.0".into()).await.status,
+        404
     );
 
     // Proxies and groups are read-only.

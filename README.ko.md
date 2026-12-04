@@ -42,7 +42,7 @@
 | **포맷** | Maven 2, npm, NuGet v3, Docker / OCI 레지스트리, Cargo(sparse index), Raw |
 | **hosted** | 업로드 검증, release 재배포 거부(409), `maven-metadata.xml` 자동 재생성, 체크섬 합성 |
 | **proxy** | 첫 요청 때 가져와 캐시, TTL 재검증(ETag / Last-Modified), 404 네거티브 캐시, 원격 장애 시 stale 제공 |
-| **group** | 순서대로 조회하고 메타데이터 병합(Maven 버전, npm packument, NuGet registration) |
+| **group** | 순서대로 조회하고 메타데이터 병합(Maven 버전, npm packument, NuGet registration). 앞의 hosted에 있는 패키지는 뒤의 proxy에서 받지 않음 |
 | **네트워크 모드** | `online` / `offline` / `auto`, 실행 중에 바꿔요 |
 | **망분리 번들** | 끊긴 망 사이에서 저장소 내용을 내보내고 가져와요 |
 | **인증** | Basic(비밀번호 또는 토큰), Bearer 토큰, 역할과 스코프 토큰, `npm login`, `docker login` |

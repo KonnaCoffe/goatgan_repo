@@ -118,11 +118,16 @@ struct ManifestPackage {
     repository: Option<String>,
 }
 
+/// Most bytes of a `.crate` unpacked to find its `Cargo.toml`.
+const MAX_UNPACKED: u64 = 64 << 20;
+
 /// `[package]` fields of the `Cargo.toml` in a `.crate` (a gzipped tar with
 /// one top folder). The homepage falls back to the repository URL.
 fn crate_info(data: &[u8]) -> Option<project::ProjectInfo> {
     const MAX_MANIFEST: u64 = 1 << 20;
-    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(data));
+    // The limit also bounds what `tar` reads into memory for long names.
+    let gz = flate2::read::GzDecoder::new(data).take(MAX_UNPACKED);
+    let mut tar = tar::Archive::new(gz);
     for entry in tar.entries().ok()? {
         let mut entry = entry.ok()?;
         let path = entry.path().ok()?.into_owned();
@@ -350,7 +355,7 @@ pub struct PublishInfo {
 }
 
 /// Reads the crate name and description from a publish body's metadata,
-/// without the package. `None` for a malformed body (publish rejects it).
+/// without the package. `None` for a malformed body, which must not be published.
 pub fn publish_info(body: &Path) -> std::io::Result<Option<PublishInfo>> {
     let mut f = std::fs::File::open(body)?;
     let mut len = [0u8; 4];
@@ -452,6 +457,14 @@ impl Format for Cargo {
 
     fn describes(&self, path: &str) -> bool {
         parse_crate_path(path).is_some()
+    }
+
+    fn package_of(&self, path: &str) -> Option<String> {
+        if let Some((name, _)) = parse_crate_path(path) {
+            return Some(name.into());
+        }
+        let name = path.rsplit('/').next()?;
+        (valid_name(name) && index_path(name) == path).then(|| name.into())
     }
 
     fn index_file(&self, path: &str, data: Option<&[u8]>) -> Option<project::Indexed> {
@@ -817,6 +830,23 @@ mod tests {
             Some(("d".into(), "1.0.0".into()))
         );
         assert_eq!(index_summary(b""), None);
+    }
+
+    #[test]
+    fn a_crate_is_unpacked_only_so_far() {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let mut add = |name: &str, size: u64, data: &mut dyn std::io::Read| {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(size);
+            tar.append_data(&mut h, name, data).unwrap();
+        };
+        let big = MAX_UNPACKED + 1;
+        add("a-1.0.0/big", big, &mut std::io::Read::take(std::io::repeat(0), big));
+        let toml = b"[package]\nname = \"a\"\n";
+        add("a-1.0.0/Cargo.toml", toml.len() as u64, &mut &toml[..]);
+        let data = tar.into_inner().unwrap().finish().unwrap();
+        assert!(crate_info(&data).is_none());
     }
 
     #[test]

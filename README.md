@@ -45,7 +45,7 @@ air gap as bundles, and keep building from what you have.
 | **Formats** | Maven 2, npm, NuGet v3, Docker / OCI registry, Cargo (sparse index), Raw |
 | **Hosted** | Uploads with validation, release redeploy protection (409), regenerated `maven-metadata.xml`, synthesized checksums |
 | **Proxy** | Fetch on first request and cache, TTL revalidation (ETag / Last-Modified), negative cache for 404s, serve stale when the upstream is down |
-| **Group** | Ordered lookup across members with merged metadata (Maven versions, npm packuments, NuGet registrations) |
+| **Group** | Ordered lookup across members with merged metadata (Maven versions, npm packuments, NuGet registrations); a package an earlier hosted member holds is never taken from a later proxy |
 | **Network modes** | `online` / `offline` / `auto`, switchable at runtime |
 | **Air-gap bundles** | Export and import repository content between disconnected networks |
 | **Auth** | Basic (password or token) and Bearer tokens, roles and scoped tokens, `npm login`, `docker login` |

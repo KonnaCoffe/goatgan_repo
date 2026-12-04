@@ -253,6 +253,9 @@ pub struct Service {
     pub endpoint: crate::endpoint::Endpoint,
 }
 
+/// The largest file a format checks on upload: it is read into memory.
+const MAX_VALIDATED: u64 = 16 << 20;
+
 /// The longest stored path, in characters. Every database keeps it in its
 /// unique keys (MySQL 3072 bytes, SQL Server 1700), so it holds on SQLite
 /// too and moving to another database never meets a longer one.
@@ -426,7 +429,8 @@ impl Service {
         if !valid_path(p) {
             return Err(Error::NotFound);
         }
-        self.get_in(r.clone(), p.to_string(), Vec::new()).await
+        self.get_in(r.clone(), p.to_string(), Vec::new(), false)
+            .await
     }
 
     fn get_in(
@@ -434,6 +438,7 @@ impl Service {
         r: Arc<Repo>,
         p: String,
         visited: Vec<String>,
+        private: bool,
     ) -> BoxFuture<'_, Result<Served>> {
         Box::pin(async move {
             let Some(pol) = r.rules.matches(&p) else {
@@ -444,11 +449,13 @@ impl Service {
                     let s = self.hosted_get(&r, &p).await?;
                     self.pruned(&r, &p, s).await
                 }
+                // An earlier hosted member of the group holds this package.
+                RepoKind::Proxy if private => Err(Error::NotFound),
                 RepoKind::Proxy => {
                     let s = self.proxy_get(&r, &p, &pol).await?;
                     self.pruned(&r, &p, s).await
                 }
-                RepoKind::Group => self.group_get(r, p, visited).await,
+                RepoKind::Group => self.group_get(r, p, visited, private).await,
             }
         })
     }
@@ -636,7 +643,13 @@ impl Service {
         self.db.get_asset(r.id, p).await
     }
 
-    async fn group_get(&self, r: Arc<Repo>, p: String, mut visited: Vec<String>) -> Result<Served> {
+    async fn group_get(
+        &self,
+        r: Arc<Repo>,
+        p: String,
+        mut visited: Vec<String>,
+        private: bool,
+    ) -> Result<Served> {
         if r.settings.group.is_none() {
             return Err(Error::Internal(anyhow::anyhow!(
                 "repository {} has no group settings",
@@ -652,22 +665,40 @@ impl Service {
             svc: self,
             repo: r.clone(),
             visited: visited.clone(),
+            private,
         };
         if let Some((data, ct)) = r.format.synthesize(&p, &opener).await {
             return Ok(Served::bytes(data, ct));
         }
-        self.resolve_group(&r, &p, &visited).await
+        self.resolve_group(&r, &p, &visited, private).await
     }
 
     /// Asks the members in order: the first hit wins, unless the rule names a
-    /// merger, in which case every member's document is combined.
-    async fn resolve_group(&self, r: &Arc<Repo>, p: &str, visited: &[String]) -> Result<Served> {
+    /// merger, in which case every member's document is combined. Once a hosted
+    /// member holds the package, later proxy members are not asked, so a public
+    /// package of the same name cannot stand in for it.
+    async fn resolve_group(
+        &self,
+        r: &Arc<Repo>,
+        p: &str,
+        visited: &[String],
+        mut private: bool,
+    ) -> Result<Served> {
+        let package = r.format.package_of(p);
         let merger = r.rules.matches(p).and_then(|pol| pol.merge);
         let mut first_err = None;
         let mut hits: Vec<(String, Served)> = Vec::new();
         for member in self.active_members(r) {
             let name = member.name.clone();
-            match self.get_in(member, p.to_string(), visited.to_vec()).await {
+            let holds = match &package {
+                Some(k) if !private => self.holds(member.clone(), k, visited.to_vec()).await?,
+                _ => false,
+            };
+            let found = self
+                .get_in(member, p.to_string(), visited.to_vec(), private)
+                .await;
+            private |= holds;
+            match found {
                 Ok(mut s) if merger.is_none() => {
                     s.via.get_or_insert(name);
                     return Ok(s);
@@ -698,6 +729,33 @@ impl Service {
         served.outcome = origin.outcome.unwrap_or(Outcome::Hit);
         served.via = origin.via;
         Ok(served)
+    }
+
+    /// Whether `r`, or a member of the group `r`, hosts the package `key`.
+    fn holds<'a>(
+        &'a self,
+        r: Arc<Repo>,
+        key: &'a str,
+        mut visited: Vec<String>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            match r.kind {
+                RepoKind::Hosted => Ok(self.db.project_by_key(r.id, key).await?.is_some()),
+                RepoKind::Proxy => Ok(false),
+                RepoKind::Group => {
+                    if visited.contains(&r.name) {
+                        return Ok(false);
+                    }
+                    visited.push(r.name.clone());
+                    for m in self.active_members(&r) {
+                        if self.holds(m, key, visited.clone()).await? {
+                            return Ok(true);
+                        }
+                    }
+                    Ok(false)
+                }
+            }
+        })
     }
 
     async fn merge_parts(
@@ -879,6 +937,11 @@ impl Service {
             )));
         }
         if r.format.validates(p) {
+            if spooled.size > MAX_VALIDATED {
+                return Err(Error::BadRequest(format!(
+                    "{p} is larger than {MAX_VALIDATED} bytes"
+                )));
+            }
             let data = tokio::fs::read(&spooled.path)
                 .await
                 .map_err(anyhow::Error::from)?;
@@ -1135,6 +1198,7 @@ struct GroupOpener<'a> {
     svc: &'a Service,
     repo: Arc<Repo>,
     visited: Vec<String>,
+    private: bool,
 }
 
 #[async_trait]
@@ -1143,7 +1207,7 @@ impl Opener for GroupOpener<'_> {
         self.repo.rules.matches(path)?.merge?;
         let served = self
             .svc
-            .resolve_group(&self.repo, path, &self.visited)
+            .resolve_group(&self.repo, path, &self.visited, self.private)
             .await
             .ok()?;
         match served.body {

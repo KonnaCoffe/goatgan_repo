@@ -148,6 +148,7 @@ async fn create_repo(
     let who = authz::permitted(&st.svc, &headers, Permission::RepoCreate).await?;
     let n: ops::repos::NewRepo = body(&b)?;
     authz::group_reach(&st.svc, &who, n.kind, &n.settings)?;
+    authz::domain_reach(&who, None, &n.settings)?;
     let r = ops::repos::create(&st.svc, &who.username, n).await?;
     let mut resp = repo_json(&st, &r).await?;
     *resp.status_mut() = StatusCode::CREATED;
@@ -205,6 +206,7 @@ async fn update_repo(
     if let Some(old) = st.svc.repo(&name) {
         authz::group_reach(&st.svc, &who, old.kind, &settings)?;
         authz::cleanup_reach(&who, &old, &settings)?;
+        authz::domain_reach(&who, Some(&old), &settings)?;
     }
     let r = ops::repos::update(&st.svc, &who.username, &name, settings, q.clear_secret).await?;
     repo_json(&st, &r).await

@@ -38,6 +38,7 @@ pub(crate) async fn show(
 /// Changes the listen address and base URL. They are kept in the database and
 /// win over the configuration file; `null` goes back to the file's value.
 /// A new listen address is opened at once and the old one closes ten seconds later.
+/// Needs the `admin` role and scope.
 #[utoipa::path(
     put, path = "/api/admin/server/endpoint", tag = "server",
     request_body = SetEndpoint,
@@ -52,6 +53,9 @@ pub(crate) async fn set(
     b: axum::body::Bytes,
 ) -> Result<Response, ApiError> {
     let who = authz::permitted(&st.svc, &headers, Permission::SystemEdit).await?;
+    // Reset mails, the Docker token realm and npm web login send people and
+    // their credentials to `baseUrl`.
+    authz::need(who.is_admin(), "the admin role and scope")?;
     let req: SetEndpoint = body(&b)?;
     let cur = ops::server::set_endpoint(&st.svc, &who.username, req).await?;
     st.console.publish_status();

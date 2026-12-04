@@ -96,9 +96,30 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             crate::account::setup::gate,
         ))
-        .layer(middleware::from_fn(crate::console::login::browser_guard))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::console::login::browser_guard,
+        ))
+        .layer(middleware::from_fn(sandbox_files))
         .layer(middleware::from_fn_with_state(state.clone(), client_scope))
         .with_state(state)
+}
+
+/// Repository content shares the console's origin: a browser that opens it
+/// must not run its scripts with the viewer's session, or guess another type.
+/// A page of ours below these paths keeps the policy it sets itself.
+async fn sandbox_files(req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let content = path.starts_with("/repository/") || path.starts_with("/v2/");
+    let mut resp = next.run(req).await;
+    if content {
+        let h = resp.headers_mut();
+        h.entry(header::CONTENT_SECURITY_POLICY)
+            .or_insert(HeaderValue::from_static("sandbox"));
+        h.entry(header::X_CONTENT_TYPE_OPTIONS)
+            .or_insert(HeaderValue::from_static("nosniff"));
+    }
+    resp
 }
 
 /// `ok`, or with `?verbose` `{ status, version }` (an update waits for its version here).

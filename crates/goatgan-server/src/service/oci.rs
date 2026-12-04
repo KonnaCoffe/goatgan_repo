@@ -131,6 +131,11 @@ impl Service {
         let (Some(mut retry), Some(ch)) = (retry, challenge) else {
             return Ok(resp);
         };
+        // Only the upstream asks for its own password: a host it redirected
+        // to would name a realm of its choosing.
+        if resp.url().origin() != retry.url().origin() {
+            return Ok(resp);
+        }
         let token = self.registry_token(&ch, retry.url(), up).await?;
         retry.headers_mut().insert(
             AUTHORIZATION,
@@ -156,8 +161,12 @@ impl Service {
         up: &ProxySettings,
     ) -> anyhow::Result<String> {
         let key = format!(
-            "{}\0{}\0{}\0{}",
-            ch.realm, ch.service, ch.scope, up.username
+            "{}\0{}\0{}\0{}\0{}",
+            upstream.origin().ascii_serialization(),
+            ch.realm,
+            ch.service,
+            ch.scope,
+            up.username
         );
         if let Some((t, until)) = TOKENS.lock().unwrap().get(&key) {
             if *until > Instant::now() {

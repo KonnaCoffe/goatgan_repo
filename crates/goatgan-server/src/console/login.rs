@@ -53,11 +53,12 @@ pub fn session_cookie(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// Guards the browser side of the console, in front of every route:
-/// cookie-authenticated writes must come from the console's own scripts
-/// (requests with an `Authorization` header are not affected), and the
+/// cookie-authenticated writes must come from the console's own scripts,
+/// another site's page cannot write with a Basic login the browser cached
+/// (other `Authorization` headers are not affected), and the
 /// console's requests never get `WWW-Authenticate`, which would make the
 /// browser pop up its own password dialog over the login screen.
-pub async fn browser_guard(req: Request, next: Next) -> Response {
+pub async fn browser_guard(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let h = req.headers();
     let from_console = h.get(CSRF_HEADER).and_then(|v| v.to_str().ok()) == Some("goatgan");
     let unsafe_method = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
@@ -71,6 +72,14 @@ pub async fn browser_guard(req: Request, next: Next) -> Response {
             "forbidden",
             "missing X-Requested-With header",
         );
+    }
+    let basic = h
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.get(..6))
+        .is_some_and(|v| v.eq_ignore_ascii_case("basic "));
+    if unsafe_method && !from_console && basic && st.console.cross_origin(h) {
+        return error(StatusCode::FORBIDDEN, "forbidden", "cross-origin request");
     }
     let mut resp = next.run(req).await;
     if from_console {
