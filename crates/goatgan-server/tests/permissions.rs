@@ -601,6 +601,14 @@ fn routes() -> Vec<Route> {
         ),
         route!(
             "POST",
+            "/api/admin/seed",
+            "/api/admin/seed?dryRun=true",
+            || json!({}),
+            [["admin"]],
+            ADMIN
+        ),
+        route!(
+            "POST",
             "/api/console/ticket",
             "/api/console/ticket",
             none,

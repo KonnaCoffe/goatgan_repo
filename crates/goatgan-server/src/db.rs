@@ -950,7 +950,7 @@ impl Db {
     }
 
     pub async fn session_user(&self, id_hash: &str) -> anyhow::Result<Option<SessionUser>> {
-        Ok(q(
+        q(
             "SELECT s.id AS session_id, u.id AS user_id, u.username, u.role
              FROM console_sessions s JOIN users u ON u.id = s.user_id
              WHERE s.id_hash=? AND s.expires_at > ?",
@@ -958,7 +958,7 @@ impl Db {
         .bind(id_hash)
         .bind(now_unix())
         .fetch_optional(&self.pool)
-        .await?)
+        .await
     }
 
     /// Deletes one session; returns its id if it existed.
@@ -1044,7 +1044,7 @@ impl Db {
         after: i64,
         limit: i64,
     ) -> anyhow::Result<Vec<CleanupRow>> {
-        Ok(q(concat!(
+        q(concat!(
             "SELECT ",
             cleanup_cols!(),
             " FROM assets WHERE repo_id=? AND id>? ORDER BY id"
@@ -1053,7 +1053,7 @@ impl Db {
         .bind(after)
         .limit(limit)
         .fetch_all(&self.pool)
-        .await?)
+        .await
     }
 
     /// Assets last used before `cutoff`, with id above `after`, in id order.
@@ -1064,7 +1064,7 @@ impl Db {
         after: i64,
         limit: i64,
     ) -> anyhow::Result<Vec<CleanupRow>> {
-        Ok(q(concat!(
+        q(concat!(
             "SELECT ",
             cleanup_cols!(),
             " FROM assets WHERE repo_id=? AND last_accessed_at<? AND id>? ORDER BY id"
@@ -1074,7 +1074,7 @@ impl Db {
         .bind(after)
         .limit(limit)
         .fetch_all(&self.pool)
-        .await?)
+        .await
     }
 
     /// Assets least recently used first, after the `(last_accessed_at, id)` cursor.
@@ -1084,7 +1084,7 @@ impl Db {
         after: (i64, i64),
         limit: i64,
     ) -> anyhow::Result<Vec<CleanupRow>> {
-        Ok(q(concat!(
+        q(concat!(
             "SELECT ",
             cleanup_cols!(),
             " FROM assets WHERE repo_id=? AND (last_accessed_at>? OR (last_accessed_at=? AND id>?))
@@ -1096,7 +1096,7 @@ impl Db {
         .bind(after.1)
         .limit(limit)
         .fetch_all(&self.pool)
-        .await?)
+        .await
     }
 
     pub async fn cleanup_row(
@@ -1104,7 +1104,7 @@ impl Db {
         repo_id: i64,
         path: &str,
     ) -> anyhow::Result<Option<CleanupRow>> {
-        Ok(q(concat!(
+        q(concat!(
             "SELECT ",
             cleanup_cols!(),
             " FROM assets WHERE repo_id=? AND path=?"
@@ -1112,7 +1112,7 @@ impl Db {
         .bind(repo_id)
         .bind(path)
         .fetch_optional(&self.pool)
-        .await?)
+        .await
     }
 
     /// Deletes an asset only if it still holds `sha256` and, when given, was
@@ -1187,7 +1187,7 @@ impl Db {
 
     /// Blobs of `storage` whose reference count is wrong or that nothing refers to.
     pub async fn blob_ref_mismatches(&self, storage: &str) -> anyhow::Result<Vec<RefMismatch>> {
-        Ok(q(
+        q(
             "SELECT b.sha256, b.size, b.ref_count, COUNT(a.id) AS actual FROM blobs b
              LEFT JOIN (assets a JOIN repositories r ON r.id = a.repo_id AND r.storage = ?)
                ON a.blob_sha256 = b.sha256
@@ -1197,7 +1197,7 @@ impl Db {
         .bind(storage)
         .bind(storage)
         .fetch_all(&self.pool)
-        .await?)
+        .await
     }
 
     /// Recounts one blob's references. Returns its size if nothing refers to
@@ -1262,11 +1262,9 @@ impl Db {
 
     /// Storage names repositories use, for the check against the configuration.
     pub async fn repo_storages(&self) -> anyhow::Result<Vec<(String, String)>> {
-        Ok(
-            q("SELECT name, storage FROM repositories ORDER BY name")
-                .fetch_all(&self.pool)
-                .await?,
-        )
+        q("SELECT name, storage FROM repositories ORDER BY name")
+            .fetch_all(&self.pool)
+            .await
     }
 
     pub async fn repo_usage(&self) -> anyhow::Result<Vec<RepoUsage>> {
@@ -1280,12 +1278,10 @@ impl Db {
 
     /// The latest time each target was audited with `action`.
     pub async fn last_audit(&self, action: &str) -> anyhow::Result<Vec<(String, i64)>> {
-        Ok(
-            q("SELECT target, MAX(at) FROM audit_log WHERE action=? GROUP BY target")
-                .bind(action)
-                .fetch_all(&self.pool)
-                .await?,
-        )
+        q("SELECT target, MAX(at) FROM audit_log WHERE action=? GROUP BY target")
+            .bind(action)
+            .fetch_all(&self.pool)
+            .await
     }
 
     /// Up to `limit` `repository/path` names of the assets holding a blob.

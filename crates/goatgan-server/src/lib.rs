@@ -245,7 +245,7 @@ pub async fn build(cfg: &Config) -> anyhow::Result<Arc<Service>> {
         let report = ops::seed::run(&svc, seed, ops::seed::Source::Config, &by, false)
             .await
             .map_err(|e| anyhow::anyhow!("repositories in the configuration: {}", e.message))?;
-        for i in report.items.iter().filter(|i| i.outcome == "failed") {
+        if let Some(i) = report.items.iter().find(|i| i.outcome == "failed") {
             anyhow::bail!("repository {}: {}", i.name, i.reason);
         }
     }
