@@ -7,10 +7,11 @@
 #   docker build -f packaging/docker/Dockerfile -t goatgan ctx
 
 FROM debian:12-slim AS dirs
-RUN mkdir -p /var/lib/goatgan
+RUN mkdir -p /var/lib/goatgan /etc/goatgan
 
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=dirs --chown=65532:65532 /var/lib/goatgan /var/lib/goatgan
+COPY --from=dirs /etc/goatgan /etc/goatgan
 COPY --chmod=755 goatgan /usr/bin/goatgan
 COPY --chmod=644 goatgan.yaml /etc/goatgan/goatgan.yaml
 # GOATGAN_INSTALL=container: no OS service to install, and updates come as a newer image.
