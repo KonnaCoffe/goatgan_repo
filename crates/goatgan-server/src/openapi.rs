@@ -106,6 +106,7 @@ use crate::visibility::Visibility;
         crate::browse::tree,
         crate::browse::search_versions,
         crate::browse::search_fields,
+        crate::admin_api::seed,
         openapi_json,
     ),
     components(responses(BadRequest, NotFound, Conflict, Unavailable, Unauthorized, Forbidden)),

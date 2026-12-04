@@ -12,6 +12,7 @@ pub mod imports;
 pub mod repo_active;
 pub mod repos;
 pub mod rules;
+pub mod seed;
 pub mod server;
 pub mod update;
 pub mod users;

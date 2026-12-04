@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use anyhow::Context;
 use clap::{Parser, Subcommand};
 use goatgan_server::config::Config;
 use goatgan_server::host;
@@ -52,6 +53,20 @@ enum Command {
         /// Read the password from the first line of standard input instead of asking.
         #[arg(long)]
         password_stdin: bool,
+    },
+    /// Create repositories, users, grants and tokens from a seed file with the
+    /// server stopped. Names that exist are skipped, never changed.
+    Seed {
+        /// The seed file (YAML).
+        #[arg(long)]
+        file: PathBuf,
+        /// Check the file and print what would be made, without making it.
+        #[arg(long)]
+        dry_run: bool,
+        /// Write the new tokens' values here as NAME=value lines (mode 0600)
+        /// instead of printing them.
+        #[arg(long)]
+        tokens_out: Option<PathBuf>,
     },
     /// Exit 0 when the server on this machine answers /health, 1 otherwise
     /// (the container image's HEALTHCHECK).
@@ -230,11 +245,68 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             let cfg = load(cli.config)?;
             runtime()?.block_on(reset_password(cfg, username, password_stdin))
         }
+        Command::Seed {
+            file,
+            dry_run,
+            tokens_out,
+        } => {
+            let _log = host::init_logging(None)?;
+            let cfg = load(cli.config)?;
+            runtime()?.block_on(seed(cfg, file, dry_run, tokens_out))
+        }
         Command::Healthcheck { url } => {
             let cfg = load(cli.config)?;
             runtime()?.block_on(host::healthcheck(&cfg, url))
         }
     }
+}
+
+async fn seed(
+    cfg: Config,
+    file: PathBuf,
+    dry_run: bool,
+    tokens_out: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    use goatgan_server::ops::seed;
+    let text = std::fs::read_to_string(&file).with_context(|| file.display().to_string())?;
+    let parsed = seed::parse(&text).map_err(|e| anyhow::anyhow!(e.message))?;
+    let _lock = goatgan_server::bundle::DataLock::acquire(&cfg.data.dir)?;
+    let svc = goatgan_server::build(&cfg).await?;
+    let by = seed::system_principal("cli");
+    let result = seed::run(&svc, parsed, seed::Source::Cli, &by, dry_run).await;
+    svc.db.close().await;
+    let mut report = result.map_err(|e| anyhow::anyhow!(e.message))?;
+    if let Some(out) = tokens_out {
+        let mut lines = String::new();
+        for i in report.items.iter_mut() {
+            if let Some(t) = i.token.take() {
+                lines.push_str(&format!("{}={t}
+", token_variable(&i.name)));
+            }
+        }
+        host::write_private(&out, &lines)?;
+    }
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    match report.failed() {
+        0 => Ok(()),
+        n => anyhow::bail!("{n} item(s) failed"),
+    }
+}
+
+/// `ci / agent-nightly` → `GOATGAN_TOKEN_CI_AGENT_NIGHTLY`.
+fn token_variable(name: &str) -> String {
+    let mut v = String::from("GOATGAN_TOKEN_");
+    let mut last_sep = true;
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            v.push(c.to_ascii_uppercase());
+            last_sep = false;
+        } else if !last_sep {
+            v.push('_');
+            last_sep = true;
+        }
+    }
+    v.trim_end_matches('_').to_string()
 }
 
 async fn update(cfg: Config, args: UpdateArgs) -> anyhow::Result<()> {

@@ -1,85 +1,20 @@
 # 다음 기능 설계 (architecture.md 12.4)
 
-architecture.md 12.4의 네 항목을 설계해요. DB는 SQLite에 더해 PostgreSQL, SQL Server, MySQL, MariaDB를 지원해요.
+architecture.md 12.4의 세 항목을 설계해요. DB는 SQLite에 더해 PostgreSQL, SQL Server, MySQL, MariaDB를 지원해요.
 항목마다 설정, 코드 구조, 검토한 대안, 시험, 남은 결정을 적어요. 구현이 끝난 항목은 architecture.md 본문에 현재형으로 옮기고 이 문서에서 지워요.
 
 | 항목 | 크기 | 건드리는 곳 |
 |---|---|---|
-| 1. seed 명령 | 중간 | 새 `src/ops/seed.rs`, `lib.rs::build`의 저장소 생성 |
-| 2. OTLP | 중간 | `host::init_logging`, `src/metrics.rs` |
-| 3. 저장소별 storage | 큼 | `Service.blobs`, GC, 번들, 마이그레이션 |
-| 4. 다중 DB | 아주 큼 | `src/db*` 전부, 마이그레이션, 업데이트 백업 |
+| 1. OTLP | 중간 | `host::init_logging`, `src/metrics.rs` |
+| 2. 저장소별 storage | 큼 | `Service.blobs`, GC, 번들, 마이그레이션 |
+| 3. 다중 DB | 아주 큼 | `src/db*` 전부, 마이그레이션, 업데이트 백업 |
 
-순서: 1 → 2 → 3 → 4. 1과 2는 서로 독립이라 순서를 바꿔도 돼요. 3과 4는 둘 다 `blobs` 스키마를 바꿔요.
-3을 먼저 하면 4에서 새 DB들의 첫 스키마를 3이 반영된 최종 모양 하나로 쓰면 돼요(아래 4.6).
-
----
-
-## 1. seed 명령
-
-**12.3의 결정**: seed 파일과 설정 파일의 `repositories`는 **같은 타입, 같은 적용 함수**를 써요. 설정 파일의 `repositories`는
-seed의 저장소 부분만 받는 자리예요. 비밀번호와 토큰은 설정 파일에 두지 않으려는 것이라, 사용자·토큰은 seed 파일에만 있어요.
-
-**seed 파일**
-
-```yaml
-repositories:                    # 설정 파일의 repositories와 같은 모양
-  - { name: maven-central, format: maven2, kind: proxy, settings: { proxy: { url: https://repo1.maven.org/maven2/ } } }
-  - { name: libs, format: maven2, kind: hosted }
-users:
-  - name: ci
-    email: ci@example.local
-    role: deployer
-    password: { env: SEED_CI_PASSWORD }       # 또는 { file: /run/secrets/ci }. 값을 파일에 직접 쓰지 않아요
-    permissions: { libs: write, maven-central: read }
-tokens:
-  - user: ci
-    name: agent-nightly
-    scopes: [read, "repo:libs:write"]
-    expiresInDays: 90
-    keep: true                                 # 콘솔의 "값 보관하기"
-```
-
-**명령**
-
-```
-goatgan seed --config goatgan.yaml --file seed.yaml [--dry-run] [--tokens-out tokens.env]
-POST /api/admin/seed   (admin, 본문은 같은 YAML/JSON, ?dryRun=true)
-```
-
-* 이름이 이미 있으면 건너뛰어요. 있는 것을 고치지 않아요. 결과는 항목마다 `created | skipped | failed`와 이유예요(JSON, stdout).
-* 먼저 파일 전체를 검사해요(포맷 이름, 역할, 스코프 문법, 권한 대상 저장소가 파일 안이나 DB에 있는지, 비밀번호 규칙 4.3, `env`·`file`을 읽을 수 있는지).
-  하나라도 틀리면 아무것도 만들지 않아요. 검사를 통과한 뒤 만드는 순서는 저장소 → 사용자 → 권한 → 토큰이에요.
-* 토큰 값은 한 번만 나와요. `--tokens-out`에 `NAME=값` 줄로 써요(권한 0600). 없으면 stdout JSON에 넣어요. 이미 있는 토큰은 값을 다시 내지 않아요.
-* 동시 사용은 번들과 같아요(9.4): CLI는 `goatgan.lock`을 잡지 못하면 멈추고, 서버가 돌고 있으면 REST를 써요.
-* 감사 기록은 항목마다 원래 동작의 이름(`repo.create`, `user.create`, `token.create`)이고 사용자는 `cli`나 호출한 관리자예요.
-
-**구조**
-
-```rust
-// src/ops/seed.rs
-#[derive(Deserialize)] pub struct Seed { repositories: Vec<RepoConfig>, users: Vec<SeedUser>, tokens: Vec<SeedToken> }
-pub struct Report { items: Vec<Item> }            // { kind, name, outcome, reason }
-pub async fn check(svc: &Service, seed: &Seed) -> Result<Plan, Vec<Problem>>;
-pub async fn apply(svc: &Service, plan: Plan, by: &Actor) -> Report;
-```
-
-`lib.rs::build`의 저장소 생성 반복문은 `ops::seed::apply(Seed { repositories: cfg.repositories.clone(), ..Default::default() })`로 바뀌어요.
-그러면 저장소를 만드는 길이 하나예요.
-
-**대안**
-
-| 안 | 내용 | 판단 |
-|---|---|---|
-| A. 같은 타입·같은 함수, 설정은 저장소만 (선택) | 위 | 코드 길이 하나, 비밀값은 설정 파일 밖 |
-| B. 설정 파일에서 `repositories`를 빼고 seed로만 | 더 단순 | 첫 시작에 파일이 둘 필요하고 패키지 기본 설정이 커져요 |
-| C. 둘을 따로 | 이미 있는 그대로 | 저장소 만드는 규칙이 두 군데서 어긋나요 |
-
-**시험** (`tests/seed.rs`): 빈 DB에 적용, 두 번 적용하면 모두 `skipped`, 검사 실패 시 DB 변화 없음, `--dry-run`, 서버 실행 중 CLI 거절, REST 권한(admin만).
+순서: 1 → 2 → 3. 1은 따로 넣을 수 있어요. 2와 3은 둘 다 `blobs` 스키마를 바꿔요.
+2를 먼저 하면 3에서 새 DB들의 첫 스키마를 2가 반영된 최종 모양 하나로 쓰면 돼요(아래 3.6).
 
 ---
 
-## 2. OTLP
+## 1. OTLP
 
 **설정** (기본은 꺼짐)
 
@@ -122,7 +57,7 @@ pub fn install(cfg: &OtlpConfig, svc: Arc<Service>) -> MeterProvider;   // obser
 
 ---
 
-## 3. 저장소별 storage
+## 2. 저장소별 storage
 
 **설정**
 
@@ -173,9 +108,9 @@ impl Stores {
 
 ---
 
-## 4. 다중 DB: SQLite, PostgreSQL, SQL Server, MySQL, MariaDB
+## 3. 다중 DB: SQLite, PostgreSQL, SQL Server, MySQL, MariaDB
 
-### 4.1 지금 상태
+### 3.1 지금 상태
 
 * SQL은 모두 `src/db.rs`와 `src/db/*.rs`에 있어요(쿼리 약 120개). 다른 모듈은 `Db` 메서드만 불러요. 경계는 이미 좋아요.
 * SQLite에만 있는 문법: `ON CONFLICT ... DO UPDATE`(12곳), `INSERT OR IGNORE`(1), `RETURNING`(5), `last_insert_rowid`(6),
@@ -183,7 +118,7 @@ impl Stores {
 * FTS는 쓰지 않아요. 시각은 모두 정수(unix)라서 그대로 옮길 수 있어요.
 * DB가 파일이라는 가정이 남은 곳: 업데이트 전 DB 복사(`host/update.rs`의 `DB_FILES`), `goatgan.lock`(같은 호스트의 CLI만 막음).
 
-### 4.2 드라이버
+### 3.2 드라이버
 
 | DB | 드라이버 | 최소 버전 |
 |---|---|---|
@@ -196,7 +131,7 @@ impl Stores {
 sqlx는 SQL Server를 지원하지 않고(0.7에서 빠짐), 오픈소스 Rust ORM 중 SQL Server를 지원하는 것도 없어요(SeaORM은 상용판만).
 그래서 SQL Server는 tiberius로 따로 붙여요. 이것이 설계를 정하는 가장 큰 제약이에요.
 
-### 4.3 대안
+### 3.3 대안
 
 | 안 | 내용 | 판단 |
 |---|---|---|
@@ -204,7 +139,7 @@ sqlx는 SQL Server를 지원하지 않고(0.7에서 빠짐), 오픈소스 Rust O
 | B. sqlx `Any` 드라이버 | 쿼리 하나로 여러 DB | SQL Server가 없고, 방언 차이는 그대로 남아요. 버려요 |
 | C. 쿼리는 한 번만 쓰고, 다른 부분만 `Dialect`가 만들고, 실행은 백엔드 enum (선택) | 아래 | 쿼리 120개를 이식 가능한 SQL로 한 번 고쳐 쓰면 돼요 |
 
-### 4.4 구조 (안 C)
+### 3.4 구조 (안 C)
 
 ```
 src/db/
@@ -251,7 +186,7 @@ pub trait FromRow: Sized { fn from_row(r: &Row) -> Result<Self>; }
 | `BEGIN IMMEDIATE` | SQLite에서만 쓰고, 나머지는 기본 격리 수준 + 행 잠금. MySQL·SQL Server 교착 오류(1213, 1205)는 쓰기 트랜잭션을 3번까지 다시 해요 |
 | bool 컬럼 | 모든 DB에서 정수 0/1 컬럼, Rust에서 bool로 바꿔요 |
 
-### 4.5 스키마에서 정해야 하는 것
+### 3.5 스키마에서 정해야 하는 것
 
 * **대소문자 구분**: MySQL·MariaDB·SQL Server는 기본 정렬 규칙이 대소문자를 구분하지 않아서 `Foo.jar`와 `foo.jar`가 같은 키가 돼요.
   텍스트 키 컬럼은 MySQL·MariaDB `utf8mb4_bin`, SQL Server `Latin1_General_100_BIN2_UTF8`로 만들어요. 서버가 시작할 때 DB 기본값이 아니라 컬럼 정의로 정해요.
@@ -261,7 +196,7 @@ pub trait FromRow: Sized { fn from_row(r: &Row) -> Result<Self>; }
 * **ID**: `BIGINT` 자동 증가 (PG `GENERATED ALWAYS AS IDENTITY`, MySQL `AUTO_INCREMENT`, SQL Server `IDENTITY`).
 * **문자열 타입**: 인덱스가 없는 긴 값(`config_json` 등)은 PG `TEXT`, MySQL `LONGTEXT`, SQL Server `VARCHAR(MAX)`.
 
-### 4.6 마이그레이션
+### 3.6 마이그레이션
 
 ```
 crates/goatgan-server/migrations/            SQLite (지금 그대로, sqlx::migrate!)
@@ -275,7 +210,7 @@ crates/goatgan-server/migrations/sqlserver/  자체 실행기 (_sqlx_migrations�
 * **스키마 같음 시험**: 각 DB에 마이그레이션을 돌린 뒤 `information_schema`(SQLite는 `pragma_table_info`)로 표·컬럼·유일 인덱스 목록을 뽑아 SQLite와 비교해요.
   한 폴더만 고치면 시험이 실패해요.
 
-### 4.7 설정
+### 3.7 설정
 
 ```yaml
 database:
@@ -288,7 +223,7 @@ database:
 * `mysql://`로 연결했는데 `SELECT VERSION()`에 `MariaDB`가 있으면 MariaDB 방언으로 바꿔요. `mariadb://`는 명시용이에요.
 * TLS: PG·MySQL은 URL의 `sslmode`, SQL Server는 `encrypt`, `trustServerCertificate`를 따라요.
 
-### 4.8 DB가 파일이 아니라서 바뀌는 동작
+### 3.8 DB가 파일이 아니라서 바뀌는 동작
 
 * **서버 하나만**: 서버는 저장소 목록·작업·접근 시각을 메모리에 두어서 여러 서버가 한 DB를 나눠 쓰면 안 돼요. `server_lease(holder, expires_at)` 행을
   10초마다 갱신하고, 다른 호스트가 쥐고 있으면 시작하지 않아요. 같은 호스트의 CLI는 지금처럼 `goatgan.lock`으로 막고, 다른 호스트의 CLI는 이 임대로 막아요.
@@ -298,14 +233,14 @@ database:
 * **SQLite ↔ 외부 DB 옮기기**: `goatgan db copy --to <url>`(서버 꺼진 상태, 표를 순서대로 복사, 끝나면 행 수 비교). 처음 외부 DB로 갈 때 필요해요.
 * 번들, 블롭 GC, 정리 정책은 `Db` 메서드만 써서 바뀌지 않아요.
 
-### 4.9 시험과 CI
+### 3.9 시험과 CI
 
 * `tests/`의 DB 시험을 백엔드마다 돌려요. `GOATGAN_TEST_DATABASES=postgres://...,mysql://...,mariadb://...,sqlserver://...`가 있으면
   각 URL에 새 DB를 만들어 같은 시험을 돌리고, 없으면 SQLite만 돌려요.
 * CI Linux 작업에 서비스 컨테이너 넷(postgres:13, mysql:8.0, mariadb:10.6, mssql/server:2019)을 더해요. Windows·macOS는 SQLite만 돌려요.
 * 동시성 시험: 같은 블롭을 동시에 올릴 때 ref_count, 같은 경로 동시 upsert, 교착 재시도.
 
-### 4.10 진행 단위
+### 3.10 진행 단위
 
 1. `Row`/`FromRow`/`Q`/`Dialect`를 만들고 SQLite에서 모든 쿼리를 이 길로 옮겨요(동작 변화 없음, 기존 시험 그대로 통과).
 2. 이식 가능한 SQL로 고쳐 써요(`DELETE RETURNING`, `json_each`, `GLOB`, `||`, `LIKE`). 여전히 SQLite만, 시험 통과.
@@ -317,7 +252,7 @@ database:
 
 1~2가 전체의 절반쯤이고 SQLite 사용자에게는 아무것도 바뀌지 않아서 먼저 따로 넣을 수 있어요.
 
-### 4.11 남은 결정
+### 3.11 남은 결정
 
 1. 경로 한도 768자. 실제 Maven·npm·NuGet·Docker 경로 중 이보다 긴 것이 있는지 확인이 필요해요.
 2. SQL Server 지원을 같은 바이너리에 넣을지, cargo feature로 뺄지. 망분리 배포는 바이너리 하나가 편해서 넣는 쪽을 권해요.
