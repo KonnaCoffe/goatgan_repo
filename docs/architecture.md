@@ -2102,18 +2102,15 @@ telemetry:
 ### 12.1 CI
 
 `.github/workflows/ci.yml`이 `main`에 push할 때와 pull request마다 Linux(`ubuntu-latest`), Windows(`windows-latest`),
-macOS(`macos-latest`)에서 다음을 돌려요.
-
-* `cargo clippy --workspace --all-targets -- -D warnings`
-* `cargo test --workspace`
-
-CI의 `tests/databases.rs`는 SQLite만 돌려요(7.2).
+macOS(`macos-latest`)에서 `cargo build --workspace`만 돌려요. OS마다 다른 코드(`src/host/`)가 빌드되는지 봐요.
 
 macOS 작업은 결과를 보고하지만 실패해도 실행 전체를 실패시키지 않아요(`continue-on-error`). 호스팅 macOS 러너를 오래 받지
 못하는 때가 있어서예요.
 
 CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 
+* `cargo clippy --workspace --all-targets -- -D warnings`
+* `cargo test --workspace`
 * `cargo fmt --check`
 * DB 서버 시험: PostgreSQL 13, MySQL 8.0, MariaDB 10.6, SQL Server 2019를 띄우고 `GOATGAN_TEST_DATABASES`에 주소를 쉼표로 이어
   `cargo test -p goatgan-server --test databases`(7.2)
