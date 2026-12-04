@@ -271,6 +271,28 @@ impl InstallKind {
     }
 }
 
+/// The migrations of `manifest` that a database of `dialect`, with the
+/// versions `applied`, does not have yet.
+pub fn new_migrations(
+    manifest: &[String],
+    dialect: crate::db::sql::Dialect,
+    applied: &[i64],
+) -> Vec<String> {
+    let folder = dialect.migrations_folder();
+    manifest
+        .iter()
+        .filter(|m| match m.rsplit_once('/') {
+            Some((f, _)) => f == folder,
+            None => folder.is_empty(),
+        })
+        .filter(|m| {
+            let name = m.rsplit('/').next().unwrap_or(m);
+            !applied.iter().any(|a| name.starts_with(&format!("{a:04}_")))
+        })
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,26 +366,4 @@ mod tests {
         assert!(verify_sums(msg, &other, &keys).is_err());
         assert!(parse_keys(RELEASE_KEYS).is_ok());
     }
-}
-
-/// The migrations of `manifest` that a database of `dialect`, with the
-/// versions `applied`, does not have yet.
-pub fn new_migrations(
-    manifest: &[String],
-    dialect: crate::db::sql::Dialect,
-    applied: &[i64],
-) -> Vec<String> {
-    let folder = dialect.migrations_folder();
-    manifest
-        .iter()
-        .filter(|m| match m.rsplit_once('/') {
-            Some((f, _)) => f == folder,
-            None => folder.is_empty(),
-        })
-        .filter(|m| {
-            let name = m.rsplit('/').next().unwrap_or(m);
-            !applied.iter().any(|a| name.starts_with(&format!("{a:04}_")))
-        })
-        .cloned()
-        .collect()
 }

@@ -83,6 +83,7 @@ pub struct Repo {
 
 impl Repo {
     /// Builds a repository from its stored definition, applying rule overrides.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: i64,
         name: String,
