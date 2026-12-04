@@ -252,9 +252,15 @@ pub struct Service {
     pub endpoint: crate::endpoint::Endpoint,
 }
 
-/// Rejects empty, absolute, traversal and odd paths.
+/// The longest stored path, in characters. Every database keeps it in its
+/// unique keys (MySQL 3072 bytes, SQL Server 1700), so it holds on SQLite
+/// too and moving to another database never meets a longer one.
+pub const MAX_PATH_CHARS: usize = 760;
+
+/// Rejects empty, absolute, traversal, overlong and odd paths.
 pub fn valid_path(p: &str) -> bool {
     !p.is_empty()
+        && p.chars().count() <= MAX_PATH_CHARS
         && !p.contains(['\\', '\0'])
         && p.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
 }

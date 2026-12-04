@@ -1,13 +1,18 @@
-//! SQLite metadata: repositories, assets → blobs, negative cache, users, tokens.
+//! Metadata: repositories, assets → blobs, negative cache, users, tokens.
+//! SQLite, PostgreSQL, MySQL, MariaDB or SQL Server (docs/architecture.md 7.3);
+//! every query is written once in [`sql`]'s portable form.
 
 use std::path::Path;
-use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
-use sqlx::{FromRow, SqlitePool};
-
 mod account;
+pub mod backend;
+mod copy;
+pub use copy::copy;
+mod lease;
+pub mod sql;
+use backend::{Pool, Tx};
+use sql::{from_row, q, Dialect};
 pub use account::Profile;
 mod cargo;
 mod migrate;
@@ -34,10 +39,11 @@ pub fn now_millis() -> i64 {
 
 #[derive(Clone)]
 pub struct Db {
-    pool: SqlitePool,
+    pool: Pool,
+    lease: Option<std::sync::Arc<lease::Lease>>,
 }
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct RepoRow {
     pub id: i64,
     pub name: String,
@@ -48,8 +54,9 @@ pub struct RepoRow {
     pub created_at: i64,
     pub active: bool,
 }
+from_row!(RepoRow { id, name, format, kind, storage, config_json, created_at, active });
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct Asset {
     pub id: i64,
     pub repo_id: i64,
@@ -64,6 +71,7 @@ pub struct Asset {
     pub upstream_etag: String,
     pub upstream_last_modified: String,
 }
+from_row!(Asset { id, repo_id, path, blob_sha256, kind, content_type, size, origin, cached_at, expires_at, upstream_etag, upstream_last_modified });
 
 impl Asset {
     pub fn expired(&self, now: i64) -> bool {
@@ -85,15 +93,16 @@ pub struct NewAsset<'a> {
     pub last_modified: &'a str,
 }
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct User {
     pub id: i64,
     pub username: String,
     pub password_hash: String,
     pub role: String,
 }
+from_row!(User { id, username, password_hash, role });
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct TokenOwner {
     pub id: i64,
     pub token_id: i64,
@@ -103,8 +112,9 @@ pub struct TokenOwner {
     pub expires_at: Option<i64>,
     pub last_used_at: Option<i64>,
 }
+from_row!(TokenOwner { id, token_id, username, role, scopes, expires_at, last_used_at });
 
-#[derive(Debug, Clone, FromRow, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct AuditEntry {
     pub id: i64,
     pub at: i64,
@@ -112,6 +122,7 @@ pub struct AuditEntry {
     pub action: String,
     pub target: String,
 }
+from_row!(AuditEntry { id, at, username, action, target });
 
 /// Which audit entries to list. Every part left empty matches everything.
 #[derive(Debug, Clone, Default)]
@@ -128,19 +139,7 @@ pub struct AuditFilter {
     pub until: Option<i64>,
 }
 
-/// Escapes `\`, `%` and `_` for a `LIKE … ESCAPE '\'` pattern.
-fn like_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct UserRow {
     pub id: i64,
     pub username: String,
@@ -149,15 +148,17 @@ pub struct UserRow {
     pub display_name: String,
     pub email: String,
 }
+from_row!(UserRow { id, username, role, created_at, display_name, email });
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct PermRow {
     pub user_id: i64,
     pub repo: String,
     pub perm: String,
 }
+from_row!(PermRow { user_id, repo, perm });
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct TokenRow {
     pub id: i64,
     pub user_id: i64,
@@ -170,11 +171,12 @@ pub struct TokenRow {
     /// The value is kept sealed and can be read again (`tokens.reveal`).
     pub kept: bool,
 }
+from_row!(TokenRow { id, user_id, username, name, scopes, created_at, expires_at, last_used_at, kept });
 
 macro_rules! token_row {
     () => {
         "SELECT t.id, t.user_id, u.username, t.name, t.scopes, t.created_at, t.expires_at, t.last_used_at,
-                t.secret IS NOT NULL AS kept
+                CASE WHEN t.secret IS NOT NULL THEN 1 ELSE 0 END AS kept
          FROM api_tokens t JOIN users u ON u.id = t.user_id"
     };
 }
@@ -193,32 +195,50 @@ macro_rules! asset_cols {
     };
 }
 
+/// At most this many values in one `IN` list (SQL Server takes up to 2100
+/// arguments per statement).
+const IN_CHUNK: usize = 1000;
+
 impl Db {
+    /// Opens (and creates) the SQLite database at `path`.
     pub async fn open(path: &Path) -> anyhow::Result<Self> {
-        let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))?
-            .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(SqliteSynchronous::Normal)
-            .foreign_keys(true)
-            .busy_timeout(std::time::Duration::from_secs(5));
-        let pool = SqlitePoolOptions::new()
-            .max_connections(8)
-            .connect_with(opts)
-            .await?;
+        Self::from_pool(backend::open_sqlite(path).await?).await
+    }
+
+    /// Connects to the database `url` names (`sqlite:`, `postgres://`,
+    /// `mysql://`, `mariadb://`, `sqlserver://`) and applies migrations.
+    pub async fn connect(url: &str, password: Option<&str>, max: u32) -> anyhow::Result<Self> {
+        Self::from_pool(backend::connect(url, password, max).await?).await
+    }
+
+    async fn from_pool(pool: Pool) -> anyhow::Result<Self> {
         migrate::run(&pool).await?;
-        Ok(Self { pool })
+        Ok(Self { pool, lease: None })
+    }
+
+    pub fn dialect(&self) -> Dialect {
+        self.pool.dialect()
+    }
+
+    /// The database is a file next to the data (SQLite), not a server.
+    pub fn is_file(&self) -> bool {
+        self.dialect() == Dialect::Sqlite
     }
 
     pub async fn close(&self) {
+        if let Some(l) = &self.lease {
+            l.release(&self.pool).await;
+        }
         self.pool.close().await;
     }
 
-    /// A transaction that reads, then writes. `BEGIN IMMEDIATE` takes the
-    /// write lock up front, so it waits (busy timeout) for other writers. A
-    /// deferred one would fail with `SQLITE_BUSY_SNAPSHOT` (517) when another
-    /// connection committed between its first read and its first write.
-    async fn write_tx(&self) -> anyhow::Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
-        Ok(self.pool.begin_with("BEGIN IMMEDIATE").await?)
+    /// A transaction that reads, then writes ([`Pool::begin`]).
+    async fn write_tx(&self) -> anyhow::Result<Tx> {
+        self.pool.begin(true).await
+    }
+
+    async fn tx(&self) -> anyhow::Result<Tx> {
+        self.pool.begin(false).await
     }
 
     // ---- repositories ----
@@ -232,7 +252,7 @@ impl Db {
         config_json: &str,
     ) -> anyhow::Result<(i64, i64)> {
         let now = now_unix();
-        let res = sqlx::query("INSERT INTO repositories(name, format, kind, storage, config_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?)")
+        let id = q("INSERT INTO repositories(name, format, kind, storage, config_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?)")
             .bind(name)
             .bind(format)
             .bind(kind)
@@ -240,16 +260,15 @@ impl Db {
             .bind(config_json)
             .bind(now)
             .bind(now)
-            .execute(&self.pool)
+            .insert_id(&self.pool)
             .await?;
-        let id = res.last_insert_rowid();
         // Empty, so already fully indexed (see `index_new_repos`).
         self.mark_indexed(id).await?;
         Ok((id, now))
     }
 
     pub async fn update_repo_config(&self, id: i64, config_json: &str) -> anyhow::Result<()> {
-        sqlx::query("UPDATE repositories SET config_json=?, updated_at=? WHERE id=?")
+        q("UPDATE repositories SET config_json=?, updated_at=? WHERE id=?")
             .bind(config_json)
             .bind(now_unix())
             .bind(id)
@@ -263,34 +282,39 @@ impl Db {
     /// references any more.
     pub async fn delete_repo(&self, id: i64) -> anyhow::Result<Vec<String>> {
         let mut tx = self.write_tx().await?;
-        let (storage,): (String,) = sqlx::query_as("SELECT storage FROM repositories WHERE id=?")
+        let (storage,): (String,) = q("SELECT storage FROM repositories WHERE id=?")
             .bind(id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut tx)
             .await?;
-        let refs: Vec<(String, i64)> = sqlx::query_as(
+        let refs: Vec<(String, i64)> = q(
             "SELECT blob_sha256, COUNT(*) FROM assets WHERE repo_id=? GROUP BY blob_sha256",
         )
         .bind(id)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut tx)
         .await?;
-        sqlx::query("DELETE FROM repositories WHERE id=?")
+        // Not left to the cascades: SQL Server takes project_assets along one
+        // path only (from assets).
+        q("DELETE FROM project_assets WHERE project_id IN (SELECT id FROM projects WHERE repo_id=?)")
             .bind(id)
-            .execute(&mut *tx)
+            .execute(&mut tx)
+            .await?;
+        q("DELETE FROM repositories WHERE id=?")
+            .bind(id)
+            .execute(&mut tx)
             .await?;
         let mut orphans = Vec::new();
         for (sha, n) in refs {
-            sqlx::query("UPDATE blobs SET ref_count=ref_count-? WHERE storage=? AND sha256=?")
+            q("UPDATE blobs SET ref_count=ref_count-? WHERE storage=? AND sha256=?")
                 .bind(n)
                 .bind(&storage)
                 .bind(&sha)
-                .execute(&mut *tx)
+                .execute(&mut tx)
                 .await?;
-            let gone =
-                sqlx::query("DELETE FROM blobs WHERE storage=? AND sha256=? AND ref_count<=0")
-                    .bind(&storage)
-                    .bind(&sha)
-                    .execute(&mut *tx)
-                    .await?;
+            let gone = q("DELETE FROM blobs WHERE storage=? AND sha256=? AND ref_count<=0")
+                .bind(&storage)
+                .bind(&sha)
+                .execute(&mut tx)
+                .await?;
             if gone.rows_affected() > 0 {
                 orphans.push(sha);
             }
@@ -301,7 +325,7 @@ impl Db {
 
     /// Users holding a grant on a repository.
     pub async fn users_with_grant(&self, repo_id: i64) -> anyhow::Result<Vec<String>> {
-        let rows: Vec<(String,)> = sqlx::query_as(
+        let rows: Vec<(String,)> = q(
             "SELECT u.username FROM repo_permissions p JOIN users u ON u.id = p.user_id WHERE p.repo_id=?",
         )
         .bind(repo_id)
@@ -311,17 +335,15 @@ impl Db {
     }
 
     pub async fn list_repos(&self) -> anyhow::Result<Vec<RepoRow>> {
-        Ok(sqlx::query_as(
-            "SELECT id, name, format, kind, storage, config_json, created_at, active FROM repositories ORDER BY name",
-        )
-        .fetch_all(&self.pool)
-        .await?)
+        q("SELECT id, name, format, kind, storage, config_json, created_at, active FROM repositories ORDER BY name")
+            .fetch_all(&self.pool)
+            .await
     }
 
     // ---- assets ----
 
     pub async fn get_asset(&self, repo_id: i64, path: &str) -> anyhow::Result<Option<Asset>> {
-        Ok(sqlx::query_as(concat!(
+        q(concat!(
             "SELECT ",
             asset_cols!(),
             " FROM assets WHERE repo_id=? AND path=?"
@@ -329,44 +351,44 @@ impl Db {
         .bind(repo_id)
         .bind(path)
         .fetch_optional(&self.pool)
-        .await?)
+        .await
     }
 
     pub async fn list_assets(&self, repo_id: i64, prefix: &str) -> anyhow::Result<Vec<Asset>> {
         // Range scan instead of LIKE so '%' and '_' in paths are literal.
-        let upper = format!("{prefix}\u{10FFFF}");
-        Ok(sqlx::query_as(concat!(
+        q(concat!(
             "SELECT ",
             asset_cols!(),
             " FROM assets WHERE repo_id=? AND path>=? AND path<? ORDER BY path"
         ))
         .bind(repo_id)
         .bind(prefix)
-        .bind(upper)
+        .bind(upper_bound(prefix))
         .fetch_all(&self.pool)
-        .await?)
+        .await
     }
 
     pub async fn count_assets(&self, repo_id: i64, prefix: &str) -> anyhow::Result<i64> {
-        let upper = format!("{prefix}\u{10FFFF}");
-        let (n,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM assets WHERE repo_id=? AND path>=? AND path<?")
-                .bind(repo_id)
-                .bind(prefix)
-                .bind(upper)
-                .fetch_one(&self.pool)
-                .await?;
+        let (n,): (i64,) = q("SELECT COUNT(*) FROM assets WHERE repo_id=? AND path>=? AND path<?")
+            .bind(repo_id)
+            .bind(prefix)
+            .bind(upper_bound(prefix))
+            .fetch_one(&self.pool)
+            .await?;
         Ok(n)
     }
 
     pub async fn cache_stats(&self, repo_id: i64) -> anyhow::Result<CacheStats> {
-        let (assets, bytes): (i64, i64) =
-            sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM assets WHERE repo_id=?")
-                .bind(repo_id)
-                .fetch_one(&self.pool)
-                .await?;
+        let d = self.dialect();
+        let (assets, bytes): (i64, i64) = q(format!(
+            "SELECT COUNT(*), {} FROM assets WHERE repo_id=?",
+            d.int("COALESCE(SUM(size), 0)")
+        ))
+        .bind(repo_id)
+        .fetch_one(&self.pool)
+        .await?;
         let (negative,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM negative_cache WHERE repo_id=? AND until>?")
+            q(r#"SELECT COUNT(*) FROM negative_cache WHERE repo_id=? AND "until">?"#)
                 .bind(repo_id)
                 .bind(now_unix())
                 .fetch_one(&self.pool)
@@ -381,37 +403,73 @@ impl Db {
     /// Inserts or replaces an asset and keeps blob reference counts. Returns
     /// the sha256 of a blob that is no longer referenced (the caller deletes it).
     pub async fn upsert_asset(&self, a: &NewAsset<'_>) -> anyhow::Result<Option<String>> {
+        let d = self.dialect();
         let mut tx = self.write_tx().await?;
         let now = now_unix();
-        let old: Option<(String,)> =
-            sqlx::query_as("SELECT blob_sha256 FROM assets WHERE repo_id=? AND path=?")
-                .bind(a.repo_id)
-                .bind(a.path)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let old: Option<(String,)> = q(format!(
+            "SELECT blob_sha256 FROM {} WHERE repo_id=? AND path=?{}",
+            d.locked("assets"),
+            d.for_update()
+        ))
+        .bind(a.repo_id)
+        .bind(a.path)
+        .fetch_optional(&mut tx)
+        .await?;
         let old = old.map(|o| o.0);
         if old.as_deref() != Some(a.blob_sha256) {
-            sqlx::query(
-                "INSERT INTO blobs(storage, sha256, size, created_at, ref_count)
-                 VALUES ((SELECT storage FROM repositories WHERE id=?),?,?,?,1)
-                 ON CONFLICT(storage, sha256) DO UPDATE SET ref_count=ref_count+1",
-            )
+            q(d.upsert(
+                "blobs",
+                &[
+                    ("storage", "(SELECT storage FROM repositories WHERE id=?)"),
+                    ("sha256", "?"),
+                    ("size", "?"),
+                    ("created_at", "?"),
+                    ("ref_count", "1"),
+                ],
+                &["storage", "sha256"],
+                &[("ref_count", Some("{old}ref_count+1"))],
+            ))
             .bind(a.repo_id)
             .bind(a.blob_sha256)
             .bind(a.size)
             .bind(now)
-            .execute(&mut *tx)
+            .execute(&mut tx)
             .await?;
         }
-        sqlx::query(
-            "INSERT INTO assets(repo_id, path, blob_sha256, kind, content_type, size, origin, cached_at, expires_at,
-                                upstream_etag, upstream_last_modified, last_accessed_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-             ON CONFLICT(repo_id, path) DO UPDATE SET blob_sha256=excluded.blob_sha256, kind=excluded.kind,
-               content_type=excluded.content_type, size=excluded.size, origin=excluded.origin,
-               cached_at=excluded.cached_at, expires_at=excluded.expires_at, upstream_etag=excluded.upstream_etag,
-               upstream_last_modified=excluded.upstream_last_modified, last_accessed_at=excluded.last_accessed_at",
-        )
+        let set: Vec<(&str, Option<&str>)> = [
+            "blob_sha256",
+            "kind",
+            "content_type",
+            "size",
+            "origin",
+            "cached_at",
+            "expires_at",
+            "upstream_etag",
+            "upstream_last_modified",
+            "last_accessed_at",
+        ]
+        .into_iter()
+        .map(|c| (c, None))
+        .collect();
+        q(d.upsert(
+            "assets",
+            &[
+                ("repo_id", "?"),
+                ("path", "?"),
+                ("blob_sha256", "?"),
+                ("kind", "?"),
+                ("content_type", "?"),
+                ("size", "?"),
+                ("origin", "?"),
+                ("cached_at", "?"),
+                ("expires_at", "?"),
+                ("upstream_etag", "?"),
+                ("upstream_last_modified", "?"),
+                ("last_accessed_at", "?"),
+            ],
+            &["repo_id", "path"],
+            &set,
+        ))
         .bind(a.repo_id)
         .bind(a.path)
         .bind(a.blob_sha256)
@@ -424,7 +482,7 @@ impl Db {
         .bind(a.etag)
         .bind(a.last_modified)
         .bind(now)
-        .execute(&mut *tx)
+        .execute(&mut tx)
         .await?;
         let orphan = match old {
             Some(sha) if sha != a.blob_sha256 => dec_ref(&mut tx, a.repo_id, &sha).await?,
@@ -444,21 +502,20 @@ impl Db {
         limit: i64,
         now: i64,
     ) -> anyhow::Result<(u64, Option<i64>)> {
-        let upper = format!("{prefix}\u{10FFFF}");
-        let ids: Vec<(i64,)> = sqlx::query_as(
-            "SELECT id FROM assets WHERE repo_id=? AND path>=? AND path<? AND id>? ORDER BY id LIMIT ?",
-        )
-        .bind(repo_id)
-        .bind(prefix)
-        .bind(&upper)
-        .bind(after)
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await?;
+        let upper = upper_bound(prefix);
+        let ids: Vec<(i64,)> =
+            q("SELECT id FROM assets WHERE repo_id=? AND path>=? AND path<? AND id>? ORDER BY id")
+                .bind(repo_id)
+                .bind(prefix)
+                .bind(&upper)
+                .bind(after)
+                .limit(limit)
+                .fetch_all(&self.pool)
+                .await?;
         let (Some(first), Some(last)) = (ids.first(), ids.last()) else {
             return Ok((0, None));
         };
-        let res = sqlx::query(
+        let res = q(
             "UPDATE assets SET expires_at=? WHERE repo_id=? AND path>=? AND path<? AND id>=? AND id<=?",
         )
         .bind(now)
@@ -475,7 +532,7 @@ impl Db {
     /// Extends freshness after a 304 revalidation.
     pub async fn touch_asset(&self, id: i64, expires_at: Option<i64>) -> anyhow::Result<()> {
         let now = now_unix();
-        sqlx::query("UPDATE assets SET expires_at=?, cached_at=?, last_accessed_at=? WHERE id=?")
+        q("UPDATE assets SET expires_at=?, cached_at=?, last_accessed_at=? WHERE id=?")
             .bind(expires_at)
             .bind(now)
             .bind(now)
@@ -492,18 +549,17 @@ impl Db {
         path: &str,
     ) -> anyhow::Result<Option<Option<String>>> {
         let mut tx = self.write_tx().await?;
-        let sha: Option<(String,)> =
-            sqlx::query_as("SELECT blob_sha256 FROM assets WHERE repo_id=? AND path=?")
-                .bind(repo_id)
-                .bind(path)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let Some((sha,)) = sha else { return Ok(None) };
-        let link = projects::link_of(&mut tx, repo_id, path).await?;
-        sqlx::query("DELETE FROM assets WHERE repo_id=? AND path=?")
+        let sha: Option<(String,)> = q("SELECT blob_sha256 FROM assets WHERE repo_id=? AND path=?")
             .bind(repo_id)
             .bind(path)
-            .execute(&mut *tx)
+            .fetch_optional(&mut tx)
+            .await?;
+        let Some((sha,)) = sha else { return Ok(None) };
+        let link = projects::link_of(&mut tx, repo_id, path).await?;
+        q("DELETE FROM assets WHERE repo_id=? AND path=?")
+            .bind(repo_id)
+            .bind(path)
+            .execute(&mut tx)
             .await?;
         if let Some(l) = link {
             projects::prune(&mut tx, l).await?;
@@ -516,24 +572,29 @@ impl Db {
     // ---- negative cache ----
 
     pub async fn put_negative(&self, repo_id: i64, path: &str, until: i64) -> anyhow::Result<()> {
-        sqlx::query("INSERT INTO negative_cache(repo_id, path, until) VALUES (?,?,?) ON CONFLICT(repo_id, path) DO UPDATE SET until=excluded.until")
-            .bind(repo_id)
-            .bind(path)
-            .bind(until)
-            .execute(&self.pool)
-            .await?;
+        q(self.dialect().upsert(
+            "negative_cache",
+            &[("repo_id", "?"), ("path", "?"), (r#""until""#, "?")],
+            &["repo_id", "path"],
+            &[(r#""until""#, None)],
+        ))
+        .bind(repo_id)
+        .bind(path)
+        .bind(until)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
     /// Forgets every remembered 404 of a repository. Returns how many were live.
     pub async fn clear_negative(&self, repo_id: i64) -> anyhow::Result<u64> {
         let (live,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM negative_cache WHERE repo_id=? AND until>?")
+            q(r#"SELECT COUNT(*) FROM negative_cache WHERE repo_id=? AND "until">?"#)
                 .bind(repo_id)
                 .bind(now_unix())
                 .fetch_one(&self.pool)
                 .await?;
-        sqlx::query("DELETE FROM negative_cache WHERE repo_id=?")
+        q("DELETE FROM negative_cache WHERE repo_id=?")
             .bind(repo_id)
             .execute(&self.pool)
             .await?;
@@ -542,7 +603,7 @@ impl Db {
 
     pub async fn is_negative(&self, repo_id: i64, path: &str, now: i64) -> anyhow::Result<bool> {
         let row: Option<(i64,)> =
-            sqlx::query_as("SELECT until FROM negative_cache WHERE repo_id=? AND path=?")
+            q(r#"SELECT "until" FROM negative_cache WHERE repo_id=? AND path=?"#)
                 .bind(repo_id)
                 .bind(path)
                 .fetch_optional(&self.pool)
@@ -553,7 +614,7 @@ impl Db {
     // ---- users and tokens ----
 
     pub async fn count_users(&self) -> anyhow::Result<i64> {
-        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
+        let (n,): (i64,) = q("SELECT COUNT(*) FROM users")
             .fetch_one(&self.pool)
             .await?;
         Ok(n)
@@ -565,25 +626,20 @@ impl Db {
         password_hash: &str,
         role: &str,
     ) -> anyhow::Result<i64> {
-        let res = sqlx::query(
-            "INSERT INTO users(username, password_hash, role, created_at) VALUES (?,?,?,?)",
-        )
-        .bind(username)
-        .bind(password_hash)
-        .bind(role)
-        .bind(now_unix())
-        .execute(&self.pool)
-        .await?;
-        Ok(res.last_insert_rowid())
+        q("INSERT INTO users(username, password_hash, role, created_at) VALUES (?,?,?,?)")
+            .bind(username)
+            .bind(password_hash)
+            .bind(role)
+            .bind(now_unix())
+            .insert_id(&self.pool)
+            .await
     }
 
     pub async fn user_by_name(&self, username: &str) -> anyhow::Result<Option<User>> {
-        Ok(
-            sqlx::query_as("SELECT id, username, password_hash, role FROM users WHERE username=?")
-                .bind(username)
-                .fetch_optional(&self.pool)
-                .await?,
-        )
+        q("SELECT id, username, password_hash, role FROM users WHERE username=?")
+            .bind(username)
+            .fetch_optional(&self.pool)
+            .await
     }
 
     pub async fn create_token(
@@ -595,7 +651,7 @@ impl Db {
         expires_at: Option<i64>,
         secret: Option<&str>,
     ) -> anyhow::Result<i64> {
-        let res = sqlx::query("INSERT INTO api_tokens(user_id, token_hash, name, scopes, expires_at, created_at, secret) VALUES (?,?,?,?,?,?,?)")
+        q("INSERT INTO api_tokens(user_id, token_hash, name, scopes, expires_at, created_at, secret) VALUES (?,?,?,?,?,?,?)")
             .bind(user_id)
             .bind(token_hash)
             .bind(name)
@@ -603,40 +659,35 @@ impl Db {
             .bind(expires_at)
             .bind(now_unix())
             .bind(secret)
-            .execute(&self.pool)
-            .await?;
-        Ok(res.last_insert_rowid())
+            .insert_id(&self.pool)
+            .await
     }
 
     pub async fn token(&self, id: i64) -> anyhow::Result<Option<TokenRow>> {
-        Ok(sqlx::query_as(concat!(token_row!(), " WHERE t.id=?"))
+        q(concat!(token_row!(), " WHERE t.id=?"))
             .bind(id)
             .fetch_optional(&self.pool)
-            .await?)
+            .await
     }
 
     pub async fn user_tokens(&self, user_id: i64) -> anyhow::Result<Vec<TokenRow>> {
-        Ok(
-            sqlx::query_as(concat!(token_row!(), " WHERE t.user_id=? ORDER BY t.id"))
-                .bind(user_id)
-                .fetch_all(&self.pool)
-                .await?,
-        )
+        q(concat!(token_row!(), " WHERE t.user_id=? ORDER BY t.id"))
+            .bind(user_id)
+            .fetch_all(&self.pool)
+            .await
     }
 
     /// A token's hash and kept (sealed) value, if it has one.
     pub async fn token_secret(&self, id: i64) -> anyhow::Result<Option<(String, String)>> {
-        Ok(sqlx::query_as(
-            "SELECT token_hash, secret FROM api_tokens WHERE id=? AND secret IS NOT NULL",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await?)
+        q("SELECT token_hash, secret FROM api_tokens WHERE id=? AND secret IS NOT NULL")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
     }
 
     /// Deletes a token. Returns whether it existed.
     pub async fn delete_token(&self, id: i64) -> anyhow::Result<bool> {
-        let res = sqlx::query("DELETE FROM api_tokens WHERE id=?")
+        let res = q("DELETE FROM api_tokens WHERE id=?")
             .bind(id)
             .execute(&self.pool)
             .await?;
@@ -644,7 +695,7 @@ impl Db {
     }
 
     pub async fn touch_token(&self, id: i64, at: i64) -> anyhow::Result<()> {
-        sqlx::query("UPDATE api_tokens SET last_used_at=? WHERE id=?")
+        q("UPDATE api_tokens SET last_used_at=? WHERE id=?")
             .bind(at)
             .bind(id)
             .execute(&self.pool)
@@ -653,7 +704,7 @@ impl Db {
     }
 
     pub async fn set_user_role(&self, id: i64, role: &str) -> anyhow::Result<()> {
-        sqlx::query("UPDATE users SET role=? WHERE id=?")
+        q("UPDATE users SET role=? WHERE id=?")
             .bind(role)
             .bind(id)
             .execute(&self.pool)
@@ -663,7 +714,7 @@ impl Db {
 
     /// Deletes a user; tokens and grants go with it (foreign keys).
     pub async fn delete_user(&self, id: i64) -> anyhow::Result<()> {
-        sqlx::query("DELETE FROM users WHERE id=?")
+        q("DELETE FROM users WHERE id=?")
             .bind(id)
             .execute(&self.pool)
             .await?;
@@ -671,7 +722,7 @@ impl Db {
     }
 
     pub async fn count_admins(&self) -> anyhow::Result<i64> {
-        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE role='admin'")
+        let (n,): (i64,) = q("SELECT COUNT(*) FROM users WHERE role='admin'")
             .fetch_one(&self.pool)
             .await?;
         Ok(n)
@@ -683,10 +734,12 @@ impl Db {
         repo_id: i64,
         perm: &str,
     ) -> anyhow::Result<()> {
-        sqlx::query(
-            "INSERT INTO repo_permissions(user_id, repo_id, perm) VALUES (?,?,?)
-             ON CONFLICT(user_id, repo_id) DO UPDATE SET perm=excluded.perm",
-        )
+        q(self.dialect().upsert(
+            "repo_permissions",
+            &[("user_id", "?"), ("repo_id", "?"), ("perm", "?")],
+            &["user_id", "repo_id"],
+            &[("perm", None)],
+        ))
         .bind(user_id)
         .bind(repo_id)
         .bind(perm)
@@ -697,7 +750,7 @@ impl Db {
 
     /// Removes a grant. Returns whether there was one.
     pub async fn delete_permission(&self, user_id: i64, repo_id: i64) -> anyhow::Result<bool> {
-        let res = sqlx::query("DELETE FROM repo_permissions WHERE user_id=? AND repo_id=?")
+        let res = q("DELETE FROM repo_permissions WHERE user_id=? AND repo_id=?")
             .bind(user_id)
             .bind(repo_id)
             .execute(&self.pool)
@@ -706,13 +759,11 @@ impl Db {
     }
 
     pub async fn token_owner(&self, token_hash: &str) -> anyhow::Result<Option<TokenOwner>> {
-        Ok(sqlx::query_as(
-            "SELECT u.id, t.id AS token_id, u.username, u.role, t.scopes, t.expires_at, t.last_used_at
-             FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash=?",
-        )
+        q("SELECT u.id, t.id AS token_id, u.username, u.role, t.scopes, t.expires_at, t.last_used_at
+           FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash=?")
         .bind(token_hash)
         .fetch_optional(&self.pool)
-        .await?)
+        .await
     }
 
     pub async fn repo_permission(
@@ -721,7 +772,7 @@ impl Db {
         repo_id: i64,
     ) -> anyhow::Result<Option<String>> {
         let row: Option<(String,)> =
-            sqlx::query_as("SELECT perm FROM repo_permissions WHERE user_id=? AND repo_id=?")
+            q("SELECT perm FROM repo_permissions WHERE user_id=? AND repo_id=?")
                 .bind(user_id)
                 .bind(repo_id)
                 .fetch_optional(&self.pool)
@@ -730,29 +781,22 @@ impl Db {
     }
 
     pub async fn list_users(&self) -> anyhow::Result<Vec<UserRow>> {
-        Ok(sqlx::query_as(
-            "SELECT id, username, role, created_at, display_name, email FROM users \
-                 ORDER BY username",
-        )
-        .fetch_all(&self.pool)
-        .await?)
+        q("SELECT id, username, role, created_at, display_name, email FROM users ORDER BY username")
+            .fetch_all(&self.pool)
+            .await
     }
 
     pub async fn list_permissions(&self) -> anyhow::Result<Vec<PermRow>> {
-        Ok(sqlx::query_as(
-            "SELECT p.user_id, r.name AS repo, p.perm FROM repo_permissions p
-             JOIN repositories r ON r.id = p.repo_id ORDER BY r.name",
-        )
+        q("SELECT p.user_id, r.name AS repo, p.perm FROM repo_permissions p
+           JOIN repositories r ON r.id = p.repo_id ORDER BY r.name")
         .fetch_all(&self.pool)
-        .await?)
+        .await
     }
 
     pub async fn list_tokens(&self) -> anyhow::Result<Vec<TokenRow>> {
-        Ok(
-            sqlx::query_as(concat!(token_row!(), " ORDER BY u.username, t.id"))
-                .fetch_all(&self.pool)
-                .await?,
-        )
+        q(concat!(token_row!(), " ORDER BY u.username, t.id"))
+            .fetch_all(&self.pool)
+            .await
     }
 
     pub async fn audit(
@@ -762,16 +806,15 @@ impl Db {
         target: &str,
     ) -> anyhow::Result<AuditEntry> {
         let at = now_unix();
-        let res =
-            sqlx::query("INSERT INTO audit_log(at, username, action, target) VALUES (?,?,?,?)")
-                .bind(at)
-                .bind(username)
-                .bind(action)
-                .bind(target)
-                .execute(&self.pool)
-                .await?;
+        let id = q("INSERT INTO audit_log(at, username, action, target) VALUES (?,?,?,?)")
+            .bind(at)
+            .bind(username)
+            .bind(action)
+            .bind(target)
+            .insert_id(&self.pool)
+            .await?;
         Ok(AuditEntry {
-            id: res.last_insert_rowid(),
+            id,
             at,
             username: username.into(),
             action: action.into(),
@@ -787,79 +830,82 @@ impl Db {
         before: Option<i64>,
         filter: &AuditFilter,
     ) -> anyhow::Result<Vec<AuditEntry>> {
-        let mut q = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-            "SELECT id, at, username, action, target FROM audit_log WHERE id < ",
-        );
-        q.push_bind(before.unwrap_or(i64::MAX));
+        let d = self.dialect();
+        let mut sql = String::from("SELECT id, at, username, action, target FROM audit_log WHERE id < ?");
+        let mut args = vec![sql::Arg::I64(before.unwrap_or(i64::MAX))];
         if let Some(user) = &filter.user {
-            q.push(" AND username = ").push_bind(user.clone());
+            sql.push_str(" AND username = ?");
+            args.push(sql::Arg::Str(user.clone()));
         }
         if !filter.actions.is_empty() {
-            q.push(" AND (");
-            for (i, prefix) in filter.actions.iter().enumerate() {
-                if i > 0 {
-                    q.push(" OR ");
-                }
-                q.push("action LIKE ")
-                    .push_bind(format!("{}%", like_escape(prefix)))
-                    .push(" ESCAPE '\\'");
-            }
-            q.push(")");
+            let any: Vec<String> = filter
+                .actions
+                .iter()
+                .map(|prefix| {
+                    args.push(sql::Arg::Str(format!("{}%", sql::like_escape(prefix))));
+                    d.ilike("action")
+                })
+                .collect();
+            sql.push_str(&format!(" AND ({})", any.join(" OR ")));
         }
         if let Some(target) = &filter.target {
-            // SQLite's LIKE ignores ASCII case.
-            q.push(" AND target LIKE ")
-                .push_bind(format!("%{}%", like_escape(target)))
-                .push(" ESCAPE '\\'");
+            sql.push_str(&format!(" AND {}", d.ilike("target")));
+            args.push(sql::Arg::Str(format!("%{}%", sql::like_escape(target))));
         }
         if let Some(since) = filter.since {
-            q.push(" AND at >= ").push_bind(since);
+            sql.push_str(" AND at >= ?");
+            args.push(sql::Arg::I64(since));
         }
         if let Some(until) = filter.until {
-            q.push(" AND at < ").push_bind(until);
+            sql.push_str(" AND at < ?");
+            args.push(sql::Arg::I64(until));
         }
-        q.push(" ORDER BY id DESC LIMIT ").push_bind(limit);
-        Ok(q.build_query_as().fetch_all(&self.pool).await?)
+        sql.push_str(" ORDER BY id DESC");
+        q(sql)
+            .bind_all(args)
+            .limit(limit)
+            .fetch_all(&self.pool)
+            .await
     }
 
     /// The newest `limit` audit entries, oldest first.
     pub async fn recent_audit(&self, limit: i64) -> anyhow::Result<Vec<AuditEntry>> {
-        let mut v: Vec<AuditEntry> = sqlx::query_as(
-            "SELECT id, at, username, action, target FROM audit_log ORDER BY id DESC LIMIT ?",
-        )
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await?;
+        let mut v: Vec<AuditEntry> =
+            q("SELECT id, at, username, action, target FROM audit_log ORDER BY id DESC")
+                .limit(limit)
+                .fetch_all(&self.pool)
+                .await?;
         v.reverse();
         Ok(v)
     }
 }
 
+/// The smallest text above every path that starts with `prefix`.
+fn upper_bound(prefix: &str) -> String {
+    format!("{prefix}\u{10FFFF}")
+}
+
 /// Drops one reference to `sha` in the storage of repository `repo_id`.
-async fn dec_ref(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    repo_id: i64,
-    sha: &str,
-) -> anyhow::Result<Option<String>> {
-    let (storage,): (String,) = sqlx::query_as("SELECT storage FROM repositories WHERE id=?")
+async fn dec_ref(tx: &mut Tx, repo_id: i64, sha: &str) -> anyhow::Result<Option<String>> {
+    let (storage,): (String,) = q("SELECT storage FROM repositories WHERE id=?")
         .bind(repo_id)
-        .fetch_one(&mut **tx)
+        .fetch_one(&mut *tx)
         .await?;
-    sqlx::query("UPDATE blobs SET ref_count=ref_count-1 WHERE storage=? AND sha256=?")
+    q("UPDATE blobs SET ref_count=ref_count-1 WHERE storage=? AND sha256=?")
         .bind(&storage)
         .bind(sha)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
-    let (rc,): (i64,) = sqlx::query_as("SELECT ref_count FROM blobs WHERE storage=? AND sha256=?")
+    let (rc,): (i64,) = q("SELECT ref_count FROM blobs WHERE storage=? AND sha256=?")
         .bind(&storage)
         .bind(sha)
-        .fetch_one(&mut **tx)
+        .fetch_one(&mut *tx)
         .await?;
     if rc <= 0 {
-        sqlx::query("DELETE FROM blobs WHERE storage=? AND sha256=?")
+        q("DELETE FROM blobs WHERE storage=? AND sha256=?")
             .bind(&storage)
             .bind(sha)
-            .execute(&mut **tx)
+            .execute(&mut *tx)
             .await?;
         return Ok(Some(sha.to_string()));
     }
@@ -868,13 +914,14 @@ async fn dec_ref(
 
 /// A live console session and its user (the role is read fresh every time,
 /// so a demotion applies to the next request).
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct SessionUser {
     pub session_id: i64,
     pub user_id: i64,
     pub username: String,
     pub role: String,
 }
+from_row!(SessionUser { session_id, user_id, username, role });
 
 // ---- console sessions ----
 impl Db {
@@ -886,11 +933,11 @@ impl Db {
         expires_at: i64,
     ) -> anyhow::Result<()> {
         let now = now_unix();
-        sqlx::query("DELETE FROM console_sessions WHERE expires_at <= ?")
+        q("DELETE FROM console_sessions WHERE expires_at <= ?")
             .bind(now)
             .execute(&self.pool)
             .await?;
-        sqlx::query(
+        q(
             "INSERT INTO console_sessions (id_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
         )
         .bind(id_hash)
@@ -903,7 +950,7 @@ impl Db {
     }
 
     pub async fn session_user(&self, id_hash: &str) -> anyhow::Result<Option<SessionUser>> {
-        Ok(sqlx::query_as(
+        Ok(q(
             "SELECT s.id AS session_id, u.id AS user_id, u.username, u.role
              FROM console_sessions s JOIN users u ON u.id = s.user_id
              WHERE s.id_hash=? AND s.expires_at > ?",
@@ -916,17 +963,22 @@ impl Db {
 
     /// Deletes one session; returns its id if it existed.
     pub async fn delete_session(&self, id_hash: &str) -> anyhow::Result<Option<i64>> {
-        let row: Option<(i64,)> =
-            sqlx::query_as("DELETE FROM console_sessions WHERE id_hash=? RETURNING id")
-                .bind(id_hash)
-                .fetch_optional(&self.pool)
-                .await?;
+        let mut tx = self.tx().await?;
+        let row: Option<(i64,)> = q("SELECT id FROM console_sessions WHERE id_hash=?")
+            .bind(id_hash)
+            .fetch_optional(&mut tx)
+            .await?;
+        q("DELETE FROM console_sessions WHERE id_hash=?")
+            .bind(id_hash)
+            .execute(&mut tx)
+            .await?;
+        tx.commit().await?;
         Ok(row.map(|r| r.0))
     }
 }
 
 /// The columns cleanup policies decide on.
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct CleanupRow {
     pub id: i64,
     pub path: String,
@@ -934,6 +986,7 @@ pub struct CleanupRow {
     pub size: i64,
     pub last_accessed_at: i64,
 }
+from_row!(CleanupRow { id, path, blob_sha256, size, last_accessed_at });
 
 macro_rules! cleanup_cols {
     () => {
@@ -942,21 +995,23 @@ macro_rules! cleanup_cols {
 }
 
 /// A blob whose `ref_count` disagrees with the assets pointing at it.
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct RefMismatch {
     pub sha256: String,
     pub size: i64,
     pub ref_count: i64,
     pub actual: i64,
 }
+from_row!(RefMismatch { sha256, size, ref_count, actual });
 
 /// Files and bytes per repository (`assets`), for metrics.
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct RepoUsage {
     pub repo_id: i64,
     pub assets: i64,
     pub bytes: i64,
 }
+from_row!(RepoUsage { repo_id, assets, bytes });
 
 // ---- cleanup, GC and metrics ----
 impl Db {
@@ -971,11 +1026,11 @@ impl Db {
         }
         let mut tx = self.write_tx().await?;
         for (id, at) in times {
-            sqlx::query("UPDATE assets SET last_accessed_at=? WHERE id=? AND last_accessed_at<?")
+            q("UPDATE assets SET last_accessed_at=? WHERE id=? AND last_accessed_at<?")
                 .bind(at)
                 .bind(id)
                 .bind(at)
-                .execute(&mut *tx)
+                .execute(&mut tx)
                 .await?;
         }
         tx.commit().await?;
@@ -989,14 +1044,14 @@ impl Db {
         after: i64,
         limit: i64,
     ) -> anyhow::Result<Vec<CleanupRow>> {
-        Ok(sqlx::query_as(concat!(
+        Ok(q(concat!(
             "SELECT ",
             cleanup_cols!(),
-            " FROM assets WHERE repo_id=? AND id>? ORDER BY id LIMIT ?"
+            " FROM assets WHERE repo_id=? AND id>? ORDER BY id"
         ))
         .bind(repo_id)
         .bind(after)
-        .bind(limit)
+        .limit(limit)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -1009,15 +1064,15 @@ impl Db {
         after: i64,
         limit: i64,
     ) -> anyhow::Result<Vec<CleanupRow>> {
-        Ok(sqlx::query_as(concat!(
+        Ok(q(concat!(
             "SELECT ",
             cleanup_cols!(),
-            " FROM assets WHERE repo_id=? AND last_accessed_at<? AND id>? ORDER BY id LIMIT ?"
+            " FROM assets WHERE repo_id=? AND last_accessed_at<? AND id>? ORDER BY id"
         ))
         .bind(repo_id)
         .bind(cutoff)
         .bind(after)
-        .bind(limit)
+        .limit(limit)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -1029,17 +1084,17 @@ impl Db {
         after: (i64, i64),
         limit: i64,
     ) -> anyhow::Result<Vec<CleanupRow>> {
-        Ok(sqlx::query_as(concat!(
+        Ok(q(concat!(
             "SELECT ",
             cleanup_cols!(),
             " FROM assets WHERE repo_id=? AND (last_accessed_at>? OR (last_accessed_at=? AND id>?))
-              ORDER BY last_accessed_at, id LIMIT ?"
+              ORDER BY last_accessed_at, id"
         ))
         .bind(repo_id)
         .bind(after.0)
         .bind(after.0)
         .bind(after.1)
-        .bind(limit)
+        .limit(limit)
         .fetch_all(&self.pool)
         .await?)
     }
@@ -1049,7 +1104,7 @@ impl Db {
         repo_id: i64,
         path: &str,
     ) -> anyhow::Result<Option<CleanupRow>> {
-        Ok(sqlx::query_as(concat!(
+        Ok(q(concat!(
             "SELECT ",
             cleanup_cols!(),
             " FROM assets WHERE repo_id=? AND path=?"
@@ -1071,12 +1126,12 @@ impl Db {
         used_before: Option<i64>,
     ) -> anyhow::Result<Option<Option<String>>> {
         let mut tx = self.write_tx().await?;
-        let row: Option<(String, i64)> = sqlx::query_as(
+        let row: Option<(String, i64)> = q(
             "SELECT blob_sha256, last_accessed_at FROM assets WHERE repo_id=? AND path=?",
         )
         .bind(repo_id)
         .bind(path)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut tx)
         .await?;
         let Some((sha, used)) = row else {
             return Ok(None);
@@ -1085,10 +1140,10 @@ impl Db {
             return Ok(None);
         }
         let link = projects::link_of(&mut tx, repo_id, path).await?;
-        sqlx::query("DELETE FROM assets WHERE repo_id=? AND path=?")
+        q("DELETE FROM assets WHERE repo_id=? AND path=?")
             .bind(repo_id)
             .bind(path)
-            .execute(&mut *tx)
+            .execute(&mut tx)
             .await?;
         if let Some(l) = link {
             projects::prune(&mut tx, l).await?;
@@ -1106,15 +1161,15 @@ impl Db {
         upto: Option<&str>,
         limit: i64,
     ) -> anyhow::Result<Vec<String>> {
-        let rows: Vec<(String,)> = sqlx::query_as(
+        let rows: Vec<(String,)> = q(
             "SELECT sha256 FROM blobs WHERE storage=? AND sha256>? AND (? IS NULL OR sha256<=?)
-             ORDER BY sha256 LIMIT ?",
+             ORDER BY sha256",
         )
         .bind(storage)
         .bind(after.unwrap_or(""))
         .bind(upto)
         .bind(upto)
-        .bind(limit)
+        .limit(limit)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(|r| r.0).collect())
@@ -1122,7 +1177,7 @@ impl Db {
 
     pub async fn blob_known(&self, storage: &str, sha256: &str) -> anyhow::Result<bool> {
         let row: Option<(i64,)> =
-            sqlx::query_as("SELECT 1 FROM blobs WHERE storage=? AND sha256=?")
+            q("SELECT 1 FROM blobs WHERE storage=? AND sha256=?")
                 .bind(storage)
                 .bind(sha256)
                 .fetch_optional(&self.pool)
@@ -1132,12 +1187,12 @@ impl Db {
 
     /// Blobs of `storage` whose reference count is wrong or that nothing refers to.
     pub async fn blob_ref_mismatches(&self, storage: &str) -> anyhow::Result<Vec<RefMismatch>> {
-        Ok(sqlx::query_as(
+        Ok(q(
             "SELECT b.sha256, b.size, b.ref_count, COUNT(a.id) AS actual FROM blobs b
              LEFT JOIN (assets a JOIN repositories r ON r.id = a.repo_id AND r.storage = ?)
                ON a.blob_sha256 = b.sha256
              WHERE b.storage = ?
-             GROUP BY b.sha256 HAVING b.ref_count != COUNT(a.id) OR COUNT(a.id) = 0",
+             GROUP BY b.sha256, b.size, b.ref_count HAVING b.ref_count != COUNT(a.id) OR COUNT(a.id) = 0",
         )
         .bind(storage)
         .bind(storage)
@@ -1149,33 +1204,33 @@ impl Db {
     /// it any more (the row is then gone and the caller deletes the content).
     pub async fn recount_blob(&self, storage: &str, sha256: &str) -> anyhow::Result<Option<i64>> {
         let mut tx = self.write_tx().await?;
-        let (n,): (i64,) = sqlx::query_as(
+        let (n,): (i64,) = q(
             "SELECT COUNT(*) FROM assets a JOIN repositories r ON r.id = a.repo_id
              WHERE a.blob_sha256=? AND r.storage=?",
         )
         .bind(sha256)
         .bind(storage)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut tx)
         .await?;
         let size: Option<(i64,)> =
-            sqlx::query_as("SELECT size FROM blobs WHERE storage=? AND sha256=?")
+            q("SELECT size FROM blobs WHERE storage=? AND sha256=?")
                 .bind(storage)
                 .bind(sha256)
-                .fetch_optional(&mut *tx)
+                .fetch_optional(&mut tx)
                 .await?;
         let gone = if n == 0 {
-            sqlx::query("DELETE FROM blobs WHERE storage=? AND sha256=?")
+            q("DELETE FROM blobs WHERE storage=? AND sha256=?")
                 .bind(storage)
                 .bind(sha256)
-                .execute(&mut *tx)
+                .execute(&mut tx)
                 .await?;
             size.map(|s| s.0)
         } else {
-            sqlx::query("UPDATE blobs SET ref_count=? WHERE storage=? AND sha256=?")
+            q("UPDATE blobs SET ref_count=? WHERE storage=? AND sha256=?")
                 .bind(n)
                 .bind(storage)
                 .bind(sha256)
-                .execute(&mut *tx)
+                .execute(&mut tx)
                 .await?;
             None
         };
@@ -1185,45 +1240,48 @@ impl Db {
 
     /// Distinct stored contents of `storage`: count and bytes.
     pub async fn blob_totals(&self, storage: &str) -> anyhow::Result<(i64, i64)> {
-        Ok(
-            sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM blobs WHERE storage=?")
-                .bind(storage)
-                .fetch_one(&self.pool)
-                .await?,
-        )
+        q(format!(
+            "SELECT COUNT(*), {} FROM blobs WHERE storage=?",
+            self.dialect().int("COALESCE(SUM(size), 0)")
+        ))
+        .bind(storage)
+        .fetch_one(&self.pool)
+        .await
     }
 
     /// Distinct stored contents per storage: name, count and bytes. Storages
     /// without content are absent.
     pub async fn blob_totals_by_storage(&self) -> anyhow::Result<Vec<(String, i64, i64)>> {
-        Ok(sqlx::query_as(
-            "SELECT storage, COUNT(*), COALESCE(SUM(size), 0) FROM blobs GROUP BY storage",
-        )
+        q(format!(
+            "SELECT storage, COUNT(*), {} FROM blobs GROUP BY storage",
+            self.dialect().int("COALESCE(SUM(size), 0)")
+        ))
         .fetch_all(&self.pool)
-        .await?)
+        .await
     }
 
     /// Storage names repositories use, for the check against the configuration.
     pub async fn repo_storages(&self) -> anyhow::Result<Vec<(String, String)>> {
         Ok(
-            sqlx::query_as("SELECT name, storage FROM repositories ORDER BY name")
+            q("SELECT name, storage FROM repositories ORDER BY name")
                 .fetch_all(&self.pool)
                 .await?,
         )
     }
 
     pub async fn repo_usage(&self) -> anyhow::Result<Vec<RepoUsage>> {
-        Ok(sqlx::query_as(
-            "SELECT repo_id, COUNT(*) AS assets, COALESCE(SUM(size), 0) AS bytes FROM assets GROUP BY repo_id",
-        )
+        q(format!(
+            "SELECT repo_id, COUNT(*) AS assets, {} AS bytes FROM assets GROUP BY repo_id",
+            self.dialect().int("COALESCE(SUM(size), 0)")
+        ))
         .fetch_all(&self.pool)
-        .await?)
+        .await
     }
 
     /// The latest time each target was audited with `action`.
     pub async fn last_audit(&self, action: &str) -> anyhow::Result<Vec<(String, i64)>> {
         Ok(
-            sqlx::query_as("SELECT target, MAX(at) FROM audit_log WHERE action=? GROUP BY target")
+            q("SELECT target, MAX(at) FROM audit_log WHERE action=? GROUP BY target")
                 .bind(action)
                 .fetch_all(&self.pool)
                 .await?,
@@ -1237,13 +1295,13 @@ impl Db {
         sha256: &str,
         limit: i64,
     ) -> anyhow::Result<Vec<String>> {
-        let rows: Vec<(String,)> = sqlx::query_as(
-            "SELECT r.name || '/' || a.path FROM assets a JOIN repositories r ON r.id = a.repo_id
-             WHERE a.blob_sha256=? AND r.storage=? ORDER BY r.name, a.path LIMIT ?",
+        let rows: Vec<(String,)> = q(
+            "SELECT CONCAT(r.name, '/', a.path) FROM assets a JOIN repositories r ON r.id = a.repo_id
+             WHERE a.blob_sha256=? AND r.storage=? ORDER BY r.name, a.path",
         )
         .bind(sha256)
         .bind(storage)
-        .bind(limit)
+        .limit(limit)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(|r| r.0).collect())

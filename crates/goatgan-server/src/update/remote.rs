@@ -61,6 +61,9 @@ pub struct Request {
     /// Unix seconds to apply at; `None` = now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_before: Option<i64>,
+    /// The administrator backed up a database server the update migrates.
+    #[serde(default)]
+    pub db_backed_up: bool,
 }
 
 /// What the helper (or `goatgan update`) did.

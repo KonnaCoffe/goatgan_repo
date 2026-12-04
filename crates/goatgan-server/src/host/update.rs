@@ -79,7 +79,7 @@ fn service(verb: &str) -> anyhow::Result<()> {
 /// `http://127.0.0.1:<port>/health?verbose` for the listen address in effect
 /// (the console may have changed the file's).
 pub async fn health_url(cfg: &Config) -> anyhow::Result<String> {
-    let db = crate::db::Db::open(&cfg.data.dir.join("goatgan.db")).await?;
+    let db = cfg.open_database().await?;
     let listen = db
         .server_setting("listen")
         .await?
@@ -142,28 +142,54 @@ pub struct Backup {
     #[serde(default)]
     pub exe: Option<PathBuf>,
     pub at: i64,
+    /// The SQLite file was copied here. A database server is backed up by
+    /// its administrator instead.
+    #[serde(default = "yes")]
+    pub db_copied: bool,
+    /// Migrations the update brought to the database.
+    #[serde(default)]
+    pub migrations: Vec<String>,
 }
 
-const DB_FILES: [&str; 3] = ["goatgan.db", "goatgan.db-wal", "goatgan.db-shm"];
+fn yes() -> bool {
+    true
+}
+
+/// A SQLite database and its write-ahead log.
+fn db_files(db: &Path) -> Vec<PathBuf> {
+    ["", "-wal", "-shm"]
+        .iter()
+        .map(|s| {
+            let mut name = db.as_os_str().to_owned();
+            name.push(s);
+            PathBuf::from(name)
+        })
+        .collect()
+}
 
 fn backups_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("backups")
 }
 
-/// Copies the database (with the server stopped) to `<data.dir>/backups/pre-<to>-<time>/`.
+/// Copies a SQLite database (with the server stopped) to
+/// `<data.dir>/backups/pre-<to>-<time>/`; for a database server it only
+/// records the update.
 pub fn backup_db(
-    data_dir: &Path,
+    cfg: &Config,
     from: &str,
     to: &str,
     exe: Option<&Path>,
+    migrations: Vec<String>,
 ) -> anyhow::Result<Backup> {
+    let data_dir = &cfg.data.dir;
     let at = crate::db::now_unix();
     let dir = backups_dir(data_dir).join(format!("pre-{to}-{at}"));
     std::fs::create_dir_all(&dir)?;
-    for f in DB_FILES {
-        let src = data_dir.join(f);
+    let file = cfg.sqlite_file();
+    for src in file.as_deref().map(db_files).unwrap_or_default() {
         if src.exists() {
-            std::fs::copy(&src, dir.join(f)).with_context(|| format!("copy {}", src.display()))?;
+            let name = src.file_name().context("database file name")?;
+            std::fs::copy(&src, dir.join(name)).with_context(|| format!("copy {}", src.display()))?;
         }
     }
     let b = Backup {
@@ -172,6 +198,8 @@ pub fn backup_db(
         to: to.into(),
         exe: exe.map(Path::to_path_buf),
         at,
+        db_copied: file.is_some(),
+        migrations,
     };
     remote::write_json(&dir.join("backup.json"), &b)?;
     prune_backups(data_dir);
@@ -196,10 +224,26 @@ fn prune_backups(data_dir: &Path) {
     }
 }
 
-fn restore_db(data_dir: &Path, b: &Backup) -> anyhow::Result<()> {
-    for f in DB_FILES {
-        let saved = b.dir.join(f);
-        let live = data_dir.join(f);
+fn restore_db(cfg: &Config, b: &Backup) -> anyhow::Result<()> {
+    if !b.db_copied {
+        // The schema is the old one unless the update migrated it, and that
+        // only the database's administrator can undo.
+        if !b.migrations.is_empty() {
+            bail!(
+                "rollback_needs_db_restore: {} changed the database ({}); restore the database \
+                 from the backup taken before the update, then install {} again",
+                b.to,
+                b.migrations.join(", "),
+                b.from
+            );
+        }
+        return Ok(());
+    }
+    let file = cfg
+        .sqlite_file()
+        .context("the database is no longer the SQLite file that was copied")?;
+    for live in db_files(&file) {
+        let saved = b.dir.join(live.file_name().context("database file name")?);
         if saved.exists() {
             std::fs::copy(&saved, &live)?;
         } else if live.exists() {
@@ -207,6 +251,29 @@ fn restore_db(data_dir: &Path, b: &Backup) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The migrations `pkg` brings to the configured database. Refuses when
+/// that is a database server nobody confirmed was backed up.
+async fn migrations_to_apply(
+    cfg: &Config,
+    pkg: &Package,
+    db_backed_up: bool,
+) -> anyhow::Result<Vec<String>> {
+    let db = cfg.open_database().await?;
+    let applied = db.applied_migrations().await;
+    let dialect = db.dialect();
+    db.close().await;
+    let new = crate::update::new_migrations(&pkg.manifest.migrations, dialect, &applied?);
+    if dialect != crate::db::sql::Dialect::Sqlite && !new.is_empty() && !db_backed_up {
+        bail!(
+            "db_backup_required: {} changes the database ({}); back it up first, then confirm \
+             with --db-backed-up (or dbBackedUp in the console)",
+            pkg.manifest.version,
+            new.join(", ")
+        );
+    }
+    Ok(new)
 }
 
 /// `goatgan` → `goatgan.old`, `goatgan.exe` → `goatgan.old.exe`.
@@ -318,10 +385,12 @@ pub async fn apply(
     t: &Target,
     pkg: &Package,
     requested_by: &str,
+    db_backed_up: bool,
 ) -> anyhow::Result<Outcome> {
     let to = pkg.manifest.version.clone();
     let from = env!("CARGO_PKG_VERSION").to_string();
     let file = pkg.file_for(t.kind)?;
+    let migrations = migrations_to_apply(cfg, pkg, db_backed_up).await?;
     let health = if t.service {
         Some(health_url(cfg).await?)
     } else {
@@ -345,8 +414,10 @@ pub async fn apply(
     }
     let lock = lock_when_stopped(&cfg.data.dir).await?;
     let exe = (t.kind == InstallKind::Archive).then_some(t.exe.as_path());
-    let backup = backup_db(&cfg.data.dir, &from, &to, exe)?;
-    println!("database copied to {}", backup.dir.display());
+    let backup = backup_db(cfg, &from, &to, exe, migrations)?;
+    if backup.db_copied {
+        println!("database copied to {}", backup.dir.display());
+    }
     drop(lock);
 
     let outcome = |ok: bool, rolled_back: bool, message: String| Outcome {
@@ -444,7 +515,7 @@ async fn rollback_to(cfg: &Config, t: &Target, b: &Backup) -> anyhow::Result<()>
         let _ = service("stop");
     }
     let lock = lock_when_stopped(&cfg.data.dir).await?;
-    restore_db(&cfg.data.dir, b)?;
+    restore_db(cfg, b)?;
     let failed = sibling(&t.exe, "failed");
     let _ = std::fs::remove_file(&failed);
     std::fs::rename(&t.exe, &failed)?;
@@ -542,7 +613,7 @@ pub async fn apply_request(cfg: &Config, exe: PathBuf) -> anyhow::Result<()> {
     }
     .await;
     let outcome = match checked {
-        Ok(pkg) => match apply(cfg, &Target::of(exe), &pkg, &req.requested_by).await {
+        Ok(pkg) => match apply(cfg, &Target::of(exe), &pkg, &req.requested_by, req.db_backed_up).await {
             Ok(o) => o,
             Err(e) => fail(format!("{e:#}")),
         },

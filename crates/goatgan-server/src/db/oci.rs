@@ -1,11 +1,10 @@
 //! The `oci_referrers` table: which manifests name which subject.
 
-use sqlx::FromRow;
-
+use super::sql::{from_row, q};
 use super::Db;
 
 /// A manifest that refers to a subject.
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone)]
 pub struct Referrer {
     /// The manifest's stored path (`<image>/_manifests/sha256/<hex>`).
     pub path: String,
@@ -16,6 +15,7 @@ pub struct Referrer {
     /// A JSON object, or empty.
     pub annotations: String,
 }
+from_row!(Referrer { path, media_type, artifact_type, size, annotations });
 
 impl Db {
     /// Records that the manifest stored as asset `asset_id` refers to `subject` (sha256 hex).
@@ -28,12 +28,25 @@ impl Db {
         size: i64,
         annotations: &str,
     ) -> anyhow::Result<()> {
-        sqlx::query(
-            "INSERT INTO oci_referrers(asset_id, subject, media_type, artifact_type, size, annotations)
-             VALUES (?,?,?,?,?,?)
-             ON CONFLICT(asset_id) DO UPDATE SET subject=excluded.subject, media_type=excluded.media_type,
-               artifact_type=excluded.artifact_type, size=excluded.size, annotations=excluded.annotations",
-        )
+        q(self.dialect().upsert(
+            "oci_referrers",
+            &[
+                ("asset_id", "?"),
+                ("subject", "?"),
+                ("media_type", "?"),
+                ("artifact_type", "?"),
+                ("size", "?"),
+                ("annotations", "?"),
+            ],
+            &["asset_id"],
+            &[
+                ("subject", None),
+                ("media_type", None),
+                ("artifact_type", None),
+                ("size", None),
+                ("annotations", None),
+            ],
+        ))
         .bind(asset_id)
         .bind(subject)
         .bind(media_type)
@@ -53,7 +66,7 @@ impl Db {
         subject: &str,
     ) -> anyhow::Result<Vec<Referrer>> {
         let upper = format!("{prefix}\u{10FFFF}");
-        Ok(sqlx::query_as(
+        q(
             "SELECT a.path, r.media_type, r.artifact_type, r.size, r.annotations
              FROM oci_referrers r JOIN assets a ON a.id = r.asset_id
              WHERE r.subject=? AND a.repo_id=? AND a.path>=? AND a.path<?
@@ -64,6 +77,6 @@ impl Db {
         .bind(prefix)
         .bind(&upper)
         .fetch_all(&self.pool)
-        .await?)
+        .await
     }
 }

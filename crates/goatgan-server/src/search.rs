@@ -25,6 +25,8 @@ use std::fmt;
 use goatgan_formats::project::ReleaseType;
 use serde::Serialize;
 
+use crate::db::sql::{like_escape, Arg, Dialect};
+
 /// A query the parser refused, with the character span at fault.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ParseError {
@@ -440,22 +442,15 @@ pub fn parse(q: &str) -> Result<Option<Expr>, ParseError> {
     Ok(Some(e))
 }
 
-/// A parameter of the generated SQL.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Bind {
-    Text(String),
-    Int(i64),
-}
-
-/// `*`/`?` to `%`/`_`, escaping the LIKE characters with `\`.
+/// `*`/`?` to `%`/`_`, escaping the LIKE characters with `!`.
 fn like_pattern(glob: &str) -> String {
     let mut out = String::with_capacity(glob.len());
     for c in glob.chars() {
         match c {
             '*' => out.push('%'),
             '?' => out.push('_'),
-            '%' | '_' | '\\' => {
-                out.push('\\');
+            '%' | '_' | '!' => {
+                out.push('!');
                 out.push(c);
             }
             c => out.push(c),
@@ -464,49 +459,40 @@ fn like_pattern(glob: &str) -> String {
     out
 }
 
-fn literal_like(text: &str) -> String {
-    let mut out = String::from("%");
-    for c in text.chars() {
-        if matches!(c, '%' | '_' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('%');
-    out
-}
-
-/// The SQL condition for `e`, appending its parameters to `binds`. SQLite's
-/// LIKE ignores ASCII case, and `==` compares with `NOCASE`.
-pub fn to_sql(e: &Expr, binds: &mut Vec<Bind>) -> String {
+/// The SQL condition for `e` in dialect `d`, appending its parameters to
+/// `binds`. Text comparisons ignore ASCII case.
+pub fn to_sql(e: &Expr, d: Dialect, binds: &mut Vec<Arg>) -> String {
     match e {
-        Expr::And(a, b) => format!("({} AND {})", to_sql(a, binds), to_sql(b, binds)),
-        Expr::Or(a, b) => format!("({} OR {})", to_sql(a, binds), to_sql(b, binds)),
-        Expr::Not(a) => format!("(NOT {})", to_sql(a, binds)),
+        Expr::And(a, b) => format!("({} AND {})", to_sql(a, d, binds), to_sql(b, d, binds)),
+        Expr::Or(a, b) => format!("({} OR {})", to_sql(a, d, binds), to_sql(b, d, binds)),
+        Expr::Not(a) => format!("(NOT {})", to_sql(a, d, binds)),
         Expr::Text(t) => {
-            let p = literal_like(t);
+            let p = format!("%{}%", like_escape(t));
             for _ in 0..3 {
-                binds.push(Bind::Text(p.clone()));
+                binds.push(Arg::Str(p.clone()));
             }
-            "(p.project_key LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\' \
-             OR p.description LIKE ? ESCAPE '\\')"
-                .into()
+            format!(
+                "({} OR {} OR {})",
+                d.ilike("p.project_key"),
+                d.ilike("p.name"),
+                d.ilike("p.description")
+            )
         }
         Expr::Cmp(field, op, value) => {
             let col = field.column();
             let cond = match value {
                 Value::Time(t) => {
-                    binds.push(Bind::Int(*t));
+                    binds.push(Arg::I64(*t));
                     format!("{col} {} ?", op_text(*op).replace("==", "="))
                 }
                 Value::Text(t) => match op {
                     Op::Eq | Op::Ne => {
-                        binds.push(Bind::Text(t.clone()));
-                        format!("{col} = ? COLLATE NOCASE")
+                        binds.push(Arg::Str(t.clone()));
+                        d.ci_eq(col)
                     }
                     _ => {
-                        binds.push(Bind::Text(like_pattern(t)));
-                        format!("{col} LIKE ? ESCAPE '\\'")
+                        binds.push(Arg::Str(like_pattern(t)));
+                        d.ilike(col)
                     }
                 },
             };
@@ -533,10 +519,10 @@ pub fn to_sql(e: &Expr, binds: &mut Vec<Bind>) -> String {
 mod tests {
     use super::*;
 
-    fn sql(q: &str) -> (String, Vec<Bind>) {
+    fn sql(q: &str) -> (String, Vec<Arg>) {
         let e = parse(q).unwrap().unwrap();
         let mut b = Vec::new();
-        (to_sql(&e, &mut b), b)
+        (to_sql(&e, Dialect::Sqlite, &mut b), b)
     }
 
     #[test]
@@ -562,21 +548,21 @@ mod tests {
         let (s, b) = sql(r#"version ~= '1.0_*' and description == "a \"b\"""#);
         assert_eq!(
             s,
-            "(v.version LIKE ? ESCAPE '\\' AND p.description = ? COLLATE NOCASE)"
+            "(v.version LIKE ? ESCAPE '!' AND p.description = ? COLLATE NOCASE)"
         );
         assert_eq!(
             b,
-            vec![Bind::Text("1.0\\_%".into()), Bind::Text("a \"b\"".into())]
+            vec![Arg::Str("1.0!_%".into()), Arg::Str("a \"b\"".into())]
         );
         let (s, b) = sql("created >= 2026-01-02 updated < 100");
         assert_eq!(s, "(v.created_at >= ? AND v.updated_at < ?)");
-        assert_eq!(b, vec![Bind::Int(1767312000), Bind::Int(100)]);
+        assert_eq!(b, vec![Arg::I64(1767312000), Arg::I64(100)]);
         let (s, _) = sql("file !~ *.jar");
         assert!(s.starts_with("(NOT EXISTS"), "{s}");
         let (_, b) = sql("type == RC");
-        assert_eq!(b, vec![Bind::Text("rc".into())]);
+        assert_eq!(b, vec![Arg::Str("rc".into())]);
         let (_, b) = sql("group == @acme/x:y+z");
-        assert_eq!(b, vec![Bind::Text("@acme/x:y+z".into())]);
+        assert_eq!(b, vec![Arg::Str("@acme/x:y+z".into())]);
     }
 
     #[test]
@@ -599,7 +585,7 @@ mod tests {
     #[test]
     fn text_is_literal() {
         let mut b = Vec::new();
-        to_sql(&Expr::Text("50%_off".into()), &mut b);
-        assert_eq!(b[0], Bind::Text("%50\\%\\_off%".into()));
+        to_sql(&Expr::Text("50%_off".into()), Dialect::Sqlite, &mut b);
+        assert_eq!(b[0], Arg::Str("%50!%!_off%".into()));
     }
 }
