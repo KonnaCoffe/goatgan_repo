@@ -8,11 +8,20 @@ use std::sync::Arc;
 use anyhow::Context;
 use sqlx::{AssertSqlSafe, Column, Row as _, TypeInfo, ValueRef};
 
-use super::sql::{Arg, Dialect, Done, Kind, Row, Val, Q};
+use super::sql::{is_deadlock, Arg, Dialect, Done, Kind, Row, Val, Q};
 
-/// The connections to the database.
+/// The connections to the database, and the lock that lines up write
+/// transactions.
 #[derive(Clone)]
-pub enum Pool {
+pub struct Pool {
+    conns: Conns,
+    /// Held by a write transaction ([`Pool::begin`]) on a database server.
+    writer: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// The driver's pool, per kind of database.
+#[derive(Clone)]
+pub enum Conns {
     Sqlite(sqlx::SqlitePool),
     Postgres(sqlx::PgPool),
     /// MySQL or MariaDB: one driver, two dialects.
@@ -21,35 +30,58 @@ pub enum Pool {
 }
 
 impl Pool {
+    fn new(conns: Conns) -> Self {
+        Self {
+            conns,
+            writer: Arc::default(),
+        }
+    }
+
+    pub fn conns(&self) -> &Conns {
+        &self.conns
+    }
+
     pub fn dialect(&self) -> Dialect {
-        match self {
-            Pool::Sqlite(_) => Dialect::Sqlite,
-            Pool::Postgres(_) => Dialect::Postgres,
-            Pool::MySql(_, d) => *d,
-            Pool::SqlServer(_) => Dialect::SqlServer,
+        match &self.conns {
+            Conns::Sqlite(_) => Dialect::Sqlite,
+            Conns::Postgres(_) => Dialect::Postgres,
+            Conns::MySql(_, d) => *d,
+            Conns::SqlServer(_) => Dialect::SqlServer,
         }
     }
 
     /// Starts a transaction. `write` takes SQLite's write lock up front
     /// (`BEGIN IMMEDIATE`), so a transaction that reads and then writes waits
     /// for other writers instead of failing with `SQLITE_BUSY_SNAPSHOT` when
-    /// another connection committed in between. The other databases lock rows.
+    /// another connection committed in between. On a database server a write
+    /// transaction holds [`Pool::writer`] until it ends instead: one server
+    /// uses the database (the lease), so write transactions line up the same
+    /// way and cannot deadlock each other.
     pub async fn begin(&self, write: bool) -> anyhow::Result<Tx> {
-        Ok(Tx(match self {
-            Pool::Sqlite(p) if write => TxInner::Sqlite(p.begin_with("BEGIN IMMEDIATE").await?),
-            Pool::Sqlite(p) => TxInner::Sqlite(p.begin().await?),
-            Pool::Postgres(p) => TxInner::Postgres(p.begin().await?),
-            Pool::MySql(p, d) => TxInner::MySql(p.begin().await?, *d),
-            Pool::SqlServer(p) => TxInner::SqlServer(p.begin().await?),
-        }))
+        let writer = match &self.conns {
+            Conns::Sqlite(_) => None,
+            _ if write => Some(self.writer.clone().lock_owned().await),
+            _ => None,
+        };
+        let inner = match &self.conns {
+            Conns::Sqlite(p) if write => TxInner::Sqlite(p.begin_with("BEGIN IMMEDIATE").await?),
+            Conns::Sqlite(p) => TxInner::Sqlite(p.begin().await?),
+            Conns::Postgres(p) => TxInner::Postgres(p.begin().await?),
+            Conns::MySql(p, d) => TxInner::MySql(p.begin().await?, *d),
+            Conns::SqlServer(p) => TxInner::SqlServer(Box::new(p.begin().await?)),
+        };
+        Ok(Tx {
+            inner,
+            _writer: writer,
+        })
     }
 
     pub async fn close(&self) {
-        match self {
-            Pool::Sqlite(p) => p.close().await,
-            Pool::Postgres(p) => p.close().await,
-            Pool::MySql(p, _) => p.close().await,
-            Pool::SqlServer(p) => p.close(),
+        match &self.conns {
+            Conns::Sqlite(p) => p.close().await,
+            Conns::Postgres(p) => p.close().await,
+            Conns::MySql(p, _) => p.close().await,
+            Conns::SqlServer(p) => p.close(),
         }
     }
 }
@@ -69,7 +101,7 @@ pub async fn open_sqlite(path: &std::path::Path) -> anyhow::Result<Pool> {
         .connect_with(opts)
         .await
         .with_context(|| format!("opening {}", path.display()))?;
-    Ok(Pool::Sqlite(pool))
+    Ok(Pool::new(Conns::Sqlite(pool)))
 }
 
 /// Connects to the database `url` names. `password`, when given, replaces
@@ -93,7 +125,7 @@ pub async fn connect(url: &str, password: Option<&str>, max: u32) -> anyhow::Res
                 .connect_with(opts)
                 .await
                 .context("connecting to PostgreSQL")?;
-            Ok(Pool::Postgres(pool))
+            Ok(Pool::new(Conns::Postgres(pool)))
         }
         scheme @ ("mysql" | "mariadb") => {
             let mysql_url = format!("mysql{}", &url[scheme.len()..]);
@@ -110,22 +142,22 @@ pub async fn connect(url: &str, password: Option<&str>, max: u32) -> anyhow::Res
                 .context("connecting to MySQL")?;
             // mysql:// finds MariaDB by its version text.
             let (version,): (String,) = super::sql::q("SELECT VERSION()")
-                .fetch_one(&Pool::MySql(pool.clone(), Dialect::MySql))
+                .fetch_one(&Pool::new(Conns::MySql(pool.clone(), Dialect::MySql)))
                 .await?;
             let dialect = if scheme == "mariadb" || version.contains("MariaDB") {
                 Dialect::MariaDb
             } else {
                 Dialect::MySql
             };
-            Ok(Pool::MySql(pool, dialect))
+            Ok(Pool::new(Conns::MySql(pool, dialect)))
         }
         "sqlserver" | "mssql" => {
             let cfg = mssql::config(&parsed, password)?;
-            Ok(Pool::SqlServer(
+            Ok(Pool::new(Conns::SqlServer(
                 mssql::Pool::connect(cfg, max as usize)
                     .await
                     .context("connecting to SQL Server")?,
-            ))
+            )))
         }
         other => anyhow::bail!(
             "database.url: unknown database {other:?} (sqlite, postgres, mysql, mariadb or sqlserver)"
@@ -134,18 +166,21 @@ pub async fn connect(url: &str, password: Option<&str>, max: u32) -> anyhow::Res
 }
 
 /// A transaction; dropped without [`Tx::commit`] it rolls back.
-pub struct Tx(TxInner);
+pub struct Tx {
+    inner: TxInner,
+    _writer: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
 
 enum TxInner {
     Sqlite(sqlx::Transaction<'static, sqlx::Sqlite>),
     Postgres(sqlx::Transaction<'static, sqlx::Postgres>),
     MySql(sqlx::Transaction<'static, sqlx::MySql>, Dialect),
-    SqlServer(mssql::Conn),
+    SqlServer(Box<mssql::Conn>),
 }
 
 impl Tx {
     pub async fn commit(self) -> anyhow::Result<()> {
-        match self.0 {
+        match self.inner {
             TxInner::Sqlite(t) => t.commit().await?,
             TxInner::Postgres(t) => t.commit().await?,
             TxInner::MySql(t, _) => t.commit().await?,
@@ -285,7 +320,13 @@ fn mysql_val(r: &sqlx::mysql::MySqlRow, i: usize) -> anyhow::Result<Val> {
     } else if ty == "DOUBLE" || ty == "FLOAT" {
         Val::F64(r.try_get_unchecked(i)?)
     } else if ty.contains("BLOB") || ty.contains("BINARY") {
-        Val::Bytes(r.try_get_unchecked(i)?)
+        // Text columns with a binary collation (`utf8mb4_bin`, every key
+        // column) arrive typed as binary; the schema has no binary columns.
+        let b: Vec<u8> = r.try_get_unchecked(i)?;
+        match String::from_utf8(b) {
+            Ok(s) => Val::Str(s),
+            Err(e) => Val::Bytes(e.into_bytes()),
+        }
     } else {
         // Text, and DECIMAL (sums), which arrives as text.
         Val::Str(r.try_get_unchecked(i)?)
@@ -299,22 +340,52 @@ impl Exec for &Pool {
     }
 
     async fn execute(self, q: Q) -> anyhow::Result<Done> {
-        let d = Pool::dialect(self);
-        match self {
-            Pool::Sqlite(p) => sqlx_execute!(p, q, d, sqlite_last_id),
-            Pool::Postgres(p) => sqlx_execute!(p, q, d, pg_last_id),
-            Pool::MySql(p, _) => sqlx_execute!(p, q, d, mysql_last_id),
-            Pool::SqlServer(p) => p.get().await?.execute(q).await,
-        }
+        retry_deadlock(|| self.execute_once(q.clone())).await
     }
 
     async fn fetch(self, q: Q) -> anyhow::Result<Vec<Row>> {
-        let d = Pool::dialect(self);
-        match self {
-            Pool::Sqlite(p) => sqlx_fetch!(p, q, d, sqlite_val),
-            Pool::Postgres(p) => sqlx_fetch!(p, q, d, pg_val),
-            Pool::MySql(p, _) => sqlx_fetch!(p, q, d, mysql_val),
-            Pool::SqlServer(p) => p.get().await?.fetch(q).await,
+        retry_deadlock(|| self.fetch_once(q.clone())).await
+    }
+}
+
+/// Runs a statement again, up to three times in all, when the database
+/// chose it as a deadlock victim. A statement on the pool is its own
+/// transaction, so the database undid it and running it again is safe.
+async fn retry_deadlock<T, F, Fut>(mut run: F) -> anyhow::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<T>>,
+{
+    let mut tries = 1;
+    loop {
+        match run().await {
+            Err(e) if tries < 3 && is_deadlock(&e) => {
+                tries += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(20 * tries)).await;
+            }
+            res => return res,
+        }
+    }
+}
+
+impl Pool {
+    async fn execute_once(&self, q: Q) -> anyhow::Result<Done> {
+        let d = self.dialect();
+        match &self.conns {
+            Conns::Sqlite(p) => sqlx_execute!(p, q, d, sqlite_last_id),
+            Conns::Postgres(p) => sqlx_execute!(p, q, d, pg_last_id),
+            Conns::MySql(p, _) => sqlx_execute!(p, q, d, mysql_last_id),
+            Conns::SqlServer(p) => p.get().await?.execute(q).await,
+        }
+    }
+
+    async fn fetch_once(&self, q: Q) -> anyhow::Result<Vec<Row>> {
+        let d = self.dialect();
+        match &self.conns {
+            Conns::Sqlite(p) => sqlx_fetch!(p, q, d, sqlite_val),
+            Conns::Postgres(p) => sqlx_fetch!(p, q, d, pg_val),
+            Conns::MySql(p, _) => sqlx_fetch!(p, q, d, mysql_val),
+            Conns::SqlServer(p) => p.get().await?.fetch(q).await,
         }
     }
 }
@@ -322,7 +393,7 @@ impl Exec for &Pool {
 #[async_trait::async_trait]
 impl Exec for &mut Tx {
     fn dialect(&self) -> Dialect {
-        match &self.0 {
+        match &self.inner {
             TxInner::Sqlite(_) => Dialect::Sqlite,
             TxInner::Postgres(_) => Dialect::Postgres,
             TxInner::MySql(_, d) => *d,
@@ -332,7 +403,7 @@ impl Exec for &mut Tx {
 
     async fn execute(self, q: Q) -> anyhow::Result<Done> {
         let d = Exec::dialect(&self);
-        match &mut self.0 {
+        match &mut self.inner {
             TxInner::Sqlite(t) => sqlx_execute!(&mut **t, q, d, sqlite_last_id),
             TxInner::Postgres(t) => sqlx_execute!(&mut **t, q, d, pg_last_id),
             TxInner::MySql(t, _) => sqlx_execute!(&mut **t, q, d, mysql_last_id),
@@ -342,7 +413,7 @@ impl Exec for &mut Tx {
 
     async fn fetch(self, q: Q) -> anyhow::Result<Vec<Row>> {
         let d = Exec::dialect(&self);
-        match &mut self.0 {
+        match &mut self.inner {
             TxInner::Sqlite(t) => sqlx_fetch!(&mut **t, q, d, sqlite_val),
             TxInner::Postgres(t) => sqlx_fetch!(&mut **t, q, d, pg_val),
             TxInner::MySql(t, _) => sqlx_fetch!(&mut **t, q, d, mysql_val),
