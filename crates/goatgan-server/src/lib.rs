@@ -5,6 +5,7 @@
 pub mod access;
 pub mod account;
 pub mod admin_api;
+pub mod api_docs;
 pub mod auth;
 pub(crate) mod authz;
 pub mod browse;

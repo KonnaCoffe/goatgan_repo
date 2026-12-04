@@ -440,6 +440,7 @@ goatgan-server/console/   index.html, console.css, console.js, 글꼴
 | 명령 `update.*`, `/api/admin/update…` | `src/ops/update.rs`, `src/update_api.rs`, `src/update/`, 교체는 `src/host/update.rs` |
 | MCP `/mcp` ([architecture.md](architecture.md) 13장) | `src/mcp.rs` |
 | OpenAPI 문서 `GET /api/openapi.json` (5.5절) | `src/openapi.rs`(utoipa), 검사는 `tests/openapi.rs` |
+| API 보기 화면 `GET /api/docs` (5.5절, `api.docs`) | `src/api_docs.rs`, 스크립트는 `crates/goatgan-server/api-docs/`, 검사는 `tests/api_docs.rs` |
 | 콘솔 화면 (2장, 5.4절) | `console/console.js`, `console/console.css`, `console/index.html` |
 | 화면 파일과 글꼴 내장 (3.4절) | `src/console/assets.rs` |
 
@@ -560,8 +561,16 @@ goatgan-server/console/   index.html, console.css, console.js, 글꼴
 * 오류 형식은 `ApiError` `{ error, code }`예요. `code`는 4.4 명령의 `error.code`와 같은 값이에요.
   인증 실패(401)와 권한 없음(403)은 일반 텍스트예요. 문서 생성기가 인증이 필요한 모든 동작에 401, 403을 붙여요.
 * 토큰을 만들 때 응답의 `scopes`는 쉼표로 이은 문자열이에요(목록의 `scopes`는 배열). 문서도 그대로 적어요.
-* **API 보기 화면(Scalar, Swagger UI 등)은 넣지 않아요.** utoipa의 화면 크레이트는 CDN에서 스크립트를 받거나
-  빌드할 때 내려받아요. 망분리 빌드·운영에 맞지 않아서 JSON만 내보내요. 필요하면 내부망의 문서 도구에 이 JSON을 넣어요.
+* **API 보기 화면 `GET /api/docs`**: 설정 `api.docs: true`일 때만 열려요(기본은 꺼짐, 꺼져 있으면 404).
+  Scalar(`@scalar/api-reference`, MIT)가 이 문서를 읽어 보여 주고, 화면에서 요청을 보내 볼 수 있어요. 코드는 `src/api_docs.rs`예요.
+  * 망분리 운영이라 CDN을 쓰지 않아요. Scalar의 standalone 스크립트를 gzip으로 압축해 `crates/goatgan-server/api-docs/`에
+    버전을 붙인 이름으로 두고 바이너리에 넣어요(약 1.4 MB). gzip을 받는 클라이언트에는 그대로, 아니면 풀어서 보내요.
+    버전을 바꿀 때는 같은 폴더의 `update.sh <버전>`을 돌리고 `src/api_docs.rs`의 버전을 고쳐요. 라이선스 원문도 같은 폴더에 있어요.
+  * Scalar가 바깥에 닿는 기능은 모두 꺼요: 요청 프록시(지정하지 않음), 텔레메트리, AI 에이전트, MCP 생성기, Scalar 호스팅 클라이언트로 여는 버튼.
+    CSP(`default-src 'self'; connect-src 'self'` …)가 그 밖의 바깥 요청도 막아요.
+  * 화면에서 보내는 요청은 같은 출처로 가요. 콘솔 세션 쿠키가 함께 가도 관리 REST의 CSRF 검사(3.3)는 그대로라서, 변경 요청은
+    화면의 인증란에 토큰이나 사용자 이름·비밀번호를 넣어 보내요.
+  * 화면의 경로는 이 문서에 없어요. `tests/openapi.rs`의 `UNDOCUMENTED`에 이유와 함께 적혀 있어요.
 * 관리 REST를 더하는 방법: 핸들러에 `#[utoipa::path(...)]`를 달고 `src/openapi.rs`의 `paths(...)`에 핸들러를 더해요.
   `json!`으로 만드는 응답은 `src/openapi.rs`에 모양을 적고, 요청 타입에는 `ToSchema`를 붙여요.
   `tests/openapi.rs`가 `src/`의 `.route("/api/...")`와 문서의 경로·메서드를 양쪽으로 비교하고, 실제 응답이 문서의 스키마에

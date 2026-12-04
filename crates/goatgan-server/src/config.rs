@@ -24,6 +24,8 @@ pub struct Config {
     pub metrics: MetricsConfig,
     /// The `/mcp` endpoint for agents.
     pub mcp: McpConfig,
+    /// The management API's reference page.
+    pub api: ApiConfig,
     /// Password rules and the first-administrator page.
     pub security: SecurityConfig,
     /// SMTP for password reset mail; without it only admins reset passwords.
@@ -50,6 +52,7 @@ impl Default for Config {
             maintenance: MaintenanceConfig::default(),
             metrics: MetricsConfig::default(),
             mcp: McpConfig::default(),
+            api: ApiConfig::default(),
             security: SecurityConfig::default(),
             email: None,
             update: UpdateConfig::default(),
@@ -270,6 +273,14 @@ impl Default for UpdateConfig {
 pub struct McpConfig {
     /// Offer the tools that delete files (`libraries.delete`, `libraries.cleanup`).
     pub destructive: bool,
+}
+
+/// `/api/docs` (docs/control-ui.md 5.5).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ApiConfig {
+    /// Serve the OpenAPI reference page at `/api/docs`.
+    pub docs: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

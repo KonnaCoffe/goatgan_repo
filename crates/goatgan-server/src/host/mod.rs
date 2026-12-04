@@ -111,6 +111,34 @@ pub fn listen_port(listen: &str) -> Option<u16> {
     listen.rsplit(':').next()?.parse().ok()
 }
 
+/// The container image sets `GOATGAN_INSTALL=container`. Such a server has no
+/// OS service to install and is updated by running a newer image.
+pub fn in_container() -> bool {
+    std::env::var("GOATGAN_INSTALL").is_ok_and(|v| v == "container")
+}
+
+/// `goatgan healthcheck`: whether `/health` on this machine answers 200.
+/// Without `url` it asks `http://127.0.0.1:<port of server.listen>/health`.
+pub async fn healthcheck(cfg: &Config, url: Option<String>) -> anyhow::Result<()> {
+    let url = match url {
+        Some(u) => u,
+        None => {
+            let port = listen_port(&cfg.server.listen).ok_or_else(|| {
+                anyhow::anyhow!("listen address {:?} has no port", cfg.server.listen)
+            })?;
+            format!("http://127.0.0.1:{port}/health")
+        }
+    };
+    let r = reqwest::Client::new()
+        .get(&url)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("{url}: {e}"))?;
+    anyhow::ensure!(r.status().is_success(), "{url}: status {}", r.status());
+    Ok(())
+}
+
 /// `service install`: opens the firewall when asked, else says how to.
 pub fn firewall_on_install(cfg: &Config, open: bool) {
     let port = listen_port(&cfg.server.listen).unwrap_or(8081);

@@ -2269,7 +2269,7 @@ function verifySection() {
  * 업데이트 (architecture.md 14.5). 서명된 .update 파일을 올리고, 미리 보고, 비밀번호를 다시 넣어 적용하거나 예약해요.
  * 교체는 서버 밖의 업데이트 도우미가 해요. 서버가 다시 시작하는 동안 연결이 끊기고, 다시 붙으면 마지막 결과를 보여 줘요.
  * ======================================================================= */
-const INSTALL_KIND = { archive: "압축 파일 (tar.gz, zip)", deb: "deb 패키지", rpm: "rpm 패키지", msi: "Windows 설치 프로그램 (msi)" };
+const INSTALL_KIND = { archive: "압축 파일 (tar.gz, zip)", deb: "deb 패키지", rpm: "rpm 패키지", msi: "Windows 설치 프로그램 (msi)", container: "컨테이너 이미지" };
 const UPDATE_REFUSED = {
   bad_package: "업데이트 패키지가 아니거나 망가진 파일이에요. 릴리스에서 받은 .update 파일인지 확인해 주세요.",
   bad_signature: "Goatgan Repo 릴리스 키로 서명되지 않은 패키지예요. 정식 릴리스에서 받은 파일만 올릴 수 있어요.",
@@ -2452,14 +2452,16 @@ async function uploadUpdate(file) {
 
 function updateHowSection(st) {
   const off = !st.remote, noHelper = st.remote && !st.helper;
-  const unsupported = !st.service && st.installKind === "archive";
+  const container = st.installKind === "container";
+  const unsupported = !container && !st.service && st.installKind === "archive";
   return sec(tr("원격 업데이트 켜기"),
     el("dl", { class: "props" },
       el("dt", {}, tr("설정")), el("dd", {}, st.remote ? tr("켜짐 (update.remote: true)") : el("span", { style: "color:var(--warn)" }, tr("꺼짐"))),
       el("dt", {}, tr("업데이트 도우미")), el("dd", {}, st.helper ? tr("준비됨") : el("span", { style: "color:var(--warn)" }, tr("준비 안 됨")))),
     off ? el("p", { class: "note", style: "margin:10px 0 8px" }, tr("서버 관리자가 설정 파일 goatgan.yaml에 update.remote: true를 넣고 서버를 다시 시작해야 켜져요. 관리자 계정으로 서버에 소프트웨어를 설치하게 되는 기능이라 기본은 꺼져 있어요.")) : null,
-    noHelper && !unsupported ? [el("p", { class: "note", style: "margin:10px 0 6px" }, tr("Linux에서는 서버에서 한 번 아래 명령으로 업데이트 도우미를 켜요.")),
+    noHelper && !unsupported && !container ? [el("p", { class: "note", style: "margin:10px 0 6px" }, tr("Linux에서는 서버에서 한 번 아래 명령으로 업데이트 도우미를 켜요.")),
       el("div", { class: "inline" }, el("code", { class: "mono" }, "sudo systemctl enable --now goatgan-update.path"), copyBtn("sudo systemctl enable --now goatgan-update.path", "명령"))] : null,
+    container ? el("p", { class: "note", style: "margin:10px 0 8px" }, tr("컨테이너로 실행하는 서버는 원격 업데이트를 쓸 수 없어요. 새 버전 태그의 이미지로 컨테이너를 다시 만들어 주세요.")) : null,
     unsupported ? el("p", { class: "note", style: "margin:10px 0 8px" }, tr("서비스로 설치하지 않은 서버는 원격 업데이트를 쓸 수 없어요. 서버에서 goatgan update --file <패키지>로 바꿔 주세요.")) : null,
     el("p", { class: "note", style: "margin:0" }, tr("인터넷에 닿는 서버는 서버에서 goatgan update로 바로 받아 바꿀 수도 있어요. 낮은 버전으로 내리는 것도 그 명령으로만 해요.")));
 }

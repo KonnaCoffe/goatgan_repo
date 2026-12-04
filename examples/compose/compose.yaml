@@ -1,0 +1,19 @@
+# Goatgan Repo in a container: docker compose up -d
+# The first administrator: docker compose exec goatgan goatgan setup
+# Settings: mount your own goatgan.yaml over /etc/goatgan/goatgan.yaml, or set
+# GOATGAN_* variables (docs/architecture.md 8.6).
+services:
+  goatgan:
+    image: ghcr.io/konnacoffe/goatgan:latest
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    environment:
+      GOATGAN_NETWORK_MODE: auto        # online | offline | auto
+    volumes:
+      - goatgan-data:/var/lib/goatgan
+      # - ./goatgan.yaml:/etc/goatgan/goatgan.yaml:ro
+    stop_grace_period: 40s              # longer than server.shutdownTimeout (30s)
+
+volumes:
+  goatgan-data:

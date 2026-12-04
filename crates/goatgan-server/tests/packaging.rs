@@ -113,3 +113,28 @@ fn msi_service_matches_service_install() {
         assert!(wxs.contains(e.as_str()), "wix/main.wxs lacks {e}");
     }
 }
+
+/// The container image runs the Linux package's default configuration: its
+/// volume is that configuration's data folder, its port that listen port, and
+/// it marks itself as a container install with a health check.
+#[test]
+fn container_image_matches_the_linux_config() {
+    let dockerfile =
+        std::fs::read_to_string(repo_root().join("packaging/docker/Dockerfile")).unwrap();
+    let cfg: Config = serde_yaml::from_str(&linux_config()).unwrap();
+    let data = cfg.data.dir.to_str().unwrap();
+    let port = host::listen_port(&cfg.server.listen).unwrap();
+    for line in [
+        format!("VOLUME {data}"),
+        format!("COPY --from=dirs --chown=65532:65532 {data} {data}"),
+        format!("EXPOSE {port}"),
+        "COPY --chmod=644 goatgan.yaml /etc/goatgan/goatgan.yaml".to_string(),
+        "ENV GOATGAN_INSTALL=container \\".to_string(),
+        "    CMD [\"/usr/bin/goatgan\", \"healthcheck\"]".to_string(),
+    ] {
+        assert!(
+            dockerfile.lines().any(|l| l == line),
+            "packaging/docker/Dockerfile has no line {line:?}"
+        );
+    }
+}

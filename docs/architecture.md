@@ -38,7 +38,7 @@ Goatgan Repo는 Rust로 만든 아티팩트 저장소예요. hosted·proxy·grou
 | 네트워크 모드 | **online / offline / auto** | 오프라인일 때 캐시만 제공, stale 허용 |
 | 오프라인 반입 | **콘솔 업로드, zip/tar.gz, 서버 폴더** | 작업으로 실행하고 진행률을 콘솔에 표시 |
 | 인증 | **역할 + 스코프 토큰** | 토큰 권한 = min(소유자, 스코프), 실패 로그인 스로틀링 (3.7) |
-| API 문서 | **utoipa**, `GET /api/openapi.json` | |
+| API 문서 | **utoipa**, `GET /api/openapi.json` | 보기 화면 `/api/docs`(Scalar, 기본 꺼짐) |
 | 포맷 | **Maven(`maven2`), npm, NuGet, Raw, Cargo, Docker/OCI** | 6개 포맷 모두 hosted·proxy·group |
 
 ## 2. 크레이트 구조
@@ -1136,6 +1136,7 @@ goatgan service start | stop | restart | status
 goatgan service run --config PATH            OS가 호출하는 진입점 (사람이 직접 쓰지 않음)
 goatgan setup [--username NAME] [--password-stdin] [--listen ADDR] [--base-url URL]   첫 관리자 (4.5)
 goatgan reset-password NAME [--password-stdin]                                       잊은 비밀번호 (4.5)
+goatgan healthcheck [--url URL]              /health가 200이면 0, 아니면 1로 끝나요 (컨테이너 HEALTHCHECK, 8.6)
 ```
 
 * `install`과 `uninstall`은 root 또는 관리자 권한이 필요해요. 권한이 없으면 스스로 권한을 올리지 않고,
@@ -1312,6 +1313,7 @@ WantedBy=multi-user.target
 | Windows | `.msi` | `cargo-wix` (WiX v3) | Program Files 설치, 서비스 등록·시작, 제거 시 서비스와 방화벽 규칙 해제(설정·데이터는 유지) |
 | 공통 | `tar.gz` / `zip` | CI | 바이너리와 예시 설정. Linux·Windows는 `goatgan service install`로 직접 등록 |
 | macOS | `tar.gz` | CI | Apple silicon·Intel 유니버설 바이너리. 서비스 등록 없이 터미널에서 직접 실행해요. 서명하지 않아요 |
+| 컨테이너 | 이미지 | CI(docker) | Linux x86_64 바이너리와 Linux 기본 설정. `ghcr.io`와 릴리스의 `-image.tar.gz`(8.6) |
 
 설정은 `crates/goatgan-server/Cargo.toml`의 `[package.metadata.deb]`, `[package.metadata.generate-rpm]`과
 `crates/goatgan-server/wix/main.wxs`에 있고, 패키지에 들어가는 파일은 `packaging/` 아래에 있어요.
@@ -1448,6 +1450,27 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
   ACL, 이벤트 원본, 이벤트 ID 1) → `goatgan.yaml`의 `listen`을 고침 → 버전을 올린 msi 설치(major upgrade, 제품 항목 1개,
   `goatgan.yaml` 유지, 고친 설정으로 응답) → 제거(서비스·exe·PATH·이벤트 원본·제품 항목 삭제, `goatgan.yaml`·`data\goatgan.db`·
   `logs\` 유지).
+
+### 8.6 컨테이너 이미지
+
+릴리스에서 만든 Linux 바이너리를 다시 빌드하지 않고 그대로 담아요. 그래서 tar.gz·deb·rpm과 같은 바이너리예요.
+`packaging/docker/Dockerfile`이 정의하고, 예시는 `examples/compose/compose.yaml`이에요.
+
+* 바탕은 `gcr.io/distroless/cc-debian12:nonroot`(glibc 2.36, CA 인증서 있음, 셸 없음)예요. 사용자는 65532예요.
+* 설정은 deb·rpm과 같은 `packaging/linux/goatgan.yaml`을 `/etc/goatgan/goatgan.yaml`로 넣어요. 데이터는 `VOLUME /var/lib/goatgan`,
+  포트는 8081이에요. 바꾸려면 설정 파일을 마운트하거나 `GOATGAN_*` 환경 변수(`GOATGAN_LISTEN`, `GOATGAN_NETWORK_MODE`,
+  `GOATGAN_STORAGE_TYPE` 등)를 써요. `tests/packaging.rs`가 Dockerfile의 볼륨·포트가 이 설정과 맞는지 확인해요.
+* 로그는 stderr로 나가서 `docker logs`로 봐요. `docker stop`의 SIGTERM으로 정상 종료(8.2)해요. 기다리는 시간은 `server.shutdownTimeout`보다 길게 둬요.
+* `HEALTHCHECK`는 `goatgan healthcheck`예요. 셸과 curl이 없는 이미지라 바이너리가 직접 `http://127.0.0.1:<server.listen 포트>/health`를 불러요.
+  첫 관리자를 만들기 전에도 `/health`는 응답해요.
+* 첫 관리자: `docker compose exec goatgan goatgan setup`, 또는 로그에 나오는 설정 코드로 콘솔 첫 화면(4.5)에서 만들어요.
+* 이미지는 `GOATGAN_INSTALL=container`를 넣어요. 이 값이 있으면 설치 방식이 `container`(14.3)이고, `service install`은 거절하고,
+  `goatgan update`와 원격 업데이트는 `wrong_install`로 거절해요. 업데이트는 새 버전 태그의 이미지로 컨테이너를 다시 만드는 거예요.
+* release.yml의 Linux 작업이 이미지를 만들어 띄운 뒤 `HEALTHCHECK`가 `healthy`가 되는지 확인하고, `docker save` 결과를
+  `goatgan-<버전>-linux-x86_64-image.tar.gz`로 릴리스에 올려요(`SHA256SUMS` 서명에 들어가요). 릴리스가 게시되면 `ghcr.io/konnacoffe/goatgan:<버전>`으로
+  올리고, 태그 push일 때만 `latest`도 옮겨요.
+* 망분리망에서는 이미지 tar를 `docker load`로 넣거나, Goatgan의 docker hosted 저장소(3.6)에 올려 두고 받아요.
+* arm64 이미지는 없어요. Linux 릴리스 바이너리가 x86_64뿐이에요.
 
 ## 9. 망분리 이송 번들
 
@@ -1921,8 +1944,7 @@ CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 * 콘솔에 관한 제안은 [control-ui.md](control-ui.md) 7장에 있어요.
 * seed 명령(12.4)과 설정 파일의 `repositories`가 겹치는 범위. seed가 사용자·권한까지 다루는 쪽으로 나누려고 해요.
 * 저장소별 storage를 둘 때 중복 제거와 GC를 storage별로 나누는 방법.
-* PostgreSQL을 둘 때 `src/db.rs`의 쿼리를 두 방언으로 나누는 방법.
-* API 보기 화면: [control-ui.md](control-ui.md) 5.1에서 보기 화면을 넣지 않기로 했어요. 넣게 되면 기본은 꺼짐으로 두고 그 결정을 고쳐 적어요.
+* 외부 DB를 둘 때 경로 길이 한도와 SQL Server 드라이버를 기본 빌드에 넣을지([next-features.md](next-features.md) 5.11).
 
 ### 12.4 앞으로 할 일
 
@@ -1932,12 +1954,9 @@ CI에 들어 있지 않아서 손으로 돌리는 것이에요.
 | OTLP | 추적·지표를 OpenTelemetry로 내보내기(`telemetry.otlp`), 기본은 꺼짐 | Prometheus `GET /metrics`는 그대로예요 |
 | seed 명령 | `goatgan seed --file seed.yaml`로 저장소·사용자·권한·토큰을 한 번에 만들어요. 이미 있으면 건너뛰어요 | 설정 파일의 `repositories`와 겹쳐요(12.3) |
 | 저장소별 storage | storage를 여러 개 두고 저장소마다 고르기(로컬 여러 경로, S3 여러 버킷). 저장소는 만들 때 정한 storage에 묶여요 | 지금은 서버에 `BlobStore` 하나예요. 중복 제거와 GC가 storage별로 나뉘어요 |
-| Docker 이미지 | 공식 이미지와 compose 예시 | 바이너리·deb·rpm·msi가 기본인 것은 그대로예요 |
-| PostgreSQL | `database.url`이 `postgres://`면 Postgres, 아니면 SQLite | SQLite가 기본이에요. `src/db.rs`의 쿼리를 두 방언으로 나눠야 해요 |
-| API 보기 화면 | Scalar로 `GET /api/openapi.json`을 보여 주는 `/api/docs`. 설정으로 켜요 | 12.3 |
+| 외부 DB | `database.url`로 PostgreSQL, SQL Server, MySQL, MariaDB. 없으면 SQLite | SQLite가 기본이에요. SQL Server는 sqlx가 지원하지 않아 드라이버가 따로예요 |
 
-순서: 서로 독립이라 작은 것부터 따로 넣을 수 있어요. PostgreSQL과 저장소별 storage는 DB·블롭 경계를 바꾸는 큰 일이라,
-실제 요구가 있을 때 따로 설계 문서를 쓰고 시작해요.
+순서: 서로 독립이라 작은 것부터 따로 넣을 수 있어요. 항목별 설계는 [next-features.md](next-features.md)에 있어요.
 
 ## 13. MCP와 에이전트
 
@@ -2098,7 +2117,7 @@ mcp:
 
 ### 14.3 설치 방식별 교체
 
-설치 방식은 바이너리 위치와 서비스 등록으로 알아내요. Linux에서 패키지 unit(`/usr/lib/systemd/system/goatgan.service`)이 있으면
+설치 방식은 바이너리 위치와 서비스 등록으로 알아내요. 환경 변수 `GOATGAN_INSTALL=container`가 있으면 컨테이너(8.6)예요. Linux에서 패키지 unit(`/usr/lib/systemd/system/goatgan.service`)이 있으면
 deb(`/var/lib/dpkg/info/goatgan.list`가 있을 때)나 rpm, Windows에서 `Program Files\Goatgan Repo\bin` 아래면 msi, 그 밖은 압축 파일 설치예요.
 
 | 설치 방식 | 교체 |
@@ -2108,6 +2127,7 @@ deb(`/var/lib/dpkg/info/goatgan.list`가 있을 때)나 rpm, Windows에서 `Prog
 | rpm | `rpm -U <파일>` |
 | msi | `msiexec /i <파일> /qn /l*v <data.dir>\update\msiexec.log` |
 | macOS | 압축 파일 설치와 같아요. 서비스가 없어서 다시 시작은 사람이 해요. 원격 업데이트(14.5)는 쓸 수 없어요 |
+| 컨테이너 | 바꾸지 않아요. 업데이트 패키지에 컨테이너용 파일이 없어서 `wrong_install`이에요. 새 이미지로 컨테이너를 다시 만들어요 |
 
 공통 절차(`src/host/update.rs`의 `apply`):
 

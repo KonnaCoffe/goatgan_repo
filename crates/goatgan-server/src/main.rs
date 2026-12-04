@@ -53,6 +53,13 @@ enum Command {
         #[arg(long)]
         password_stdin: bool,
     },
+    /// Exit 0 when the server on this machine answers /health, 1 otherwise
+    /// (the container image's HEALTHCHECK).
+    Healthcheck {
+        /// Default: http://127.0.0.1:<port of server.listen>/health.
+        #[arg(long)]
+        url: Option<String>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -194,6 +201,9 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             let cfg = load(cli.config)?;
             runtime()?.block_on(run_foreground(cfg))
         }
+        Command::Service(ServiceCommand::Install { .. }) if host::in_container() => {
+            anyhow::bail!("a container runs goatgan itself; there is no OS service to install")
+        }
         Command::Service(cmd) => service(cmd, cli.config),
         Command::Bundle(cmd) => {
             let _log = host::init_logging(None)?;
@@ -219,6 +229,10 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
         } => {
             let cfg = load(cli.config)?;
             runtime()?.block_on(reset_password(cfg, username, password_stdin))
+        }
+        Command::Healthcheck { url } => {
+            let cfg = load(cli.config)?;
+            runtime()?.block_on(host::healthcheck(&cfg, url))
         }
     }
 }

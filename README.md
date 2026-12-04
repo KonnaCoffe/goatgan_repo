@@ -50,7 +50,7 @@ air gap as bundles, and keep building from what you have.
 | **Auth** | Basic (password or token) and Bearer tokens, roles and scoped tokens, `npm login`, `docker login` |
 | **Storage** | SQLite + sha256-addressed blobs with deduplication, local disk or S3-compatible, optional fsync |
 | **Browse** | Read-only `/browse/` pages for projects, versions and files, version badges, Markdown repository pages |
-| **Operations** | Admin console with live requests, audit log, cleanup policies, blob GC, Prometheus `/metrics`, OpenAPI |
+| **Operations** | Admin console with live requests, audit log, cleanup policies, blob GC, Prometheus `/metrics`, OpenAPI with an optional reference page (`api.docs`) |
 | **Agents** | MCP endpoint `/mcp` on the same port: read tools, bulk import, prefetch and confirmed bulk delete, all under token scopes |
 | **Updates** | `goatgan update` from signed releases, or signed update packages uploaded in the admin console on air-gapped servers |
 | **Languages** | Korean and English UI, with add-on language packs |
@@ -89,11 +89,24 @@ Each [release](https://github.com/KonnaCoffe/goatgan_repo/releases) has these fi
 | `goatgan-<version>-windows-x86_64.msi` | Windows x64, installed as a Windows service |
 | `goatgan-<version>-linux-x86_64.tar.gz`, `goatgan-<version>-windows-x86_64.zip` | The same binaries without an installer |
 | `goatgan-<version>-macos-universal.tar.gz` | macOS on Apple silicon and Intel |
+| `goatgan-<version>-linux-x86_64-image.tar.gz` | The container image for `docker load` on networks without a registry |
 
 An archive holds the binary, `README.md`, `LICENSE` and a sample `goatgan.yaml`. Unpack it and run
 `./goatgan --config goatgan.yaml`. The macOS binary is not signed, so remove the download quarantine first with
 `xattr -d com.apple.quarantine goatgan`. `goatgan service install` supports Linux (systemd) and Windows only, so on
 macOS the server runs in the foreground.
+
+## Run in a container
+
+```bash
+docker run -d --name goatgan -p 8081:8081 -v goatgan-data:/var/lib/goatgan ghcr.io/konnacoffe/goatgan:latest
+docker exec -it goatgan goatgan setup     # create the administrator
+```
+
+The image holds the Linux binary and the Linux package's default config. Change settings by mounting your own
+`goatgan.yaml` over `/etc/goatgan/goatgan.yaml` or with `GOATGAN_*` variables. A container is updated by running a
+newer image tag; `goatgan update` and console updates refuse to replace it. On an air-gapped network, `docker load`
+the release's `-image.tar.gz`. [examples/compose/compose.yaml](examples/compose/compose.yaml) is a Compose example.
 
 ## Install as a service
 

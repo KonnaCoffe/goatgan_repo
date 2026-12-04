@@ -16,11 +16,34 @@ use tower::ServiceExt;
 const ADMIN_PASSWORD: &str = "Admin-password-1";
 
 /// Routes under `/api/` that are deliberately not in the document.
-const UNDOCUMENTED: &[(&str, &str, &str)] = &[(
-    "GET",
-    "/api/console/ws",
-    "WebSocket upgrade; the protocol is docs/control-ui.md chapter 4",
-)];
+const UNDOCUMENTED: &[(&str, &str, &str)] = &[
+    (
+        "GET",
+        "/api/console/ws",
+        "WebSocket upgrade; the protocol is docs/control-ui.md chapter 4",
+    ),
+    (
+        "GET",
+        "/api/docs",
+        "The page that shows this document (api.docs)",
+    ),
+    (
+        "GET",
+        "/api/docs/",
+        "The page that shows this document (api.docs)",
+    ),
+    ("GET", "/api/docs/init.js", "The page's script (api.docs)"),
+    (
+        "GET",
+        "/api/docs/LICENSE-scalar.txt",
+        "The page's script license (api.docs)",
+    ),
+    (
+        "GET",
+        "/api/docs/THIRD_PARTY_NOTICES-scalar.txt",
+        "The page's script license notices (api.docs)",
+    ),
+];
 
 const METHODS: &[&str] = &["get", "post", "put", "delete", "patch", "head"];
 
