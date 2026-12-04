@@ -360,6 +360,14 @@ pub async fn report_outcome(svc: &Service) {
         return;
     };
     let d = Dirs::new(&data);
+    record_result(svc, &d).await;
+    let _ = std::fs::remove_dir_all(d.incoming());
+}
+
+/// Audits the helper's outcome and moves it to `last-result.json`. The
+/// helper writes it after the new server answered, so the running server
+/// also looks for it in [`run_background`].
+async fn record_result(svc: &Service, d: &Dirs) {
     if let Some(o) = remote::read_json::<Outcome>(&d.result()) {
         let action = match (o.ok, o.rolled_back) {
             (true, _) => "update.applied",
@@ -379,7 +387,6 @@ pub async fn report_outcome(svc: &Service) {
         .await;
         let _ = std::fs::rename(d.result(), d.last_result());
     }
-    let _ = std::fs::remove_dir_all(d.incoming());
 }
 
 /// Background work while the server runs: starts a scheduled apply when it is
@@ -393,6 +400,7 @@ pub async fn run_background(svc: Arc<Service>, stop: tokio_util::sync::Cancellat
     let mut last_check = 0i64;
     loop {
         let now = crate::db::now_unix();
+        record_result(&svc, &d).await;
         if let Some(req) = remote::read_json::<Request>(&d.schedule()) {
             if req.not_before.is_none_or(|t| t <= now) && !d.request().exists() {
                 if let Err(e) = start(&svc, &data, config_path.as_deref(), &req).await {
