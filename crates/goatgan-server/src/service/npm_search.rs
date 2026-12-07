@@ -5,7 +5,7 @@ use goatgan_formats::npm::search::{self, Query};
 use serde_json::Value;
 use tokio::io::AsyncReadExt;
 
-use super::{upstream_url, Repo, Service};
+use super::{upstream, upstream_url, Repo, Service};
 
 /// Stored package documents end in this (`formats/npm.yaml`).
 const PACKUMENT_SUFFIX: &str = "/packument.json";
@@ -76,7 +76,8 @@ impl Service {
             "upstream search returned {}",
             resp.status()
         );
-        let body: Value = serde_json::from_slice(&resp.bytes().await?)?;
+        let body: Value =
+            serde_json::from_slice(&upstream::read_limited(resp, upstream::MAX_DOCUMENT).await?)?;
         let objects: Vec<Value> = body
             .get("objects")
             .and_then(Value::as_array)

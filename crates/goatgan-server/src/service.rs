@@ -29,6 +29,7 @@ mod members;
 mod npm_search;
 mod projects;
 mod stores;
+pub(crate) mod upstream;
 mod verify;
 pub use bundle::Site;
 pub use cleanup::{check_policy as cleanup_check, CleanupPlan, CleanupReport};
@@ -43,8 +44,10 @@ mod oci;
 pub enum Error {
     #[error("not found")]
     NotFound,
-    #[error("upstream unavailable: {0}")]
-    Upstream(String),
+    /// The upstream failed. What went wrong is logged, not told to the client:
+    /// it names the upstream address.
+    #[error("upstream unavailable")]
+    Upstream,
     #[error("repository does not allow updating this asset")]
     RedeployDenied,
     #[error("bad request: {0}")]
@@ -266,6 +269,8 @@ pub fn valid_path(p: &str) -> bool {
     !p.is_empty()
         && p.chars().count() <= MAX_PATH_CHARS
         && !p.contains(['\\', '\0'])
+        // MySQL, MariaDB and SQL Server compare `a ` and `a` as equal.
+        && !p.ends_with(' ')
         && p.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
 }
 
@@ -544,7 +549,10 @@ impl Service {
                     tracing::warn!(repo = %r.name, path = p, err = %e, "serving stale cache after upstream error");
                     Ok(self.open_asset(&a).await?.with(Outcome::Stale))
                 }
-                _ => Err(Error::Upstream(e.to_string())),
+                _ => {
+                    tracing::warn!(repo = %r.name, path = p, err = %format_args!("{e:#}"), "upstream fetch failed");
+                    Err(Error::Upstream)
+                }
             },
         }
     }
@@ -688,12 +696,16 @@ impl Service {
         let merger = r.rules.matches(p).and_then(|pol| pol.merge);
         let mut first_err = None;
         let mut hits: Vec<(String, Served)> = Vec::new();
-        for member in self.active_members(r) {
+        for member in self.members(r) {
             let name = member.name.clone();
             let holds = match &package {
                 Some(k) if !private => self.holds(member.clone(), k, visited.to_vec()).await?,
                 _ => false,
             };
+            if !member.active {
+                private |= holds;
+                continue;
+            }
             let found = self
                 .get_in(member, p.to_string(), visited.to_vec(), private)
                 .await;
@@ -731,8 +743,9 @@ impl Service {
         Ok(served)
     }
 
-    /// Whether `r`, or a member of the group `r`, hosts the package `key`.
-    fn holds<'a>(
+    /// Whether `r`, or a member of the group `r`, hosts the package `key`,
+    /// enabled or not.
+    pub(crate) fn holds<'a>(
         &'a self,
         r: Arc<Repo>,
         key: &'a str,
@@ -747,7 +760,7 @@ impl Service {
                         return Ok(false);
                     }
                     visited.push(r.name.clone());
-                    for m in self.active_members(&r) {
+                    for m in self.members(&r) {
                         if self.holds(m, key, visited.clone()).await? {
                             return Ok(true);
                         }
@@ -1284,7 +1297,7 @@ mod tests {
     #[test]
     fn paths() {
         assert!(valid_path("a/b/c.jar"));
-        for bad in ["", "/a", "a/", "a//b", "a/../b", "./a", "a\\b"] {
+        for bad in ["", "/a", "a/", "a//b", "a/../b", "./a", "a\\b", "a/b.jar "] {
             assert!(!valid_path(bad), "{bad:?}");
         }
     }

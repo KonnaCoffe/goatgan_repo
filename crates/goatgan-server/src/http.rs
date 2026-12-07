@@ -268,10 +268,7 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         match self {
             Error::NotFound => text(StatusCode::NOT_FOUND, "not found"),
-            Error::Upstream(e) => text(
-                StatusCode::BAD_GATEWAY,
-                format!("upstream unavailable: {e}"),
-            ),
+            Error::Upstream => text(StatusCode::BAD_GATEWAY, self.to_string()),
             Error::RedeployDenied => text(StatusCode::CONFLICT, self.to_string()),
             Error::BadRequest(m) => text(StatusCode::BAD_REQUEST, m),
             Error::ReadOnly => text(StatusCode::METHOD_NOT_ALLOWED, self.to_string()),

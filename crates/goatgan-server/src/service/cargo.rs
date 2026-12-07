@@ -473,24 +473,29 @@ impl Service {
             .proxy
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("repository {} has no proxy settings", r.name))?;
-        let send = |url: reqwest::Url| {
+        // (where the answer came from, its body)
+        let send = |url: reqwest::Url, creds: bool| {
             let mut req = self
                 .http
                 .get(url)
                 .header("User-Agent", concat!("goatgan/", env!("CARGO_PKG_VERSION")))
                 .header("Accept", "application/json");
-            if !up.token.is_empty() {
+            if creds && !up.token.is_empty() {
                 req = req.header("Authorization", &up.token);
-            } else if !up.username.is_empty() {
+            } else if creds && !up.username.is_empty() {
                 req = req.basic_auth(&up.username, Some(&up.password));
             }
             async move {
                 let resp = req.send().await?.error_for_status()?;
-                anyhow::Ok(resp.bytes().await?)
+                let from = resp.url().clone();
+                let body =
+                    super::upstream::read_limited(resp, super::upstream::MAX_DOCUMENT).await?;
+                anyhow::Ok((from, body))
             }
         };
-        let cfg: Config =
-            serde_json::from_slice(&send(super::upstream_url(&up.url, "config.json")?).await?)?;
+        let asked = super::upstream_url(&up.url, "config.json")?;
+        let (from, body) = send(asked.clone(), true).await?;
+        let cfg: Config = serde_json::from_slice(&body)?;
         let api = cfg
             .api
             .ok_or_else(|| anyhow::anyhow!("the upstream registry has no web API"))?;
@@ -498,7 +503,9 @@ impl Service {
         url.query_pairs_mut()
             .append_pair("q", q)
             .append_pair("per_page", &limit.to_string());
-        let res: Results = serde_json::from_slice(&send(url).await?)?;
+        // The `api` named by a host the upstream redirected to does not get the password.
+        let (_, body) = send(url, from.origin() == asked.origin()).await?;
+        let res: Results = serde_json::from_slice(&body)?;
         let hits = res
             .crates
             .into_iter()

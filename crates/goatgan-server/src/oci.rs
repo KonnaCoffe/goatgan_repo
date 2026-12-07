@@ -126,11 +126,7 @@ fn internal(e: impl std::fmt::Display) -> Response {
 fn service_error(e: Error, missing: &str, bad: &str) -> Response {
     match e {
         Error::NotFound => error(StatusCode::NOT_FOUND, missing, "not found"),
-        Error::Upstream(m) => error(
-            StatusCode::BAD_GATEWAY,
-            "UNKNOWN",
-            format!("upstream unavailable: {m}"),
-        ),
+        Error::Upstream => error(StatusCode::BAD_GATEWAY, "UNKNOWN", e.to_string()),
         Error::RedeployDenied => error(StatusCode::CONFLICT, "DENIED", e.to_string()),
         Error::BadRequest(m) => error(StatusCode::BAD_REQUEST, bad, m),
         Error::ReadOnly => read_only(),
