@@ -347,7 +347,7 @@ async fn create(State(st): State<AppState>, req: Request) -> Response {
     if !local {
         // Wrong codes count like wrong passwords, against the client address.
         let who = crate::client_addr::current();
-        let attempt = match st.svc.logins.begin(&who, "setup") {
+        let attempt = match st.svc.logins.begin(&who, "setup").await {
             Ok(a) => a,
             Err(wait) => return super::too_many(wait, "too many wrong setup codes"),
         };

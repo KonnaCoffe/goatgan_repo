@@ -136,7 +136,7 @@ async fn login(State(st): State<AppState>, req: Request) -> Response {
     let Ok(b) = serde_json::from_slice::<LoginBody>(&bytes) else {
         return error(StatusCode::BAD_REQUEST, "bad_request", "invalid JSON body");
     };
-    let attempt = match st.svc.logins.begin(&from, &b.username) {
+    let attempt = match st.svc.logins.begin(&from, &b.username).await {
         Ok(a) => a,
         Err(wait) => return throttled(wait),
     };

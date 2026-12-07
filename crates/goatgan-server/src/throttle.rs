@@ -3,14 +3,18 @@
 //! authentication on every other route share one [`Limiter`], so a client
 //! cannot dodge the delay by switching between them.
 //!
-//! An attempt counts as a failure from the moment it is let through, before
-//! the password is checked, so guesses sent at once see each other. A client
-//! is its address, or its /64 for IPv6. A user name is counted the way the
-//! databases compare it: trailing spaces do not make another name.
+//! Checks still running count as failures that may yet happen: a check that
+//! could pass the limit if the ones before it fail waits for them, so guesses
+//! sent at once see each other while correct passwords sent at once only
+//! queue. A client is its address, or its /64 for IPv6. A user name is
+//! counted the way the databases compare it: trailing spaces do not make
+//! another name.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use tokio::sync::Notify;
 
 use crate::client_addr::network;
 
@@ -32,6 +36,8 @@ struct Attempts {
     /// Last failure; for per-client entries, the start of the window.
     last: Instant,
     blocked_until: Option<Instant>,
+    /// Checks let through and not finished.
+    pending: u32,
 }
 
 impl Attempts {
@@ -40,11 +46,27 @@ impl Attempts {
             fails: 0,
             last: now,
             blocked_until: None,
+            pending: 0,
         }
     }
 
     fn wait(&self, now: Instant) -> Option<Duration> {
         self.blocked_until.filter(|&b| b > now).map(|b| b - now)
+    }
+
+    /// Whether one more check may start: none is running, or all running
+    /// ones and this one failing would stay within `max` failures.
+    fn room(&self, now: Instant, forget: Duration, max: u32) -> bool {
+        let fails = if now.duration_since(self.last) > forget {
+            0
+        } else {
+            self.fails
+        };
+        self.pending == 0 || fails + self.pending <= max
+    }
+
+    fn idle(&self) -> bool {
+        self.pending == 0 && self.fails == 0 && self.blocked_until.is_none()
     }
 }
 
@@ -55,6 +77,8 @@ impl Attempts {
 #[derive(Default)]
 pub struct Limiter {
     inner: Mutex<LimiterState>,
+    /// Woken whenever a check finishes.
+    done: Notify,
 }
 
 /// (client network, user name) as counted.
@@ -66,50 +90,100 @@ struct LimiterState {
     per_ip: HashMap<String, Attempts>,
 }
 
-/// A password check that was let through. It already counts as a failure;
-/// [`succeeded`](Self::succeeded) takes that back.
+/// A password check that was let through. Unless it [`succeeded`](Self::succeeded),
+/// it counts as a failure when dropped.
 #[must_use = "an attempt counts as a failure unless it succeeded"]
 pub struct Attempt<'a> {
     limiter: &'a Limiter,
     key: Key,
+    at: Instant,
+    ok: bool,
 }
 
 impl Attempt<'_> {
-    pub fn succeeded(self) {
-        let mut s = self.limiter.inner.lock().unwrap();
-        s.per_user.remove(&self.key);
-        if let Some(ip) = s.per_ip.get_mut(&self.key.0) {
-            ip.fails = ip.fails.saturating_sub(1);
-            if ip.fails <= IP_MAX_FAILURES {
-                ip.blocked_until = None;
-            }
-        }
+    pub fn succeeded(mut self) {
+        self.ok = true;
     }
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        self.limiter
+            .inner
+            .lock()
+            .unwrap()
+            .end(self.at, &self.key, self.ok);
+        self.limiter.done.notify_waiters();
+    }
+}
+
+enum Turn<'a> {
+    Go(Attempt<'a>),
+    Wait(Duration),
+    Queue,
 }
 
 impl Limiter {
     /// Lets one password check through, or says how long the client waits.
-    pub fn begin(&self, client: &str, user: &str) -> Result<Attempt<'_>, Duration> {
-        self.begin_at(Instant::now(), client, user)
+    /// A check that could take the client over the limit waits for the
+    /// checks already running.
+    pub async fn begin(&self, client: &str, user: &str) -> Result<Attempt<'_>, Duration> {
+        let key = key(client, user);
+        loop {
+            let notified = self.done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            match self.turn(Instant::now(), &key) {
+                Turn::Go(a) => return Ok(a),
+                Turn::Wait(d) => return Err(d),
+                Turn::Queue => notified.await,
+            }
+        }
     }
 
-    fn begin_at(&self, now: Instant, client: &str, user: &str) -> Result<Attempt<'_>, Duration> {
-        let key = key(client, user);
+    fn turn(&self, now: Instant, key: &Key) -> Turn<'_> {
         let mut s = self.inner.lock().unwrap();
-        if let Some(wait) = s.wait(now, &key) {
-            return Err(wait);
+        if let Some(wait) = s.wait(now, key) {
+            return Turn::Wait(wait);
         }
-        s.fail(now, &key);
-        Ok(Attempt { limiter: self, key })
+        let user_room = s
+            .per_user
+            .get(key)
+            .is_none_or(|a| a.room(now, FORGET_AFTER, FREE_ATTEMPTS));
+        let ip_room = s
+            .per_ip
+            .get(&key.0)
+            .is_none_or(|a| a.room(now, IP_WINDOW, IP_MAX_FAILURES));
+        if !(user_room && ip_room) {
+            return Turn::Queue;
+        }
+        s.per_user
+            .entry(key.clone())
+            .or_insert_with(|| Attempts::new(now))
+            .pending += 1;
+        s.per_ip
+            .entry(key.0.clone())
+            .or_insert_with(|| Attempts::new(now))
+            .pending += 1;
+        Turn::Go(Attempt {
+            limiter: self,
+            key: key.clone(),
+            at: now,
+            ok: false,
+        })
     }
 
     /// Drops the client's failures for `user`, as a successful login does.
     pub fn forget(&self, client: &str, user: &str) {
-        self.inner
-            .lock()
-            .unwrap()
-            .per_user
-            .remove(&key(client, user));
+        let key = key(client, user);
+        let mut s = self.inner.lock().unwrap();
+        if let Some(u) = s.per_user.get_mut(&key) {
+            u.fails = 0;
+            u.blocked_until = None;
+            if u.idle() {
+                s.per_user.remove(&key);
+            }
+        }
     }
 }
 
@@ -129,6 +203,29 @@ impl LimiterState {
         u.max(ip)
     }
 
+    fn end(&mut self, now: Instant, key: &Key, ok: bool) {
+        if let Some(u) = self.per_user.get_mut(key) {
+            u.pending = u.pending.saturating_sub(1);
+        }
+        if let Some(ip) = self.per_ip.get_mut(&key.0) {
+            ip.pending = ip.pending.saturating_sub(1);
+        }
+        if ok {
+            if let Some(u) = self.per_user.get_mut(key) {
+                u.fails = 0;
+                u.blocked_until = None;
+            }
+        } else {
+            self.fail(now, key);
+        }
+        if self.per_user.get(key).is_some_and(Attempts::idle) {
+            self.per_user.remove(key);
+        }
+        if self.per_ip.get(&key.0).is_some_and(Attempts::idle) {
+            self.per_ip.remove(&key.0);
+        }
+    }
+
     fn fail(&mut self, now: Instant, key: &Key) {
         if self.per_user.len() > MAX_TRACKED || self.per_ip.len() > MAX_TRACKED {
             self.prune(now);
@@ -138,7 +235,7 @@ impl LimiterState {
             .entry(key.clone())
             .or_insert_with(|| Attempts::new(now));
         if now.duration_since(u.last) > FORGET_AFTER {
-            *u = Attempts::new(now);
+            *u = Attempts { pending: u.pending, ..Attempts::new(now) };
         }
         u.fails += 1;
         u.last = now;
@@ -152,7 +249,7 @@ impl LimiterState {
             .entry(key.0.clone())
             .or_insert_with(|| Attempts::new(now));
         if ip.fails > 0 && now.duration_since(ip.last) > IP_WINDOW {
-            *ip = Attempts::new(now);
+            *ip = Attempts { pending: ip.pending, ..Attempts::new(now) };
         }
         if ip.fails == 0 {
             ip.last = now; // start of the window
@@ -164,10 +261,12 @@ impl LimiterState {
     }
 
     fn prune(&mut self, now: Instant) {
-        self.per_user
-            .retain(|_, a| now.duration_since(a.last) <= FORGET_AFTER || a.wait(now).is_some());
-        self.per_ip
-            .retain(|_, a| now.duration_since(a.last) <= IP_WINDOW || a.wait(now).is_some());
+        self.per_user.retain(|_, a| {
+            a.pending > 0 || now.duration_since(a.last) <= FORGET_AFTER || a.wait(now).is_some()
+        });
+        self.per_ip.retain(|_, a| {
+            a.pending > 0 || now.duration_since(a.last) <= IP_WINDOW || a.wait(now).is_some()
+        });
     }
 }
 
@@ -175,8 +274,16 @@ impl LimiterState {
 mod tests {
     use super::*;
 
+    fn go<'a>(l: &'a Limiter, now: Instant, client: &str, user: &str) -> Attempt<'a> {
+        match l.turn(now, &key(client, user)) {
+            Turn::Go(a) => a,
+            Turn::Wait(d) => panic!("waits {d:?}"),
+            Turn::Queue => panic!("queued"),
+        }
+    }
+
     fn fail(l: &Limiter, now: Instant, client: &str, user: &str) {
-        drop(l.begin_at(now, client, user).unwrap());
+        drop(go(l, now, client, user));
     }
 
     fn wait(l: &Limiter, now: Instant, client: &str, user: &str) -> Option<Duration> {
@@ -192,10 +299,10 @@ mod tests {
         }
         assert_eq!(wait(&l, t0, "10.0.0.1", "admin"), None);
         fail(&l, t0, "10.0.0.1", "admin");
-        assert_eq!(
-            l.begin_at(t0, "10.0.0.1", "admin").err(),
-            Some(Duration::from_secs(1))
-        );
+        assert!(matches!(
+            l.turn(t0, &key("10.0.0.1", "admin")),
+            Turn::Wait(d) if d == Duration::from_secs(1)
+        ));
         let t1 = t0 + Duration::from_secs(1);
         fail(&l, t1, "10.0.0.1", "admin");
         assert_eq!(
@@ -207,7 +314,7 @@ mod tests {
         assert_eq!(wait(&l, t1, "10.0.0.2", "admin"), None);
         // The delay runs out, and a success forgets the failures.
         let t3 = t1 + Duration::from_secs(2);
-        l.begin_at(t3, "10.0.0.1", "admin").unwrap().succeeded();
+        go(&l, t3, "10.0.0.1", "admin").succeeded();
         fail(&l, t3, "10.0.0.1", "admin");
         assert_eq!(wait(&l, t3, "10.0.0.1", "admin"), None);
     }
@@ -243,13 +350,14 @@ mod tests {
         let l = Limiter::default();
         let t0 = Instant::now();
         let held: Vec<_> = (0..=FREE_ATTEMPTS)
-            .map(|_| l.begin_at(t0, "c", "admin").unwrap())
+            .map(|_| go(&l, t0, "c", "admin"))
             .collect();
-        assert_eq!(
-            l.begin_at(t0, "c", "admin").err(),
-            Some(Duration::from_secs(1))
-        );
+        assert!(matches!(l.turn(t0, &key("c", "admin")), Turn::Queue));
         drop(held);
+        assert!(matches!(
+            l.turn(t0, &key("c", "admin")),
+            Turn::Wait(d) if d == Duration::from_secs(1)
+        ));
     }
 
     #[test]
@@ -260,7 +368,7 @@ mod tests {
             fail(&l, t0, "c", &format!("user{i}"));
         }
         for _ in 0..10 {
-            l.begin_at(t0, "c", "ci").unwrap().succeeded();
+            go(&l, t0, "c", "ci").succeeded();
         }
         assert_eq!(wait(&l, t0, "c", "ci"), None);
     }

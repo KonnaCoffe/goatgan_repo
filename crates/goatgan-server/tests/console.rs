@@ -2192,6 +2192,18 @@ async fn guesses_sent_at_once_are_throttled_together() {
 }
 
 #[tokio::test]
+async fn right_passwords_sent_at_once_are_all_let_in() {
+    let s = start().await;
+    let burst: Vec<_> = (0..30).map(|_| login(&s, "admin", &s.password)).collect();
+    let statuses: Vec<u16> = futures::future::join_all(burst)
+        .await
+        .iter()
+        .map(|r| r.status().as_u16())
+        .collect();
+    assert!(statuses.iter().all(|&c| c == 200), "{statuses:?}");
+}
+
+#[tokio::test]
 async fn an_ipv6_network_and_padded_names_are_one_client_and_user() {
     let s = start_with("trustedProxies: [\"127.0.0.0/8\"]").await;
     for i in 0..6 {

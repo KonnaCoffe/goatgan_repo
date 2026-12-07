@@ -252,7 +252,7 @@ pub async fn password_login(
     username: &str,
     password: &str,
 ) -> anyhow::Result<Result<User, Denied>> {
-    let attempt = match limiter.begin(client, username) {
+    let attempt = match limiter.begin(client, username).await {
         Ok(a) => a,
         Err(wait) => return Ok(Err(Denied::Throttled(wait))),
     };
