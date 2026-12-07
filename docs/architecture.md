@@ -268,6 +268,7 @@ Cargo는 sparse index 방식만 지원해요(`formats/cargo.yaml`, `goatgan-form
 * 검색과 소유자는 DB와 다른 저장소가 필요해서 포맷이 아니라 서버(`src/service/cargo.rs`)가 처리해요.
   `Service::intercept`가 포맷보다 먼저 보고, hosted 쓰기 요청은 본문을 스풀한 뒤 저장소 잠금 안에서 처리해요.
   저장은 `cargo_crate_owners`(소유자)와 `cargo_crates`(검색용 설명)예요. 크레이트 이름은 소문자로 저장해요.
+  설명은 다른 포맷의 프로젝트 설명처럼 2000자에서 잘라 저장해요.
 
 **`cargo search`**: 응답은 `{"crates":[{name, max_version, description}], "meta":{"total"}}`, `per_page`는 기본 10, 1~100으로 맞춰요.
 
