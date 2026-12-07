@@ -90,6 +90,7 @@ impl From<crate::service::Error> for OpError {
             E::BadRequest(m) => bad(m),
             E::RedeployDenied | E::ReadOnly => conflict(e.to_string()),
             E::Upstream(m) => OpError::new(Code::Unavailable, m),
+            E::TokenRequired(m) => OpError::new(Code::Forbidden, m),
             E::Internal(e) => e.into(),
         }
     }

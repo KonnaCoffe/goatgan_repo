@@ -192,6 +192,7 @@ network: {{ mode: online }}
 repositories:
   - {{ name: docker-hosted, format: docker, kind: hosted }}
   - {{ name: docker-base, format: docker, kind: hosted, anonymousRead: true }}
+  - {{ name: docker-closed, format: docker, kind: hosted, ruleOverrides: {{ blob: {{ write: {{ allow: false }} }} }} }}
   - {{ name: docker-remote, format: docker, kind: proxy, proxy: {{ url: "{up}" }} }}
   - name: docker
     format: docker
@@ -856,6 +857,25 @@ async fn cross_mount_shares_blobs() {
         )
         .await;
     assert_eq!(r.status, 202);
+    // A repository whose rules refuse blobs takes no mount either.
+    let r = e
+        .push(
+            "POST",
+            &format!(
+                "/v2/docker-closed/app/blobs/uploads/?mount={}&from=docker-base/os",
+                digest(&layer)
+            ),
+            &[],
+            Vec::new(),
+        )
+        .await;
+    assert_eq!(r.status, 202);
+    assert_eq!(
+        e.get(&format!("/v2/docker-closed/app/blobs/{}", digest(&layer)))
+            .await
+            .code(),
+        "BLOB_UNKNOWN"
+    );
     // The same bytes pushed again elsewhere still take one blob.
     e.push_blob("docker-hosted/third", &layer).await;
 

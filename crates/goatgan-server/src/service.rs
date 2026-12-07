@@ -51,6 +51,9 @@ pub enum Error {
     BadRequest(String),
     #[error("repository is read-only")]
     ReadOnly,
+    /// A rule's `requireToken` refused a password login.
+    #[error("{0}")]
+    TokenRequired(String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -969,7 +972,7 @@ impl Service {
             .await?;
         if hook {
             r.format
-                .on_changed(&HostedAccess { svc: self, repo: r }, p)
+                .on_changed(&HostedAccess::hook(self, r), p)
                 .await?;
         }
         Ok(())
@@ -1074,7 +1077,7 @@ impl Service {
             return Err(Error::NotFound);
         }
         r.format
-            .on_changed(&HostedAccess { svc: self, repo: r }, p)
+            .on_changed(&HostedAccess::hook(self, r), p)
             .await?;
         Ok(())
     }
@@ -1119,7 +1122,7 @@ impl Service {
             let key = parent(parent(p));
             if seen.insert(key.to_string()) {
                 r.format
-                    .on_changed(&HostedAccess { svc: self, repo: r }, p)
+                    .on_changed(&HostedAccess::hook(self, r), p)
                     .await?;
             }
         }
@@ -1217,10 +1220,48 @@ impl Opener for GroupOpener<'_> {
     }
 }
 
-/// Hosted repository access for format hooks (no hook re-entry).
+/// Who causes the writes made through a [`HostedAccess`].
+#[derive(Clone, Copy)]
+enum Writer {
+    /// A format hook keeping derived files in step with a stored change.
+    Hook,
+    /// A client request the format answers itself (publish, push, yank). Each
+    /// path it stores follows its rule's `write` policy; `token` says whether
+    /// the client signed in with an API token.
+    Client { token: bool },
+}
+
+/// Hosted repository access for format code (no hook re-entry).
 struct HostedAccess<'a> {
     svc: &'a Service,
     repo: &'a Arc<Repo>,
+    writer: Writer,
+}
+
+impl<'a> HostedAccess<'a> {
+    fn hook(svc: &'a Service, repo: &'a Arc<Repo>) -> Self {
+        HostedAccess {
+            svc,
+            repo,
+            writer: Writer::Hook,
+        }
+    }
+
+    /// Refuses a client write the rule of `path` does not accept
+    /// (`write.allow`, `write.requireToken`).
+    fn check_write(&self, path: &str) -> Result<()> {
+        let Writer::Client { token } = self.writer else {
+            return Ok(());
+        };
+        let pol = self.svc.check_put(self.repo, path)?;
+        if pol.require_token && !token {
+            return Err(Error::TokenRequired(format!(
+                "repository {:?} accepts uploads to {path} with an API token only",
+                self.repo.name
+            )));
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -1251,6 +1292,7 @@ impl RepoAccess for HostedAccess<'_> {
     }
 
     async fn write(&self, path: &str, data: Vec<u8>) -> anyhow::Result<()> {
+        self.check_write(path)?;
         let kind = self
             .repo
             .rules

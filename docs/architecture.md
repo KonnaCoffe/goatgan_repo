@@ -395,10 +395,16 @@ repositories:
 
 * `allow: false`는 업로드 전에(본문을 읽기 전 `check_put`) 거절해요. 체크섬·서명(`ttl: inherit` 룰)은 원래 파일의 룰도 따라서
   SNAPSHOT jar를 막으면 그 `.sha1`도 막혀요. 아티팩트 수준 `maven-metadata.xml`은 버전이 아니라서 어느 쪽에서도 받아요.
-  반입과 번들 가져오기도 같은 검사를 지나서 막힌 파일은 실패로 세요.
+  반입과 번들 가져오기도 같은 검사를 지나서 막힌 파일은 실패로 세요. Docker blob mount도 같은 검사를 지나고, 막히면
+  클라이언트가 내용을 올리는 흐름(202)으로 가서 그 업로드가 거절돼요.
 * 정책 위반은 400이에요. 쓰기 권한이 없는 403과 구별되고, 서비스 오류 종류를 늘리지 않으려는 결정이에요.
-* `requireToken`은 `/repository/{repo}/{path}` PUT에서 확인해요. 비밀번호 로그인(Basic 비밀번호, 콘솔 세션)이면 401이고,
-  `goatgan_` 토큰(Basic의 비밀번호 자리나 Bearer)이면 지나가요. 콘솔의 파일 올리기도 같은 PUT이라 막혀요. 관리 API의
+* `requireToken`은 `/repository/{repo}/{path}` PUT과 아래의 포맷 요청에서 확인해요. 비밀번호 로그인(Basic 비밀번호,
+  콘솔 세션)이면 401이고, `goatgan_` 토큰(Basic의 비밀번호 자리나 Bearer)이면 지나가요. 콘솔의 파일 올리기도 같은 PUT이라
+  막혀요. 삭제에는 적용하지 않아요.
+* 포맷이 직접 답하는 쓰기 요청(npm publish·dist-tag, `cargo publish`·yank, NuGet push)은 요청 주소가 아니라 저장하는
+  파일마다 그 파일의 룰로 `allow`와 `requireToken`을 확인해요. 예를 들어 npm `tarball` 룰의 `requireToken`은 비밀번호로
+  한 `npm publish`를 401로 막고, 그 요청이 이미 저장한 파일은 지워요. 일반 업로드 뒤 포맷 훅이 다시 만드는 파생 파일
+  (Maven `maven-metadata.xml` 등)은 검사하지 않아요. 관리 API의
   Maven 좌표 업로드(`/api/admin/repos/{name}/upload/maven`), 반입, 번들 가져오기에는 적용하지 않아요.
 * POM이 경로의 좌표와 맞는지 확인해요(`validate_pom`, 400).
 
@@ -492,7 +498,8 @@ WWW-Authenticate: Bearer realm="<server.baseUrl>/v2/token",service="<baseUrl의 
   proxy가 처음 받는 blob도 다 받아 저장한 뒤 범위만 보내요.
 * 업로드: monolithic(`POST ...?digest=`), chunked(`POST` → `PATCH`… → `PUT ?digest=`, `Content-Range` 확인과 `416`,
   상태 `GET`, 취소 `DELETE`), cross-mount(`POST ?mount=<digest>&from=<저장소>/<이미지>`). mount는 읽기 권한이 있는
-  저장소(hosted나 proxy 캐시)에 blob이 있으면 바이트 복사 없이 자산만 연결하고, 없으면 일반 업로드 세션을 열어요.
+  저장소(hosted나 proxy 캐시)에 blob이 있으면 바이트 복사 없이 자산만 연결하고, 없거나 대상 저장소의 `blob` 룰이
+  업로드를 받지 않으면 일반 업로드 세션을 열어요.
 * 업로드 세션은 메모리에 있어요. 1시간 동안 쓰지 않으면 정리하고, 재시작하면 사라져서 클라이언트가 처음부터 다시 올려요.
   본문은 데이터 폴더의 스풀 폴더(2.1)에 이어 쓰며 sha256을 계산해요(크기 제한 없음).
 * manifest PUT은 4MiB 이하, `schemaVersion: 2`, OCI manifest/index와 Docker schema 2/manifest list만 받아요.

@@ -134,6 +134,7 @@ fn service_error(e: Error, missing: &str, bad: &str) -> Response {
         Error::RedeployDenied => error(StatusCode::CONFLICT, "DENIED", e.to_string()),
         Error::BadRequest(m) => error(StatusCode::BAD_REQUEST, bad, m),
         Error::ReadOnly => read_only(),
+        Error::TokenRequired(m) => error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", m),
         Error::Internal(e) => internal(e),
     }
 }

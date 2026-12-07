@@ -81,6 +81,8 @@ network: {{ mode: online }}
 repositories:
   - {{ name: nuget-org, format: nuget, kind: proxy, proxy: {{ url: "{up}" }} }}
   - {{ name: nuget-hosted, format: nuget, kind: hosted }}
+  - {{ name: nuget-token, format: nuget, kind: hosted, ruleOverrides: {{ nupkg: {{ write: {{ requireToken: true }} }} }} }}
+  - {{ name: nuget-closed, format: nuget, kind: hosted, ruleOverrides: {{ nupkg: {{ write: {{ allow: false }} }} }} }}
   - name: nuget-public
     format: nuget
     kind: group
@@ -175,14 +177,24 @@ impl Env {
 
     /// Pushes like `dotnet nuget push`: multipart PUT with the API key header.
     async fn push(&self, repo: &str, pkg: &[u8], key: Option<&str>, trailing_slash: bool) -> u16 {
+        let auth = key.map(|k| ("x-nuget-apikey", k));
+        self.push_as(repo, pkg, auth, trailing_slash).await
+    }
+
+    /// Pushes with `auth` as the credential header.
+    async fn push_as(
+        &self,
+        repo: &str,
+        pkg: &[u8],
+        auth: Option<(&str, &str)>,
+        trailing_slash: bool,
+    ) -> u16 {
         let mut body = b"--BoUnDaRy\r\nContent-Type: application/octet-stream\r\nContent-Disposition: form-data; name=package; filename=package.nupkg; filename*=utf-8''package.nupkg\r\n\r\n".to_vec();
         body.extend_from_slice(pkg);
         body.extend_from_slice(b"\r\n--BoUnDaRy--\r\n");
         let slash = if trailing_slash { "/" } else { "" };
         let mut h = vec![("content-type", "multipart/form-data; boundary=\"BoUnDaRy\"")];
-        if let Some(k) = key {
-            h.push(("x-nuget-apikey", k));
-        }
+        h.extend(auth);
         self.call(
             "PUT",
             &format!("/repository/{repo}/v2/package{slash}"),
@@ -402,6 +414,21 @@ async fn push_restore_delete() {
         actions.contains(&"asset.put") && actions.contains(&"asset.delete"),
         "{actions:?}"
     );
+}
+
+/// A push stores each file under its rule's write policy, though the push URL
+/// itself matches no rule.
+#[tokio::test]
+async fn push_follows_the_package_rule() {
+    let e = setup().await;
+    let pkg = nupkg("Acme.Rules", "1.0.0", "", b"MZ");
+    let password = Some(("authorization", e.admin.as_str()));
+    let key = Some(("x-nuget-apikey", e.key.as_str()));
+    assert_eq!(e.push_as("nuget-token", &pkg, password, false).await, 401);
+    assert_eq!(e.push_as("nuget-token", &pkg, key, false).await, 201);
+    assert_eq!(e.push_as("nuget-closed", &pkg, key, false).await, 400);
+    let closed = e.svc.repo("nuget-closed").unwrap();
+    assert!(e.svc.db.list_assets(closed.id, "").await.unwrap().is_empty());
 }
 
 #[tokio::test]

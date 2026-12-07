@@ -275,6 +275,7 @@ impl IntoResponse for Error {
             Error::RedeployDenied => text(StatusCode::CONFLICT, self.to_string()),
             Error::BadRequest(m) => text(StatusCode::BAD_REQUEST, m),
             Error::ReadOnly => text(StatusCode::METHOD_NOT_ALLOWED, self.to_string()),
+            Error::TokenRequired(m) => text(StatusCode::UNAUTHORIZED, m),
             Error::Internal(e) => internal(e),
         }
     }
