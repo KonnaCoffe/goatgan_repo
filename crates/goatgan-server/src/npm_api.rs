@@ -565,6 +565,10 @@ async fn search(
         Ok(false) => return http::noted(http::text(StatusCode::FORBIDDEN, "forbidden"), note),
         Err(e) => return http::noted(http::internal(e), note),
     }
+    if params.text.len() > search::MAX_TEXT {
+        let msg = format!("search text is longer than {} bytes", search::MAX_TEXT);
+        return http::noted(json_error(StatusCode::BAD_REQUEST, &msg), note);
+    }
     let size = number(params.size.as_deref(), search::DEFAULT_SIZE).clamp(1, search::MAX_SIZE);
     let from = number(params.from.as_deref(), 0).min(10_000);
     let q = SearchQuery::parse(&params.text);

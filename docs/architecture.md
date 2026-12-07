@@ -217,13 +217,15 @@ npm은 여기에 세 메서드를 더 써요(역시 기본 구현이 있어요).
 * `-/user/…`, `-/v1/login`, `-/v1/done/…`, `-/v1/search` 아래 경로라도 npm이 아닌 저장소(raw 등)에서는 일반 흐름으로 가요.
 
 **`npm search`** (`GET -/v1/search?text=&size=&from=`). 읽기 권한은 일반 GET과 같아요. `size`는 기본 20, 1~250, `from`은 0~10000이고
-잘못된 값은 기본값으로 읽어요. 응답은 공개 레지스트리 모양(`objects[].package`, `score`, `searchScore`, `total`, `time`)이고,
+잘못된 값은 기본값으로 읽어요. `text`는 1024바이트까지이고 더 길면 `400 {error}`예요.
+응답은 공개 레지스트리 모양(`objects[].package`, `score`, `searchScore`, `total`, `time`)이고,
 `package.maintainers`는 항상 배열이에요.
 
 * hosted: 저장된 packument를 읽어 이름·설명·키워드에 대소문자 없이 부분 일치하는 것을 찾아요. 검색어의 단어는 모두 맞아야 하고,
   `keywords:a,b`(그중 하나), `scope:x`도 받아요. 다른 한정자(`author:`, `is:` 등)는 무시해요. 이름이 검색어와 같은 것, 이름에 들어 있는 것,
   나머지 순서예요. 점수는 고정값(1)이에요. 버전·설명·키워드·날짜는 `latest` 버전에서, `publisher`는 그 버전의 `_npmUser`에서 가져와요.
   검색으로 읽은 문서는 다운로드로 세지 않아요(정리 정책의 마지막 접근 시각을 바꾸지 않아요). 저장된 문서를 그대로 읽고 줄이지 않아요.
+  파싱과 정렬은 `spawn_blocking`에서 해요.
 * proxy: 온라인이면 upstream의 `-/v1/search`에 `text`와 `size = from + size`를 넘겨 그 결과를 써요. 오프라인이거나 upstream이
   실패하면 캐시된 packument를 hosted와 같은 방법으로 찾아요.
 * group: 멤버 순서대로 결과를 모으고 같은 이름은 먼저 나온 멤버 것만 남겨요. `total`은 멤버 `total`의 합에서 겹친 수를 뺀 값이에요.

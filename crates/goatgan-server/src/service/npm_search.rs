@@ -12,7 +12,7 @@ const PACKUMENT_SUFFIX: &str = "/packument.json";
 
 impl Service {
     /// Search `package` objects of the packages stored in `r` that match `q`,
-    /// in [`Query::compare`] order. Proxies search what they have cached.
+    /// in [`Query::sort`] order. Proxies search what they have cached.
     /// The documents are read as stored (not pruned), without counting as
     /// downloads, so a search does not keep packages from cleanup.
     pub async fn npm_search_stored(&self, r: &Repo, q: &Query) -> anyhow::Result<Vec<Value>> {
@@ -38,8 +38,12 @@ impl Service {
                     .await?;
             found.extend(hit);
         }
-        found.sort_by(|a, b| q.compare(a, b));
-        Ok(found)
+        let q = q.clone();
+        Ok(tokio::task::spawn_blocking(move || {
+            q.sort(&mut found);
+            found
+        })
+        .await?)
     }
 
     /// Asks a proxy's upstream for the first `size` results of `text`:

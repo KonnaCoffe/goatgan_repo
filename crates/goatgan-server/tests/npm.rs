@@ -1258,6 +1258,10 @@ async fn search_hosted_proxy_and_group() {
     }
     let admin = e.admin();
 
+    let long = format!("/repository/npm-hosted/-/v1/search?text={}", "a+".repeat(513));
+    let got = e.want("GET", &long, admin, "", 400).await;
+    assert!(String::from_utf8_lossy(&got).contains("longer than"));
+
     // Hosted: name, description and keywords; names first, then the rest.
     let (names, total) = search(&e, "npm-hosted", "text=pad", admin).await;
     assert_eq!(names, ["my-pad", "internal-lib"]);
