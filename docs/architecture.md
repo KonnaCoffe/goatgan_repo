@@ -2320,6 +2320,8 @@ mcp:
                                            (Windows: -windows-x86_64.zip, .msi / macOS: -macos-universal.tar.gz)
   ```
 
+* tar 항목 이름은 경로 구분자(`/`, `\`)와 `:`(Windows 드라이브)가 없고 `.`으로 시작하지 않는 이름 하나여야 해요. 아니면 그 항목을
+  쓰기 전에 `bad_package`로 거절해요. 서명 확인보다 먼저 풀어도 풀 폴더 밖에는 쓰지 않아요.
 * 검증 순서: 서명(내장 공개키) → 각 파일의 sha256과 목록에 있는 파일이 모두 있는지 → `manifest.json`의 os·arch가 이 서버와 같은지 →
   설치 방식에 맞는 파일이 있는지 → 버전이 지금보다 높은지 → `minFrom` 이상인지. 거절 이유는 `bad_package`, `bad_signature`,
   `bad_checksum`, `wrong_platform`, `wrong_install`, `not_newer`, `too_old_to_upgrade_from`이에요. 크기 상한은 512 MiB예요.
@@ -2419,6 +2421,9 @@ update:
 4. **도우미**(`goatgan update apply --staged`): `request.json`을 지우고, 올라온 패키지를 root만 쓸 수 있는 폴더(Linux
    `/var/lib/goatgan-update`, Windows `%ProgramData%\Goatgan Repo\update-root`)로 **복사한 다음 다시 검증해요.** 서비스 계정이 쓸 수 있는
    폴더의 파일을 믿지 않아서, 검증과 사용 사이에 바뀌는 일을 막아요. 그 뒤 14.3의 공통 절차를 따르고 `result.json`을 써요.
+   같은 이유로 `request.json`의 버전이 semver가 아니면 아무 폴더도 건드리지 않고 실패로 끝내고, 지울 백업은 `backup.json`에 적힌
+   경로가 아니라 그 파일이 있는 `backups/` 아래 폴더예요. 이 폴더에 쓰는 파일(`*.json.tmp`, 백업 폴더와 DB 복사본)은 늘 새로 만들어서
+   미리 놓인 링크를 따라 쓰지 않아요.
 5. **결과**: 새로 뜬 서버가 `result.json`을 감사 기록으로 옮기고, `GET /api/admin/update`의 `last`로 보여 줘요.
 
 **콘솔 화면** (메뉴 "업데이트", `#/update`)
