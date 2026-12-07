@@ -585,13 +585,25 @@ async fn registration_skips_oversized_nuspecs() {
          <description>{}</description></metadata></package>",
         "d".repeat(3 << 20)
     );
-    let (s, body) = e
-        .call("PUT", "/repository/nuget-hosted/fat/1.0.0/fat.nuspec", &auth, big.into_bytes())
-        .await;
-    assert!(s.is_success(), "{s}: {}", String::from_utf8_lossy(&body));
+    // A plain PUT into a new version folder, which push would never store.
+    for (path, data) in [
+        ("fat/2.0.0/fat.nuspec", big.into_bytes()),
+        ("fat/2.0.0/fat.2.0.0.nupkg", b"PK".to_vec()),
+    ] {
+        let (s, body) = e
+            .call("PUT", &format!("/repository/nuget-hosted/{path}"), &auth, data)
+            .await;
+        assert!(s.is_success(), "{path} {s}: {}", String::from_utf8_lossy(&body));
+    }
     let after: Value = serde_json::from_slice(&e.want("GET", reg, &auth, 200).await).unwrap();
-    assert_eq!(entry(&after)["id"], "fat");
-    assert_eq!(entry(&after)["description"], "");
+    let entries = after["items"][0]["items"].as_array().unwrap();
+    let v2 = entries
+        .iter()
+        .map(|i| &i["catalogEntry"])
+        .find(|c| c["version"] == "2.0.0")
+        .expect("2.0.0 listed");
+    assert_eq!(v2["description"], "");
+    assert_eq!(entry(&after)["id"], "Fat");
 }
 
 #[tokio::test]
