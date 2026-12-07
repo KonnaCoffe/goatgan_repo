@@ -81,12 +81,7 @@ pub(crate) async fn bootstrap(db: &Db, cfg: &Config) -> anyhow::Result<Option<Se
         Ok(c) if !c.trim().is_empty() => c.trim().to_string(),
         _ => {
             let c = crate::auth::new_password();
-            std::fs::write(&file, format!("{c}\n"))?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
-            }
+            crate::host::write_private(&file, &format!("{c}\n"))?;
             c
         }
     };
@@ -195,6 +190,14 @@ pub async fn gate(State(st): State<AppState>, req: Request, next: Next) -> Respo
     next.run(req).await
 }
 
+/// The connection's address, unless it is a proxy in `server.trustedProxies`:
+/// a proxy on the same machine need not add any header that gives it away.
+fn direct_peer(st: &AppState, ext: &axum::http::Extensions) -> Option<IpAddr> {
+    ext.get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip())
+        .filter(|&p| !st.console.client_addr.is_proxy(p))
+}
+
 /// Whether the request comes from the machine the server runs on, straight
 /// to a loopback name: no proxy in between (it would make every client look
 /// local) and no other host name (a page on a name rebound to 127.0.0.1).
@@ -260,10 +263,7 @@ pub struct SetupStatus {
     responses((status = 200, body = SetupStatus)),
 )]
 async fn status(State(st): State<AppState>, req: Request) -> Response {
-    let peer = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip());
+    let peer = direct_peer(&st, req.extensions());
     match open(&st).await {
         Ok(open) => Json(SetupStatus {
             open,
@@ -320,11 +320,7 @@ pub struct SetupDone {
 )]
 async fn create(State(st): State<AppState>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
-    let peer = parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip());
-    let local = is_local(peer, &parts.headers);
+    let local = is_local(direct_peer(&st, &parts.extensions), &parts.headers);
     // Browsers name the page's origin; other clients send none.
     let foreign = parts.headers.get(header::ORIGIN).is_some_and(|o| {
         !o.to_str()
@@ -351,13 +347,14 @@ async fn create(State(st): State<AppState>, req: Request) -> Response {
     if !local {
         // Wrong codes count like wrong passwords, against the client address.
         let who = crate::client_addr::current();
-        if let Some(wait) = st.svc.logins.check(&who, "setup") {
-            return super::too_many(wait, "too many wrong setup codes");
-        }
+        let attempt = match st.svc.logins.begin(&who, "setup") {
+            Ok(a) => a,
+            Err(wait) => return super::too_many(wait, "too many wrong setup codes"),
+        };
         if !code.matches(&b.setup_code) {
-            st.svc.logins.failure(&who, "setup");
             return ops::forbidden("the setup code is not right").into_response();
         }
+        attempt.succeeded();
     }
     let (listen, base_url) = (b.listen.trim().to_string(), b.base_url.trim().to_string());
     if let Err(e) = st.svc.endpoint.check(Some(&listen), Some(&base_url)) {

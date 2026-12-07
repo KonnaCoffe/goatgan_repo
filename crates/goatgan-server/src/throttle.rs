@@ -2,10 +2,17 @@
 //! The console login and Basic
 //! authentication on every other route share one [`Limiter`], so a client
 //! cannot dodge the delay by switching between them.
+//!
+//! An attempt counts as a failure from the moment it is let through, before
+//! the password is checked, so guesses sent at once see each other. A client
+//! is its address, or its /64 for IPv6. A user name is counted the way the
+//! databases compare it: trailing spaces do not make another name.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use crate::client_addr::network;
 
 /// Failures per (client, user) before any delay.
 const FREE_ATTEMPTS: u32 = 5;
@@ -16,6 +23,8 @@ const IP_WINDOW: Duration = Duration::from_secs(60);
 /// Failures per client address per window, across all user names.
 const IP_MAX_FAILURES: u32 = 40;
 const MAX_TRACKED: usize = 20_000;
+/// No user name is longer, so longer ones are counted by this prefix.
+const MAX_NAME: usize = 64;
 
 #[derive(Clone, Copy)]
 struct Attempts {
@@ -48,47 +57,85 @@ pub struct Limiter {
     inner: Mutex<LimiterState>,
 }
 
+/// (client network, user name) as counted.
+type Key = (String, String);
+
 #[derive(Default)]
 struct LimiterState {
-    per_user: HashMap<(String, String), Attempts>,
+    per_user: HashMap<Key, Attempts>,
     per_ip: HashMap<String, Attempts>,
 }
 
+/// A password check that was let through. It already counts as a failure;
+/// [`succeeded`](Self::succeeded) takes that back.
+#[must_use = "an attempt counts as a failure unless it succeeded"]
+pub struct Attempt<'a> {
+    limiter: &'a Limiter,
+    key: Key,
+}
+
+impl Attempt<'_> {
+    pub fn succeeded(self) {
+        let mut s = self.limiter.inner.lock().unwrap();
+        s.per_user.remove(&self.key);
+        if let Some(ip) = s.per_ip.get_mut(&self.key.0) {
+            ip.fails = ip.fails.saturating_sub(1);
+            if ip.fails <= IP_MAX_FAILURES {
+                ip.blocked_until = None;
+            }
+        }
+    }
+}
+
 impl Limiter {
-    pub fn check(&self, client: &str, user: &str) -> Option<Duration> {
-        self.check_at(Instant::now(), client, user)
+    /// Lets one password check through, or says how long the client waits.
+    pub fn begin(&self, client: &str, user: &str) -> Result<Attempt<'_>, Duration> {
+        self.begin_at(Instant::now(), client, user)
     }
 
-    pub fn failure(&self, client: &str, user: &str) {
-        self.failure_at(Instant::now(), client, user)
+    fn begin_at(&self, now: Instant, client: &str, user: &str) -> Result<Attempt<'_>, Duration> {
+        let key = key(client, user);
+        let mut s = self.inner.lock().unwrap();
+        if let Some(wait) = s.wait(now, &key) {
+            return Err(wait);
+        }
+        s.fail(now, &key);
+        Ok(Attempt { limiter: self, key })
     }
 
-    pub fn success(&self, client: &str, user: &str) {
+    /// Drops the client's failures for `user`, as a successful login does.
+    pub fn forget(&self, client: &str, user: &str) {
         self.inner
             .lock()
             .unwrap()
             .per_user
-            .remove(&(client.to_string(), user.to_string()));
+            .remove(&key(client, user));
     }
+}
 
-    fn check_at(&self, now: Instant, client: &str, user: &str) -> Option<Duration> {
-        let s = self.inner.lock().unwrap();
-        let u = s
-            .per_user
-            .get(&(client.to_string(), user.to_string()))
-            .and_then(|a| a.wait(now));
-        let ip = s.per_ip.get(client).and_then(|a| a.wait(now));
+fn key(client: &str, user: &str) -> Key {
+    let user = user.trim_end();
+    let mut end = user.len().min(MAX_NAME);
+    while !user.is_char_boundary(end) {
+        end -= 1;
+    }
+    (network(client), user[..end].to_string())
+}
+
+impl LimiterState {
+    fn wait(&self, now: Instant, key: &Key) -> Option<Duration> {
+        let u = self.per_user.get(key).and_then(|a| a.wait(now));
+        let ip = self.per_ip.get(&key.0).and_then(|a| a.wait(now));
         u.max(ip)
     }
 
-    fn failure_at(&self, now: Instant, client: &str, user: &str) {
-        let mut s = self.inner.lock().unwrap();
-        if s.per_user.len() > MAX_TRACKED || s.per_ip.len() > MAX_TRACKED {
-            s.prune(now);
+    fn fail(&mut self, now: Instant, key: &Key) {
+        if self.per_user.len() > MAX_TRACKED || self.per_ip.len() > MAX_TRACKED {
+            self.prune(now);
         }
-        let u = s
+        let u = self
             .per_user
-            .entry((client.to_string(), user.to_string()))
+            .entry(key.clone())
             .or_insert_with(|| Attempts::new(now));
         if now.duration_since(u.last) > FORGET_AFTER {
             *u = Attempts::new(now);
@@ -100,9 +147,9 @@ impl Limiter {
             u.blocked_until = Some(now + d.min(MAX_DELAY));
         }
 
-        let ip = s
+        let ip = self
             .per_ip
-            .entry(client.to_string())
+            .entry(key.0.clone())
             .or_insert_with(|| Attempts::new(now));
         if ip.fails > 0 && now.duration_since(ip.last) > IP_WINDOW {
             *ip = Attempts::new(now);
@@ -115,9 +162,7 @@ impl Limiter {
             ip.blocked_until = Some(ip.last + IP_WINDOW);
         }
     }
-}
 
-impl LimiterState {
     fn prune(&mut self, now: Instant) {
         self.per_user
             .retain(|_, a| now.duration_since(a.last) <= FORGET_AFTER || a.wait(now).is_some());
@@ -130,48 +175,55 @@ impl LimiterState {
 mod tests {
     use super::*;
 
+    fn fail(l: &Limiter, now: Instant, client: &str, user: &str) {
+        drop(l.begin_at(now, client, user).unwrap());
+    }
+
+    fn wait(l: &Limiter, now: Instant, client: &str, user: &str) -> Option<Duration> {
+        l.inner.lock().unwrap().wait(now, &key(client, user))
+    }
+
     #[test]
     fn delays_grow_after_free_attempts() {
         let l = Limiter::default();
         let t0 = Instant::now();
         for _ in 0..FREE_ATTEMPTS {
-            l.failure_at(t0, "10.0.0.1", "admin");
+            fail(&l, t0, "10.0.0.1", "admin");
         }
-        assert_eq!(l.check_at(t0, "10.0.0.1", "admin"), None);
-        l.failure_at(t0, "10.0.0.1", "admin");
+        assert_eq!(wait(&l, t0, "10.0.0.1", "admin"), None);
+        fail(&l, t0, "10.0.0.1", "admin");
         assert_eq!(
-            l.check_at(t0, "10.0.0.1", "admin"),
+            l.begin_at(t0, "10.0.0.1", "admin").err(),
             Some(Duration::from_secs(1))
         );
-        l.failure_at(t0, "10.0.0.1", "admin");
+        let t1 = t0 + Duration::from_secs(1);
+        fail(&l, t1, "10.0.0.1", "admin");
         assert_eq!(
-            l.check_at(t0, "10.0.0.1", "admin"),
+            wait(&l, t1, "10.0.0.1", "admin"),
             Some(Duration::from_secs(2))
         );
         // Other users and other clients are not affected.
-        assert_eq!(l.check_at(t0, "10.0.0.1", "ci"), None);
-        assert_eq!(l.check_at(t0, "10.0.0.2", "admin"), None);
+        assert_eq!(wait(&l, t1, "10.0.0.1", "ci"), None);
+        assert_eq!(wait(&l, t1, "10.0.0.2", "admin"), None);
         // The delay runs out, and a success forgets the failures.
-        assert_eq!(
-            l.check_at(t0 + Duration::from_secs(3), "10.0.0.1", "admin"),
-            None
-        );
-        l.success("10.0.0.1", "admin");
-        l.failure_at(t0, "10.0.0.1", "admin");
-        assert_eq!(l.check_at(t0, "10.0.0.1", "admin"), None);
+        let t3 = t1 + Duration::from_secs(2);
+        l.begin_at(t3, "10.0.0.1", "admin").unwrap().succeeded();
+        fail(&l, t3, "10.0.0.1", "admin");
+        assert_eq!(wait(&l, t3, "10.0.0.1", "admin"), None);
     }
 
     #[test]
     fn delay_is_capped_and_forgotten() {
         let l = Limiter::default();
         let t0 = Instant::now();
+        let k = key("c", "u");
         for _ in 0..40 {
-            l.failure_at(t0, "c", "u");
+            l.inner.lock().unwrap().fail(t0, &k);
         }
-        assert_eq!(l.check_at(t0, "c", "u"), Some(MAX_DELAY));
+        assert_eq!(wait(&l, t0, "c", "u"), Some(MAX_DELAY));
         let later = t0 + FORGET_AFTER + Duration::from_secs(1);
-        l.failure_at(later, "c", "u");
-        assert_eq!(l.check_at(later, "c", "u"), None);
+        fail(&l, later, "c", "u");
+        assert_eq!(wait(&l, later, "c", "u"), None);
     }
 
     #[test]
@@ -179,10 +231,75 @@ mod tests {
         let l = Limiter::default();
         let t0 = Instant::now();
         for i in 0..=IP_MAX_FAILURES {
-            l.failure_at(t0, "c", &format!("user{i}"));
+            fail(&l, t0, "c", &format!("user{i}"));
         }
-        assert_eq!(l.check_at(t0, "c", "fresh"), Some(IP_WINDOW));
-        assert_eq!(l.check_at(t0, "other", "fresh"), None);
-        assert_eq!(l.check_at(t0 + IP_WINDOW, "c", "fresh"), None);
+        assert_eq!(wait(&l, t0, "c", "fresh"), Some(IP_WINDOW));
+        assert_eq!(wait(&l, t0, "other", "fresh"), None);
+        assert_eq!(wait(&l, t0 + IP_WINDOW, "c", "fresh"), None);
+    }
+
+    #[test]
+    fn attempts_in_flight_count() {
+        let l = Limiter::default();
+        let t0 = Instant::now();
+        let held: Vec<_> = (0..=FREE_ATTEMPTS)
+            .map(|_| l.begin_at(t0, "c", "admin").unwrap())
+            .collect();
+        assert_eq!(
+            l.begin_at(t0, "c", "admin").err(),
+            Some(Duration::from_secs(1))
+        );
+        drop(held);
+    }
+
+    #[test]
+    fn a_success_is_not_a_failure() {
+        let l = Limiter::default();
+        let t0 = Instant::now();
+        for i in 0..IP_MAX_FAILURES {
+            fail(&l, t0, "c", &format!("user{i}"));
+        }
+        for _ in 0..10 {
+            l.begin_at(t0, "c", "ci").unwrap().succeeded();
+        }
+        assert_eq!(wait(&l, t0, "c", "ci"), None);
+    }
+
+    #[test]
+    fn an_ipv6_network_is_one_client() {
+        let l = Limiter::default();
+        let t0 = Instant::now();
+        for i in 0..=IP_MAX_FAILURES {
+            fail(&l, t0, &format!("2001:db8:1:2::{i:x}"), &format!("user{i}"));
+        }
+        assert_eq!(
+            wait(&l, t0, "2001:db8:1:2:ffff::1", "other"),
+            Some(IP_WINDOW)
+        );
+        assert_eq!(wait(&l, t0, "2001:db8:1:3::1", "other"), None);
+    }
+
+    #[test]
+    fn names_count_as_the_database_compares_them() {
+        let l = Limiter::default();
+        let t0 = Instant::now();
+        for i in 0..=FREE_ATTEMPTS {
+            fail(&l, t0, "c", &format!("admin{}", " ".repeat(i as usize)));
+        }
+        assert_eq!(wait(&l, t0, "c", "admin"), Some(Duration::from_secs(1)));
+
+        let long = "x".repeat(MAX_NAME);
+        for i in 0..=FREE_ATTEMPTS {
+            fail(&l, t0, "d", &format!("{long}{i}"));
+        }
+        assert_eq!(wait(&l, t0, "d", &long), Some(Duration::from_secs(1)));
+        assert!(l
+            .inner
+            .lock()
+            .unwrap()
+            .per_user
+            .keys()
+            .all(|(_, u)| u.len() <= MAX_NAME));
+        assert_eq!(key("c", &"가".repeat(30)).1.len(), 63);
     }
 }

@@ -82,17 +82,17 @@ impl Vault {
 /// The 32-byte key in `file` (hex), made if it is not there yet.
 fn load_or_create(file: &PathBuf) -> anyhow::Result<Vec<u8>> {
     let fresh: [u8; 32] = crate::auth::random_bytes();
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(file)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Private from the moment it exists: a handle opened before a later
+    // chmod would keep reading.
+    #[cfg(unix)]
     {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(file) {
         Ok(mut f) => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600))?;
-            }
             writeln!(f, "{}", hex::encode(fresh))?;
             f.sync_all()?;
             tracing::info!(file = %file.display(), "created the key for kept token values");

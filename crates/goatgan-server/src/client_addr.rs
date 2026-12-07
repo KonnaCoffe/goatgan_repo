@@ -97,6 +97,12 @@ impl ClientAddr {
         self.proxies.iter().any(|n| n.contains(ip))
     }
 
+    /// Whether `peer` is a reverse proxy in `server.trustedProxies`: its
+    /// connections carry other clients' requests.
+    pub fn is_proxy(&self, peer: IpAddr) -> bool {
+        self.trusted(peer.to_canonical())
+    }
+
     /// The client address as text; empty when the connection address is
     /// unknown (requests made without a listener, as in tests).
     pub fn of(&self, ext: &Extensions, headers: &HeaderMap) -> String {
@@ -159,6 +165,18 @@ fn parse_hop(s: &str) -> Option<IpAddr> {
     }
     let inner = s.strip_prefix('[')?.strip_suffix(']')?;
     IpAddr::from_str(inner).ok().map(|ip| ip.to_canonical())
+}
+
+/// What one client is counted under in rate limits. An IPv6 host picks from
+/// a whole /64, so that is one client.
+pub fn network(client: &str) -> String {
+    match client.parse::<IpAddr>() {
+        Ok(IpAddr::V6(a)) => {
+            let [a, b, c, d, ..] = a.segments();
+            format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+        }
+        _ => client.to_string(),
+    }
 }
 
 #[cfg(test)]
