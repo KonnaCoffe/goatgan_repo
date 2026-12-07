@@ -500,6 +500,7 @@ WWW-Authenticate: Bearer realm="<server.baseUrl>/v2/token",service="<baseUrl의 
   상태 `GET`, 취소 `DELETE`), cross-mount(`POST ?mount=<digest>&from=<저장소>/<이미지>`). mount는 읽기 권한이 있는
   저장소(hosted나 proxy 캐시)에 blob이 있으면 바이트 복사 없이 자산만 연결하고, 없으면 일반 업로드 세션을 열어요.
 * 업로드 세션은 메모리에 있어요. 1시간 동안 쓰지 않으면 정리하고, 재시작하면 사라져서 클라이언트가 처음부터 다시 올려요.
+  한 사용자가 동시에 열 수 있는 세션은 256개이고, 넘으면 `429 TOOMANYREQUESTS`예요(끝내거나 `DELETE`로 취소하면 다시 열려요).
   본문은 데이터 폴더의 스풀 폴더(2.1)에 이어 쓰며 sha256을 계산해요(크기 제한 없음).
 * manifest PUT은 4MiB 이하, `schemaVersion: 2`, OCI manifest/index와 Docker schema 2/manifest list만 받아요.
   참조하는 blob(`MANIFEST_BLOB_UNKNOWN`)과 index의 하위 manifest(`MANIFEST_UNKNOWN`)가 같은 이미지에 먼저 있어야 해요.

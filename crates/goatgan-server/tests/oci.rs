@@ -822,6 +822,24 @@ async fn push_pull_delete_hosted() {
 }
 
 #[tokio::test]
+async fn open_uploads_are_limited_per_caller() {
+    let e = setup().await;
+    let start = "/v2/docker-hosted/app/blobs/uploads/";
+    let mut first = String::new();
+    for i in 0..256 {
+        let r = e.push("POST", start, &[], Vec::new()).await;
+        assert_eq!(r.status, 202, "upload {i}");
+        if i == 0 {
+            first = r.header("location").to_string();
+        }
+    }
+    let r = e.push("POST", start, &[], Vec::new()).await;
+    assert_eq!((r.status, r.code().as_str()), (429, "TOOMANYREQUESTS"));
+    assert_eq!(e.push("DELETE", &first, &[], Vec::new()).await.status, 204);
+    assert_eq!(e.push("POST", start, &[], Vec::new()).await.status, 202);
+}
+
+#[tokio::test]
 async fn cross_mount_shares_blobs() {
     let e = setup().await;
     let layer = b"base layer shared by many images".to_vec();
