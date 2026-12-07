@@ -43,6 +43,9 @@ pub const WEB_LOGIN_TTL: Duration = Duration::from_secs(15 * 60);
 const RETRY_AFTER: u64 = 2;
 /// Pending web logins kept at most; anyone may start one.
 const MAX_PENDING: usize = 1000;
+/// Pending web logins one client address may hold, so one client cannot
+/// fill the table for everyone.
+const MAX_PENDING_PER_CLIENT: usize = 10;
 /// Login request bodies are small JSON documents.
 const MAX_LOGIN_BODY: usize = 64 * 1024;
 /// npm's token name, shown in the console's token list.
@@ -263,10 +266,12 @@ async fn web_start(State(st): State<AppState>, Path(name): Path<String>) -> Resp
         );
     };
     let (login, done) = (auth::new_session_id(), auth::new_session_id());
+    let client = crate::client_addr::current();
     {
         let mut map = st.npm_logins.pending.lock().unwrap();
         WebLogins::live(&mut map);
-        if map.len() >= MAX_PENDING {
+        let mine = map.values().filter(|p| p.client == client).count();
+        if map.len() >= MAX_PENDING || mine >= MAX_PENDING_PER_CLIENT {
             return json_error(
                 StatusCode::TOO_MANY_REQUESTS,
                 "too many pending web logins; use npm login --auth-type=legacy",
@@ -278,7 +283,7 @@ async fn web_start(State(st): State<AppState>, Path(name): Path<String>) -> Resp
                 repo: repo.name.clone(),
                 done: done.clone(),
                 started: Instant::now(),
-                client: crate::client_addr::current(),
+                client,
                 token: None,
             },
         );
@@ -464,14 +469,6 @@ struct SearchParams {
     from: Option<String>,
 }
 
-/// Whether `p` (or an anonymous caller) may read `r`.
-async fn readable(svc: &Service, p: Option<&Principal>, r: &Repo) -> anyhow::Result<bool> {
-    match p {
-        None => Ok(r.settings.visibility.anonymous_read()),
-        Some(u) => u.can(&svc.db, r.id, Access::Read).await,
-    }
-}
-
 /// Up to `want` result entries of `r` and its total. Repositories not
 /// [`listed`] for the caller add nothing; the first group member with a
 /// package wins.
@@ -552,18 +549,16 @@ async fn search(
         via: None,
         bytes: 0,
     };
-    if !repo.active {
-        return http::noted(disabled(), note);
-    }
     let user = match http::principal(&st.svc, req.headers()).await {
         Ok(u) => u,
         Err(r) => return http::noted(r, note),
     };
-    match readable(&st.svc, user.as_ref(), &repo).await {
-        Ok(true) => {}
-        Ok(false) if user.is_none() => return http::noted(http::unauthorized(), note),
-        Ok(false) => return http::noted(http::text(StatusCode::FORBIDDEN, "forbidden"), note),
-        Err(e) => return http::noted(http::internal(e), note),
+    if let Err(r) = http::admit(&st.svc, &repo, user.as_ref(), Access::Read, false).await {
+        return http::noted(r, note);
+    }
+    if params.text.len() > search::MAX_TEXT {
+        let msg = format!("search text is longer than {} bytes", search::MAX_TEXT);
+        return http::noted(json_error(StatusCode::BAD_REQUEST, &msg), note);
     }
     let size = number(params.size.as_deref(), search::DEFAULT_SIZE).clamp(1, search::MAX_SIZE);
     let from = number(params.from.as_deref(), 0).min(10_000);

@@ -149,6 +149,17 @@ fn rel_name(root: &Path, file: &Path) -> String {
         .join("/")
 }
 
+/// Opens a walked file, refusing one that resolves outside the import folder:
+/// whoever can write the folder may swap a file or folder for a link after
+/// the walk.
+fn open_inside(real_root: &Path, f: &Path) -> io::Result<File> {
+    let (file, real) = crate::host::open_with_real_path(f)?;
+    if !real.starts_with(real_root) || !file.metadata()?.is_file() {
+        return Err(io::Error::other("leads outside the import folder"));
+    }
+    Ok(file)
+}
+
 /// How many entries an import will go through (for progress).
 pub fn count(src: &Source) -> io::Result<u64> {
     match src {
@@ -181,11 +192,12 @@ pub fn run(
     let mut res = Summary::default();
     match src {
         Source::Dir(root) => {
+            let real_root = std::fs::canonicalize(root)?;
             for f in walk(root)? {
                 match normalize(&rel_name(root, &f), strip) {
                     None => res.skipped += 1,
                     Some(p) => {
-                        let s = match File::open(&f) {
+                        let s = match open_inside(&real_root, &f) {
                             Ok(mut file) => sink(&p, &mut file),
                             Err(e) => Stored::Failed(e.to_string()),
                         };
@@ -301,6 +313,53 @@ mod tests {
                 ("d.txt".into(), "d.txt".into())
             ]
         );
+    }
+
+    /// Links a folder to another, as a local user may: a symlink, or on
+    /// Windows a junction, which needs no privilege.
+    fn link_dir(target: &Path, at: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, at).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(at)
+            .arg(target)
+            .output()
+            .unwrap()
+            .status
+            .success());
+    }
+
+    #[test]
+    fn a_folder_swapped_for_a_link_after_the_walk_is_not_read() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("import");
+        let outside = d.path().join("secret");
+        std::fs::create_dir_all(root.join("z")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("a.txt"), "a").unwrap();
+        std::fs::write(root.join("z/b.txt"), "b").unwrap();
+        std::fs::write(outside.join("b.txt"), "secret").unwrap();
+        let mut seen = Vec::new();
+        let res = run(
+            &Source::Dir(root.clone()),
+            0,
+            &mut |p, r| {
+                if p == "a.txt" {
+                    std::fs::remove_dir_all(root.join("z")).unwrap();
+                    link_dir(&outside, &root.join("z"));
+                }
+                let mut s = String::new();
+                r.read_to_string(&mut s).unwrap();
+                seen.push(s);
+                Stored::Imported
+            },
+            &mut |_| true,
+        )
+        .unwrap();
+        assert_eq!(seen, ["a"]);
+        assert_eq!((res.imported, res.failed), (1, 1), "{:?}", res.errors);
     }
 
     #[test]

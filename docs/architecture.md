@@ -153,7 +153,16 @@ PUT /repository/{repo}/{path}   (hosted만, write 권한)
 받지 않아요. 공개 레지스트리에 같은 이름으로 올린 패키지가 내부 패키지를 대신하지 못해요. 패키지는 `Format::package_of`로
 정해요(maven2 `groupId:artifactId`, npm·NuGet·Cargo 패키지 이름, Docker 이미지). raw는 패키지가 없어 첫 히트 그대로예요.
 공개 패키지를 고쳐 hosted에 올리면 그 이름의 공개 버전은 group에서 보이지 않아요. 둘 다 필요하면 이름을 바꿔 올려요.
-proxy를 hosted보다 앞에 두면 이 규칙은 적용되지 않아요.
+proxy를 hosted보다 앞에 두면 이 규칙은 적용되지 않아요. 비활성 hosted 멤버가 가진 패키지도 뒤의 proxy 멤버에서 받지
+않아요(3.4). Docker referrers 목록도 같아요.
+
+**upstream 요청**: 리다이렉트는 10번까지 따라가요. https에서 http로 내려가는 리다이렉트와, upstream이 이 서버
+(`localhost`, loopback)나 link-local 주소(클라우드 메타데이터 `169.254.169.254` 등)에 있지 않은데 그 주소로 가는 리다이렉트는
+따르지 않고 실패로 봐요. 출처가 바뀌는 리다이렉트에는 원격 비밀번호·토큰을 보내지 않아요. 검색 결과, 레지스트리 토큰,
+Cargo `config.json`처럼 통째로 읽는 응답은 16 MiB까지만 받아요. upstream 실패의 자세한 내용(주소, 원인)은 서버 로그에만
+남기고, 클라이언트에는 `502 upstream unavailable`만 보내요. 경로가 공백으로 끝나면 404예요. MySQL·MariaDB·SQL Server는
+끝 공백을 무시하고 비교해서, 그 경로의 네거티브 캐시가 진짜 경로를 가리게 되기 때문이에요. 네거티브 캐시는 새 404를 기억할
+때 그 저장소의 만료된 항목을 지워요.
 
 **프로토콜 엔드포인트가 있는 포맷**(NuGet, npm, Cargo)은 `Format::intercepts()`가 참이에요. 이때 서버는 경로 끝의 `/` 하나를 떼고
 (`dotnet`이 붙여 보내요), 인증 뒤 `Format::intercept`에 먼저 물어봐요. hosted 쓰기 요청은 본문을 임시 파일로
@@ -183,6 +192,9 @@ npm은 여기에 세 메서드를 더 써요(역시 기본 구현이 있어요).
 * publish 본문은 첨부 tarball을 base64로 담은 JSON 하나예요. 통째로 파싱하지 않고 스트리밍으로 훑어
   첨부 위치만 기록한 뒤(`npm/scan.rs`), tarball을 파일에서 바로 디코딩하며 sha1·sha512를 계산해
   `dist.shasum`·`dist.integrity`를 서버가 채워요. 클라이언트가 보낸 `dist`는 믿지 않아요.
+  본문에서 첨부를 뺀 부분은 64 MiB, 객체·배열은 128겹까지예요(400).
+* hosted에 저장하는 packument는 16 MiB까지예요. publish, deprecate, dist-tag 변경으로 이보다 커지면 `413`이고
+  아무것도 바꾸지 않아요. 문서를 제공하거나 검색할 때 전체를 파싱해서 메모리를 크기의 몇 배 쓰니까 크기를 묶어 둬요.
 * 실패한 publish는 이미 저장한 tarball을 지워 아무것도 남기지 않아요. 버전은 덮어쓸 수 없어요(403).
 * **줄이기**: hosted는 항상, proxy는 오프라인일 때만 packument를 저장소에 있는 tarball에 맞춰 줄여서 제공해요.
   tarball 파일 이름(`dist.tarball`의 마지막 부분, 없으면 `{이름}-{버전}.tgz`)이 `{pkg}/-/`에 없는 버전과 그 `time`,
@@ -206,21 +218,26 @@ npm은 여기에 세 메서드를 더 써요(역시 기본 구현이 있어요).
 * 브라우저 방식(npm 9+의 기본) `POST -/v1/login` → `{loginUrl, doneUrl}`. `loginUrl`은 `{baseUrl}/npm/login/{id}`의
   작은 로그인 화면(`src/npm_login.html`, 콘솔과 별개)이고, 화면이 사용자 이름·비밀번호를 `X-Requested-With: goatgan`을 붙여 같은 주소로 POST해요.
   npm은 `doneUrl`(`{baseUrl}/repository/{repo}/-/v1/done/{id}`)을 인증 없이 폴링해서, 끝나기 전에는 `202 {}` + `Retry-After: 2`,
-  끝나면 `200 {token}`을 한 번 받아요. 대기 중인 로그인은 메모리에 15분(최대 1000개) 있어요. 두 주소의 id가 서로 달라서
+  끝나면 `200 {token}`을 한 번 받아요. 대기 중인 로그인은 메모리에 15분 있어요. 모두 1000개, 시작한 클라이언트 주소마다 10개까지이고
+  넘으면 `429`라서 npm이 예전 방식으로 넘어가요. 두 주소의 id가 서로 달라서
   브라우저 주소(기록, 화면)로는 토큰을 받을 수 없고, 화면에 시작한 클라이언트 주소와 시각을 보여 줘요(남이 보낸 링크로 로그인하는 피싱 대비).
   콘솔이 admin 전용이라 이미 로그인한 세션으로 승인하지 않고 화면에서 비밀번호를 받아요.
 * 브라우저 방식에는 `server.baseUrl` 설정이 있어야 해요(비우면 쓰는 `http://localhost:<port>` 추정값은 안 쳐요).
   없으면 `POST -/v1/login`이 `404`라서 npm이 터미널에서 사용자 이름·비밀번호를 묻는 예전 방식으로 넘어가요.
 * `-/user/…`, `-/v1/login`, `-/v1/done/…`, `-/v1/search` 아래 경로라도 npm이 아닌 저장소(raw 등)에서는 일반 흐름으로 가요.
+* 로그인 경로는 npm이 자격 증명 없이 부르니 비공개 저장소에서도 익명으로 답해요. 그래서 그 이름의 npm 저장소가 있는지는
+  익명에게도 드러나요(3.4 "없는 저장소").
 
 **`npm search`** (`GET -/v1/search?text=&size=&from=`). 읽기 권한은 일반 GET과 같아요. `size`는 기본 20, 1~250, `from`은 0~10000이고
-잘못된 값은 기본값으로 읽어요. 응답은 공개 레지스트리 모양(`objects[].package`, `score`, `searchScore`, `total`, `time`)이고,
+잘못된 값은 기본값으로 읽어요. `text`는 1024바이트까지이고 더 길면 `400 {error}`예요.
+응답은 공개 레지스트리 모양(`objects[].package`, `score`, `searchScore`, `total`, `time`)이고,
 `package.maintainers`는 항상 배열이에요.
 
 * hosted: 저장된 packument를 읽어 이름·설명·키워드에 대소문자 없이 부분 일치하는 것을 찾아요. 검색어의 단어는 모두 맞아야 하고,
   `keywords:a,b`(그중 하나), `scope:x`도 받아요. 다른 한정자(`author:`, `is:` 등)는 무시해요. 이름이 검색어와 같은 것, 이름에 들어 있는 것,
   나머지 순서예요. 점수는 고정값(1)이에요. 버전·설명·키워드·날짜는 `latest` 버전에서, `publisher`는 그 버전의 `_npmUser`에서 가져와요.
   검색으로 읽은 문서는 다운로드로 세지 않아요(정리 정책의 마지막 접근 시각을 바꾸지 않아요). 저장된 문서를 그대로 읽고 줄이지 않아요.
+  파싱과 정렬은 `spawn_blocking`에서 해요.
 * proxy: 온라인이면 upstream의 `-/v1/search`에 `text`와 `size = from + size`를 넘겨 그 결과를 써요. 오프라인이거나 upstream이
   실패하면 캐시된 packument를 hosted와 같은 방법으로 찾아요.
 * group: 멤버 순서대로 결과를 모으고 같은 이름은 먼저 나온 멤버 것만 남겨요. `total`은 멤버 `total`의 합에서 겹친 수를 뺀 값이에요.
@@ -249,7 +266,7 @@ Cargo는 sparse index 방식만 지원해요(`formats/cargo.yaml`, `goatgan-form
   `dep:`·`?/`를 쓰는 기능은 `features2`와 `v: 2`로, `pubtime` 추가). `.crate`를 먼저 저장하고 index를 실패하면 지워요.
 * 같은 버전(빌드 메타데이터만 다른 것 포함)과 대소문자만 다른 이름은 409로 막아요.
   일반 `DELETE`로 `.crate`를 지우면 `on_changed`가 그 버전 줄을 index에서 빼요.
-* hosted는 레지스트리 API로만 써요. 그 밖의 경로에 `PUT`하면 405이고, 일반 `DELETE`는 `admin` 역할만 해요.
+* hosted는 레지스트리 API로만 써요. 그 밖의 경로에 `PUT`하면 405이고, 일반 `DELETE`는 `admin`(토큰이면 `admin` 스코프도)만 해요.
   index 파일이나 `.crate`를 직접 쓰면 소유자 확인을 지나치기 때문이에요. 메타데이터를 읽지 못하는 publish는 400이에요.
 * 인증: `cargo login` 토큰은 `Authorization` 헤더에 스킴 없이 들어와서, `goatgan_`로 시작하면 Bearer처럼 받아요.
   Cargo는 `config.json`을 먼저 익명으로 받고 401이면 토큰을 붙여 다시 요청해요. 그래서 `auth-required`는
@@ -263,6 +280,7 @@ Cargo는 sparse index 방식만 지원해요(`formats/cargo.yaml`, `goatgan-form
 * 검색과 소유자는 DB와 다른 저장소가 필요해서 포맷이 아니라 서버(`src/service/cargo.rs`)가 처리해요.
   `Service::intercept`가 포맷보다 먼저 보고, hosted 쓰기 요청은 본문을 스풀한 뒤 저장소 잠금 안에서 처리해요.
   저장은 `cargo_crate_owners`(소유자)와 `cargo_crates`(검색용 설명)예요. 크레이트 이름은 소문자로 저장해요.
+  설명은 다른 포맷의 프로젝트 설명처럼 2000자에서 잘라 저장해요.
 
 **`cargo search`**: 응답은 `{"crates":[{name, max_version, description}], "meta":{"total"}}`, `per_page`는 기본 10, 1~100으로 맞춰요.
 
@@ -271,6 +289,7 @@ Cargo는 sparse index 방식만 지원해요(`formats/cargo.yaml`, `goatgan-form
   semver 버전이고, 다 yank됐으면 가장 높은 버전이에요. 설명은 마지막 publish의 것이고,
   반입·번들로 들어온 크레이트는 설명이 비어 있어요.
 * proxy: upstream의 `config.json`에서 `api`를 읽어 `{api}/api/v1/crates`에 넘겨요(crates.io면 `https://crates.io`).
+  `config.json`이 다른 출처로 리다이렉트되어 왔으면 그 `api`에는 원격 비밀번호·토큰을 보내지 않아요.
   오프라인이거나 upstream이 실패하면 캐시된 index 파일에서 hosted처럼 찾아요(설명 없음).
 * group: 멤버 순서대로 찾아 합치고, 같은 이름은 먼저 나온 멤버 것만 남겨요. `total`은 멤버 합계에서 겹친 수를 빼요.
   읽을 수 없는 멤버는 빼요. 익명 호출은 group이 익명 읽기를 허용하면 멤버도 읽어요(group으로 index를 받는 것과 같은 규칙).
@@ -280,11 +299,12 @@ Cargo는 sparse index 방식만 지원해요(`formats/cargo.yaml`, `goatgan-form
 **`cargo owner`**: 소유자는 hosted 저장소의 크레이트별로 둬요. proxy·group에서는 405예요.
 
 * 새 크레이트(index 파일이 없던 것)를 처음 publish한 사용자가 첫 소유자가 돼요.
-* 소유자가 있는 크레이트는 소유자와 관리자(`admin` 역할)만 publish·yank·unyank·소유자 변경을 해요. 그 밖에는 403이에요.
+* 소유자가 있는 크레이트는 소유자와 관리자(`admin` 역할, 토큰이면 `admin` 스코프도)만 publish·yank·unyank·소유자 변경을 해요. 그 밖에는 403이에요.
   저장소 쓰기 권한은 그 전에 따로 봐요(소유자도 쓰기 권한이 없으면 못 올려요).
 * 소유자가 없는 크레이트(반입·번들로 들어와 index가 먼저 있던 것, 마지막 소유자 계정을 지운 것)는 저장소 쓰기 권한으로 판단해요.
   이후 publish해도 소유자가 생기지 않고, `--add`로 소유자를 넣으면 그때부터 소유자 규칙을 따라요.
-* 목록은 읽기 권한이면 돼요. 응답 `{"users":[{id, login, name: null}]}`. 추가·삭제 본문은 `{"users":[...]}`, 응답은 `{"ok":true,"msg":…}`.
+* 목록은 로그인한 사용자의 읽기 권한이면 돼요. 소유자는 계정 이름이라 공개 저장소에서도 익명 호출은 `401`이에요(`cargo owner`는
+  늘 토큰을 보내요). 응답 `{"users":[{id, login, name: null}]}`. 추가·삭제 본문은 `{"users":[...]}`, 응답은 `{"ok":true,"msg":…}`.
 * 없는 사용자가 하나라도 있으면 아무것도 바꾸지 않고 404, 없는 크레이트도 404예요. 초대 절차 없이 바로 소유자가 돼요.
 * 소유자를 모두 지우는 요청은 400이에요. 소유자가 0명이면 다시 모든 쓰기 사용자에게 열리기 때문이에요.
   사용자를 지우면 그 사용자의 소유 기록도 지워져서, 마지막 소유자를 지우면 크레이트는 소유자 없는 상태로 돌아가요.
@@ -329,22 +349,31 @@ Cargo는 sparse index 방식만 지원해요(`formats/cargo.yaml`, `goatgan-form
   아닌 레지스트리를 검색할 때 토큰을 보내지 않아서, 숨김 Cargo 저장소의 `cargo search`는 `cargo login`을 해 두어도 비어요.
 * 이름을 알고 받는 메타데이터(`maven-metadata.xml`, packument, Cargo index, Docker `tags/list`, NuGet registration)는 목록이 아니라
   읽기예요. 숨김에서도 익명으로 받아요. 숨김 저장소에서 막는 것은 검색과 둘러보기(Maven 디렉터리 목록)뿐이에요.
-* 둘러보기 화면과 검색(5장)은 `visibility::listed`를 따라요. 저장소 목록과 내용 모두 익명에게는 공개만, 로그인한 사용자에게는
-  읽기 권한이 있는 것만 보여 줘요. 비활성 저장소는 관리 목록(위 표의 첫 줄)에만 상태와 함께 두고 다른 사용자의 목록과 검색에서는 빼요.
+* 둘러보기 화면의 저장소 목록과 검색(5장)은 `visibility::listed`를 따라요. 익명에게는 공개만, 로그인한 사용자에게는 읽기 권한이
+  있는 것만 보여 줘요. 이름으로 연 저장소의 내용은 다운로드처럼 읽을 수 있으면 보여서, 숨김 저장소도 이름을 알면 익명으로 둘러봐요(5.5).
+  비활성 저장소는 관리 목록(위 표의 첫 줄)에만 상태와 함께 두고 다른 사용자의 목록과 검색에서는 빼요.
+
+**없는 저장소**. 익명 호출자는 없는 이름과 읽을 수 없는 저장소를 구별하지 못해요. `/repository/{repo}/…`의 모든 메서드,
+`/v2/`, 둘러보기 REST(5.5)에서 둘 다 `401`이고, 비공개 저장소는 비활성이어도 같아요. 로그인한 사용자에게는 없으면 `404`예요.
+클라이언트가 자격 증명 없이 먼저 부르는 경로만 예외라서 그 이름의 저장소가 있다는 것이 드러나요: NuGet 서비스 인덱스와
+npm 로그인 경로(3.2).
 
 **비활성**. 콘솔 명령 `repo.setActive { name, active }`나 `PUT /api/admin/repos/{name}/active`(본문 `{ "active": false }`)로 바꿔요.
 감사 기록 `repo.disable`·`repo.enable`(대상은 저장소 이름)과 `repos`의 `upsert`가 남고, 이미 그 상태면 아무 일도 하지 않아요.
 `settings`와 따로 저장해서(`repositories.active`) 설정을 바꿔도 상태는 그대로예요.
 
-* `/repository/{repo}/…`의 모든 메서드가 `403 repository is disabled`예요. 익명, 로그인, admin 모두 같고 인증보다 먼저 답해요.
+* `/repository/{repo}/…`의 모든 메서드가 `403 repository is disabled`예요. 익명, 로그인, admin 모두 같고 권한보다 먼저 답해요.
+  보낸 자격 증명은 먼저 확인하고, 익명 호출자에게 비공개 저장소는 비활성이어도 `401`이에요(아래 "없는 저장소").
   npm 로그인 경로(`-/user/…`, `-/v1/login`, `-/v1/done/…`, 브라우저 로그인 화면과 제출)와 검색도 같아요.
-* `/v2/`는 `403 DENIED`예요. 저장소의 도메인(`docker.domain`)으로 오면 핑과 `/v2/token`도 403이에요. 다른 호스트의 `/v2/token`은
+* `/v2/`는 `403 DENIED`예요. 익명 규칙은 위와 같아요. 저장소의 도메인(`docker.domain`)으로 오면 핑과 `/v2/token`도 403이에요. 다른 호스트의 `/v2/token`은
   토큰은 주지만 비활성 저장소의 권한을 담지 않아요. cross-mount의 `from`이 비활성이면 연결하지 않고 업로드 세션을 열어요.
 * group은 비활성 멤버를 없는 것처럼 건너뛰어요(첫 히트, 병합과 그 체크섬, 검색, referrers, proxy 멤버의 캐시와 upstream 요청).
-  중첩 group도 같고, 남는 멤버에 없으면 404예요.
+  중첩 group도 같고, 남는 멤버에 없으면 404예요. 다만 hosted 우선(3.1)은 남아요. 비활성 hosted 멤버가 가진 패키지는 뒤의
+  proxy 멤버에서도 받지 않아서, hosted를 꺼 둔 동안 같은 이름의 공개 패키지가 대신 나가지 않아요.
 * 내용을 읽거나 넣는 작업은 `409 conflict`예요: 폴더·아카이브 반입, Maven 좌표 올리기, 캐시 만료, 정리(미리보기 포함), 번들
   내보내기(저장소를 적었을 때)와 가져오기(대상). 저장소를 적지 않은 내보내기는 비활성 저장소를 빼고, 주기 정리는 돌지 않아요.
-* 관리는 계속 돼요: 설정 보기·바꾸기, 파일 목록과 삭제, 네거티브 캐시 비우기, 저장소 삭제. 블롭 GC와 검증은 비활성 저장소의
+* 관리는 계속 돼요: 설정 보기·바꾸기, 콘솔의 파일 목록과 삭제, 네거티브 캐시 비우기, 저장소 삭제. MCP `assets.list`는 클라이언트
+  읽기라서 `conflict`예요. 블롭 GC와 검증은 비활성 저장소의
   파일도 지키고 확인해요.
 * 이미 처리 중인 요청과 작업은 설정 변경 때처럼 시작할 때의 정의로 끝나요. 도는 반입이나 번들 가져오기를 바로 멈추려면
   작업을 멈춰요(`jobs.cancel`).
@@ -395,10 +424,16 @@ repositories:
 
 * `allow: false`는 업로드 전에(본문을 읽기 전 `check_put`) 거절해요. 체크섬·서명(`ttl: inherit` 룰)은 원래 파일의 룰도 따라서
   SNAPSHOT jar를 막으면 그 `.sha1`도 막혀요. 아티팩트 수준 `maven-metadata.xml`은 버전이 아니라서 어느 쪽에서도 받아요.
-  반입과 번들 가져오기도 같은 검사를 지나서 막힌 파일은 실패로 세요.
+  반입과 번들 가져오기도 같은 검사를 지나서 막힌 파일은 실패로 세요. Docker blob mount도 같은 검사를 지나고, 막히면
+  클라이언트가 내용을 올리는 흐름(202)으로 가서 그 업로드가 거절돼요.
 * 정책 위반은 400이에요. 쓰기 권한이 없는 403과 구별되고, 서비스 오류 종류를 늘리지 않으려는 결정이에요.
-* `requireToken`은 `/repository/{repo}/{path}` PUT에서 확인해요. 비밀번호 로그인(Basic 비밀번호, 콘솔 세션)이면 401이고,
-  `goatgan_` 토큰(Basic의 비밀번호 자리나 Bearer)이면 지나가요. 콘솔의 파일 올리기도 같은 PUT이라 막혀요. 관리 API의
+* `requireToken`은 `/repository/{repo}/{path}` PUT과 아래의 포맷 요청에서 확인해요. 비밀번호 로그인(Basic 비밀번호,
+  콘솔 세션)이면 401이고, `goatgan_` 토큰(Basic의 비밀번호 자리나 Bearer)이면 지나가요. 콘솔의 파일 올리기도 같은 PUT이라
+  막혀요. 삭제에는 적용하지 않아요.
+* 포맷이 직접 답하는 쓰기 요청(npm publish·dist-tag, `cargo publish`·yank, NuGet push)은 요청 주소가 아니라 저장하는
+  파일마다 그 파일의 룰로 `allow`와 `requireToken`을 확인해요. 예를 들어 npm `tarball` 룰의 `requireToken`은 비밀번호로
+  한 `npm publish`를 401로 막고, 그 요청이 이미 저장한 파일은 지워요. 일반 업로드 뒤 포맷 훅이 다시 만드는 파생 파일
+  (Maven `maven-metadata.xml` 등)은 검사하지 않아요. 관리 API의
   Maven 좌표 업로드(`/api/admin/repos/{name}/upload/maven`), 반입, 번들 가져오기에는 적용하지 않아요.
 * POM이 경로의 좌표와 맞는지 확인해요(`validate_pom`, 400).
 
@@ -492,8 +527,10 @@ WWW-Authenticate: Bearer realm="<server.baseUrl>/v2/token",service="<baseUrl의 
   proxy가 처음 받는 blob도 다 받아 저장한 뒤 범위만 보내요.
 * 업로드: monolithic(`POST ...?digest=`), chunked(`POST` → `PATCH`… → `PUT ?digest=`, `Content-Range` 확인과 `416`,
   상태 `GET`, 취소 `DELETE`), cross-mount(`POST ?mount=<digest>&from=<저장소>/<이미지>`). mount는 읽기 권한이 있는
-  저장소(hosted나 proxy 캐시)에 blob이 있으면 바이트 복사 없이 자산만 연결하고, 없으면 일반 업로드 세션을 열어요.
+  저장소(hosted나 proxy 캐시)에 blob이 있으면 바이트 복사 없이 자산만 연결하고, 없거나 대상 저장소의 `blob` 룰이
+  업로드를 받지 않으면 일반 업로드 세션을 열어요.
 * 업로드 세션은 메모리에 있어요. 1시간 동안 쓰지 않으면 정리하고, 재시작하면 사라져서 클라이언트가 처음부터 다시 올려요.
+  한 사용자가 동시에 열 수 있는 세션은 256개이고, 넘으면 `429 TOOMANYREQUESTS`예요(끝내거나 `DELETE`로 취소하면 다시 열려요).
   본문은 데이터 폴더의 스풀 폴더(2.1)에 이어 쓰며 sha256을 계산해요(크기 제한 없음).
 * manifest PUT은 4MiB 이하, `schemaVersion: 2`, OCI manifest/index와 Docker schema 2/manifest list만 받아요.
   참조하는 blob(`MANIFEST_BLOB_UNKNOWN`)과 index의 하위 manifest(`MANIFEST_UNKNOWN`)가 같은 이미지에 먼저 있어야 해요.
@@ -639,7 +676,8 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 * `system_manager`는 사용자 API로 사용자·권한·남의 토큰을 보지도 바꾸지도 못해요. 감사 기록(`system:read`)에는 사용자
   이름과 권한 변경이 남아 있고, 저장소를 지우면 그 저장소의 권한도 함께 지워져요.
 * 서버의 파일을 읽는 반입(`import`의 `path`, `bundles/import`의 `path`)은 `admin`만 해요. 데이터 폴더(`setup.code`, DB)를
-  저장소로 반입해 읽을 수 있기 때문이에요.
+  저장소로 반입해 읽을 수 있기 때문이에요. 서버 폴더 반입은 링크를 따라가지 않고, 파일을 연 뒤 실제 위치가 반입 폴더
+  안인지 확인해요. 폴더에 쓸 수 있는 사람이 목록을 만든 뒤 파일이나 폴더를 링크로 바꿔도 밖의 파일은 읽지 않아요.
 * 역할을 올리면 그 계정의 기존 비밀번호와 토큰, 이메일로 받는 재설정 링크가 새 권한을 얻어요. `user_manager`가 만든 계정을
   올릴 때는 비밀번호를 바꾸고 이메일과 토큰을 확인해요. 이메일은 콘솔 화면에 보이지 않아서 `GET /api/admin/users`로 봐요.
 * 콘솔 세션은 `admin`에게만 만들고, 그 사용자가 `admin`에서 빠지면 남은 세션은 아무 권한도 없어요. 새 역할의 권한이 쿠키로
@@ -647,9 +685,11 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 * **`repo:edit`는 센 스코프예요.** `read`·`write` 없이도 설정으로 저장소가 무엇을 제공하고 누가 읽는지를 바꿔요. 익명 읽기를
   켜면 내용이 공개되고, 프록시 주소를 바꾸면 이후에 받는 파일의 출처가 바뀌고, 캐시를 만료시키고, group 멤버 순서를 바꾸고,
   저장소를 비활성화하거나 다시 켜요. 내용을 보호해야 하는 자동화에는 주지 않아요.
-* 남는 위험: 저장소 설정을 바꿀 수 있으면(`system_manager`, `repo:edit`) 프록시 주소를 바꿔 저장된 원격 비밀번호를 다른
-  서버로 보내게 할 수 있어요(비밀번호를 비워 보내면 저장된 비밀번호를 유지해요). 저장소를 만들거나 바꾸면 서버가 내부망
-  주소로 요청하게 할 수도 있어요.
+* 저장된 원격 비밀번호와 토큰은 프록시 주소의 출처(scheme, 호스트, 포트)가 같을 때만 유지해요. 주소를 다른 서버로
+  바꾸면 비밀번호를 함께 보내야 해서, 설정만 바꿀 수 있는 사람이 저장된 값을 다른 서버로 보내지 못해요.
+* 남는 위험: 저장소를 만들거나 바꾸면 서버가 내부망 주소로 요청하게 할 수 있어요. 내부 저장소를 원격으로 쓰는 구성을
+  위해 주소를 막지 않아요. 리다이렉트 검사(3.1)는 주소에 적힌 IP만 봐서, 이름이 내부 주소로 풀리는 호스트로 가는
+  리다이렉트는 막지 못해요.
 
 **관리 요청에 필요한 것** (`/api/admin/…`). "스코프"는 토큰에 필요한 것이고, "역할"은 비밀번호 로그인과 토큰 소유자에게
 필요한 것이에요. `A` = `admin`, `S` = `system_manager`, `U` = `user_manager`. `repo:edit`가 필요한 곳은 그 저장소의
@@ -702,7 +742,8 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 | `GET /api/account/options`, `POST /api/account/password-reset/{request,check,confirm}`, `GET`·`POST /api/setup` | 없음 | 로그인 없이 | 4장 |
 
 관리 API 밖: `GET /metrics`(익명 허용이 꺼진 경우)는 `admin` 소유자의 아무 토큰이나 비밀번호, 또는 `system:read`를 가진
-`system_manager`가 읽어요. Cargo의 publish·yank·owner에서 크레이트 소유자 규칙을 건너뛰는 것은 `admin` 역할뿐이에요.
+`system_manager`가 읽어요(아무 스코프도 없는 토큰은 안 돼요). Cargo의 publish·yank·owner에서 크레이트 소유자 규칙을
+건너뛰는 것은 `admin` 역할뿐이고, 토큰이면 `admin` 스코프도 있어야 해요. hosted Cargo 저장소의 파일을 직접 지우는 것도 같아요.
 파일 삭제(`DELETE /repository/…`, 관리 API의 파일 삭제·정리·반입)는 소유자를 보지 않고 저장소 쓰기 권한으로 해요.
 
 **정한 것**
@@ -823,6 +864,9 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
   * **서버 PC에서 열면 코드가 필요 없어요.** 접속한 주소가 루프백이고, `Host`가 `localhost`나 루프백 IP이고,
     프록시 헤더(`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`)가 없을 때예요. `GET /api/setup`의
     `codeRequired`가 `false`이면 화면이 코드 칸을 숨겨요. 리버스 프록시를 거친 요청은 같은 PC에서 왔어도 코드를 받아요.
+    전달 헤더를 붙이지 않는 같은 PC의 프록시(헤더 설정 없는 `proxy_pass`, TCP 전달)는 구별할 수 없어서, 그 주소를
+    `server.trustedProxies`에 적어야 해요. 상대 주소가 그 목록에 있으면 코드를 받아요.
+    서버 PC의 다른 로컬 사용자도 코드 없이 만들 수 있으니, 여러 사람이 쓰는 PC에서는 사용자를 먼저 만들어 두세요(`goatgan setup`).
   * 다른 PC에서 열면 설정 코드가 있어야 만들 수 있어서, 포트가 열려 있어도 서버 파일이나 로그를 못 보는 사람은 관리자가 될 수 없어요.
     틀린 코드는 로그인 실패처럼 클라이언트 주소마다 세서 늦춰요(`429` + `Retry-After`).
   * 주소 값이 틀리면 관리자를 만들기 전에 `400`으로 답해요. 관리자를 만든 뒤 새 포트를 열지 못하면 관리자는 그대로 두고
@@ -838,7 +882,7 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 * 비밀번호는 DB에만 있어요. 파일로 남기지 않아요.
 * **비밀번호를 잊으면**: `goatgan reset-password <아이디> [--password-stdin]`이 새 비밀번호를 정해요. 관리 REST의 비밀번호 변경과 같은
   코드(`ops::account::change_password`)라 비밀번호 규칙을 지키고, 그 사용자의 콘솔 세션과 재설정 링크를 지우고, 감사 기록
-  `user.password`(사용자 `cli`)를 남겨요. 서버가 실행 중이어도 돼요.
+  `user.password`(사용자 `cli`)를 남겨요. 서버가 실행 중이어도 돼요. 그 서버에 열린 그 사용자의 콘솔 연결은 20초 안에 닫혀요.
 * 브라우저가 보낸 `POST /api/setup`은 `Origin`이 `server.baseUrl`, `localhost`, IP 주소 중 하나여야 해요(아니면 403).
   바깥 사이트가 DNS rebinding으로 이 서버를 같은 출처처럼 부르지 못하게 해요. 다른 호스트 이름으로 열려면 `server.baseUrl`을
   그 주소로 적어요.
@@ -927,6 +971,8 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 * 문법: `or` < `and`(붙여 쓰면 and) < `not`, 괄호, `필드 연산자 값`.
   * 연산자는 `==` `!=` `~=`(글롭 `*` `?`) `!~`이고, 날짜 필드에만 `>` `>=` `<` `<=`를 써요.
   * 값은 따옴표(역슬래시 이스케이프)나 맨 단어예요. 글자는 대소문자 없이 비교해요.
+  * 질의 하나는 토큰(필드, 연산자, 값, 괄호, `and` `or` `not`) 512개까지이고, 괄호와 `not`은 64겹까지 겹쳐요.
+    `file` 비교는 버전마다 파일 목록을 훑는 하위 질의라서 한 질의에 8번까지예요.
 * 필드(괄호 안은 별명):
 
   | 필드 | 별명 |
@@ -992,7 +1038,8 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 | `GET /api/browse/repos/{repo}/tree?path=` | 폴더 바로 아래 항목(폴더 먼저, 1000개까지) |
 
 * 목록과 검색은 `visibility::listed`를 따라요. 이름으로 연 저장소는 다운로드처럼 읽을 수 있으면 보여요(숨김은 익명도 봐요).
-  못 읽으면 익명 401, 로그인 403, 없으면 404, 비활성이면 403이에요. 공개 범위는 3장 "공개 범위와 비활성"에 있어요.
+  못 읽으면 익명 401, 로그인 403이에요. 없는 이름은 로그인한 사용자에게 404, 익명에게는 못 읽는 저장소와 같은 401이에요.
+  비활성이면 403이에요. 공개 범위는 3장 "공개 범위와 비활성"에 있어요.
 * 인증은 Basic(비밀번호·토큰), Bearer, 콘솔 세션 쿠키예요.
   * 화면의 로그인은 계정 화면처럼 비밀번호를 탭의 메모리에만 두고 `Authorization`으로 보내요.
   * 콘솔에 로그인한 관리자는 그 세션으로 봐요.
@@ -1420,6 +1467,11 @@ WantedBy=multi-user.target
     ACL을 덮어쓰니(8.5), 다른 제품의 폴더와 겹치면 그 제품을 망가뜨려요. 겹치지 않게 표시 이름 폴더를 써요.
     서비스 이름 `Goatgan`과 이벤트 원본 `Goatgan`은 폴더가 아니라 그대로 써요.
   * `service install`은 ACL을 설치가 새로 만든 폴더에만 적용해요. 이미 있던 폴더는 그대로 두고 안내만 해요.
+  * `--config` 없이 기본 폴더를 쓰는데 그 폴더, `goatgan.yaml`, `data`가 이미 있으면, 소유자가 SYSTEM·Administrators·TrustedInstaller가
+    아니거나 자기 ACL이 Everyone·Authenticated Users·Users·INTERACTIVE에게 쓰기·지우기·권한 바꾸기를 주면 설치를 거절해요.
+    일반 사용자도 `%ProgramData%` 아래에 폴더를 만들 수 있어서, 미리 만든 폴더와 `goatgan.yaml`을 LocalSystem 서비스가 쓰게 되기 때문이에요.
+* `service install`은 `goatgan.exe`와 그 폴더에도 같은 검사를 해요. 일반 사용자가 바꿀 수 있는 곳(예: `C:\` 아래에 만든 폴더는
+  Authenticated Users에게 수정 권한이 상속돼요)에 있으면 거절하고, `C:\Program Files\goatgan`처럼 관리자만 바꾸는 폴더로 옮기라고 안내해요.
   * `icacls <폴더> /inheritance:r /grant:r ...(OI)(CI)...`를 폴더에만 실행해요. Windows가 상속 항목을 안에 있는
     `goatgan.yaml`, `data`, `logs`에 전파해요. `/T`를 붙이면 파일마다 상속이 끊긴 빈 DACL이 남아 서비스가 `goatgan.yaml`을
     읽지 못해요(`os error 5`).
@@ -1573,6 +1625,8 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
   제거할 때 지워요.
 * `%ProgramData%\Goatgan Repo`의 권한은 상속을 끊고 SYSTEM·Administrators에만 모든 권한을 줘요
   (`MsiLockPermissionsEx`, SDDL `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`). `service install`과 달리 이미 있던 폴더에도 이 권한을 적용해요.
+  그 전에 지연 커스텀 액션 `GoatganTrustedFolder`(PowerShell `Get-Acl`의 SDDL)가 이미 있는 폴더, `goatgan.yaml`, `data`의 소유자가
+  SYSTEM이나 Administrators인지 확인하고, 아니면 설치를 실패시켜요. 일반 사용자가 먼저 만든 폴더와 그 안의 `goatgan.yaml`을 믿지 않아요.
 * 방화벽 규칙은 설치 때 더하지 않아요. 제거할 때(업그레이드는 빼고) 지연 커스텀 액션
   `"[SystemFolder]netsh.exe" advfirewall firewall delete rule name=Goatgan`으로 콘솔이나 `service install`이 더한 규칙을 지워요.
   규칙이 없어도 제거는 계속해요.
@@ -2013,6 +2067,8 @@ telemetry:
 * proxy upstream은 nuget.org의 flat container예요. 서비스 인덱스와 registration은 이 서버가 직접 만들어서 응답 안 주소가
   처음부터 이 서버 주소예요(`X-Forwarded-Proto`/`X-Forwarded-Host`, 없으면 `Host` 기준, 11.7).
 * `DELETE`는 버전을 지워요. 서비스 인덱스와 registration에는 `HEAD`도 응답해요.
+* push는 512 MiB, 항목 65535개, `.nuspec` 2 MiB까지예요(넘으면 413이나 400). hosted registration은 버전마다 `.nuspec`을
+  읽어 설명과 의존성을 채우는데, 2 MiB보다 큰 것(push가 아닌 일반 PUT으로 넣은 것)은 읽지 않고 빈 값으로 둬요.
 
 ### 11.4 체크섬과 Content-Type
 
@@ -2067,14 +2123,10 @@ telemetry:
 이벤트에는 원래 주소가 없어요. `Forwarded`(RFC 7239)는 주요 프록시의 기본값이 아니어서 읽지 않아요. 자세한 규칙은
 [control-ui.md](control-ui.md) 3.1절에 있어요.
 
-응답 안 주소를 만드는 `request_base`(`src/http.rs`, npm·NuGet·Cargo·OCI)는 `X-Forwarded-Proto`·`X-Forwarded-Host`를 신뢰 설정과
-상관없이 따라요. 이유예요.
-
-* 이 주소는 그 요청의 응답에만 들어가요. 만든 문서는 저장하거나 서버 안에서 캐시하지 않아서(npm packument도 요청마다
-  다시 써요) 꾸민 헤더는 보낸 사람 자신의 응답만 바꿔요. 다른 사용자나 제한, 권한에는 영향이 없어요.
-* 프록시 뒤에 두면 `trustedProxies`를 적지 않아도 클라이언트가 받는 주소가 바로 바깥 주소가 돼요.
-
-앞에 공유 HTTP 캐시를 두면 이 헤더도 캐시 키에 넣거나, 프록시에서 클라이언트가 보낸 값을 덮어써야 해요(보통 그렇게 설정해요).
+응답 안 주소를 만드는 `request_base`(`src/http.rs`, npm·NuGet·Cargo)도 `X-Forwarded-Proto`·`X-Forwarded-Host`를 믿을 수 있는
+상대가 보낸 요청에서만 따르고, 그 밖에는 `Host`와 `http`를 써요. NuGet 서비스 인덱스와 Cargo `config.json`은 클라이언트가 토큰을
+보낼 주소를 담아요. 아무 상대의 헤더나 따르면, 앞에 둔 공유 HTTP 캐시가 꾸민 주소가 든 응답을 저장해 다른 클라이언트의 토큰이
+그 주소로 갈 수 있어요. 프록시 뒤에서 클라이언트가 바깥 주소를 받으려면 프록시를 `trustedProxies`에 적어요.
 
 ### 11.8 공개 범위와 비활성
 
@@ -2135,6 +2187,14 @@ telemetry:
 워크플로는 `.github/workflows/release.yml` 하나예요. `main`의 릴리스 태그를 push할 때만 돌고, pull request와 브랜치 push에는
 돌지 않아요. 태그가 `main`에 없는 커밋이면 거절해요. Linux·Windows·macOS 패키지를 빌드해 릴리스에 올리므로 OS마다 다른
 코드(`src/host/`)가 빌드되는지도 여기서 봐요. "Run workflow"에 태그를 주면 그 릴리스를 다시 빌드해요.
+
+* `version` 작업이 `refs/tags/<태그>`를 받아 `main`에 있는지 확인한 커밋 SHA를 내보내고, 뒤의 작업은 모두 그 SHA를 빌드해요.
+  `publish`는 올리기 전에 태그가 아직 그 커밋인지 다시 확인해요.
+* 기본 `GITHUB_TOKEN` 권한은 `contents: read`예요. 릴리스를 올리는 `publish`만 `contents: write`, 이미지를 올리는 `image`만
+  `packages: write`를 받아요.
+* 서명 키는 GitHub environment `release`의 secret이에요. 서명하는 `updates`와 `publish`만 그 environment를 쓰고, environment는
+  `v*` 태그와 `main`에서만 배포를 받도록 저장소 설정에서 제한해요.
+* 외부 action은 커밋 SHA로 고정하고 버전을 주석으로 적어요.
 
 macOS 빌드는 실패해도 릴리스를 막지 않고 macOS 파일만 빠져요. 호스팅 macOS 러너를 오래 받지 못하는 때가 있어서예요.
 
@@ -2203,7 +2263,7 @@ claude mcp add --transport http goatgan http://repo.example.local:8081/mcp --hea
 | `repos.list` | 토큰이 볼 수 있는 저장소 (`GET /api/admin/repos`) | 모두 | 읽기 |
 | `repos.get` | 저장소 하나의 설정과 상태 | `system:read`나 어딘가의 `repo:edit` | 읽기 |
 | `search` | 검색 (`/api/search`) | 모두 | 읽기 |
-| `assets.list` | 폴더 한 단계 (`assets.list`) | 모두(저장소 읽기 권한을 다시 봐요) | 읽기 |
+| `assets.list` | 폴더 한 단계 (`assets.list`). 비활성 저장소는 `conflict` | 모두(저장소 읽기 권한을 다시 봐요) | 읽기 |
 | `jobs.list`, `jobs.get` | 작업 목록·상세 | `system:read` | 읽기 |
 | `audit.query` | 감사 기록 거르기 (`audit.query`) | `system:read` | 읽기 |
 | `network.status` | 네트워크 모드와 상태 | `system:read` | 읽기 |
@@ -2300,8 +2360,8 @@ mcp:
 
 ### 14.2 릴리스 서명과 업데이트 패키지
 
-* release.yml이 `SHA256SUMS`에 Ed25519로 서명해 `SHA256SUMS.sig`(64바이트 서명)를 함께 올려요. 개인키는 GitHub secret
-  `RELEASE_SIGNING_KEY`(PEM)에 있고, 공개키는 `crates/goatgan-server/update/release-keys.pem`으로 바이너리에 들어가요. 공개키는 목록이라
+* release.yml이 `SHA256SUMS`에 Ed25519로 서명해 `SHA256SUMS.sig`(64바이트 서명)를 함께 올려요. 개인키는 GitHub environment `release`의
+  secret `RELEASE_SIGNING_KEY`(PEM)에 있고, 공개키는 `crates/goatgan-server/update/release-keys.pem`으로 바이너리에 들어가요. 공개키는 목록이라
   키를 바꿀 때는 새 키를 이전 키로 서명한 릴리스에 먼저 넣어요. 공개키가 하나도 없는 빌드는 업데이트를 거절해요.
 
   ```
@@ -2320,6 +2380,8 @@ mcp:
                                            (Windows: -windows-x86_64.zip, .msi / macOS: -macos-universal.tar.gz)
   ```
 
+* tar 항목 이름은 경로 구분자(`/`, `\`)와 `:`(Windows 드라이브)가 없고 `.`으로 시작하지 않는 이름 하나여야 해요. 아니면 그 항목을
+  쓰기 전에 `bad_package`로 거절해요. 서명 확인보다 먼저 풀어도 풀 폴더 밖에는 쓰지 않아요.
 * 검증 순서: 서명(내장 공개키) → 각 파일의 sha256과 목록에 있는 파일이 모두 있는지 → `manifest.json`의 os·arch가 이 서버와 같은지 →
   설치 방식에 맞는 파일이 있는지 → 버전이 지금보다 높은지 → `minFrom` 이상인지. 거절 이유는 `bad_package`, `bad_signature`,
   `bad_checksum`, `wrong_platform`, `wrong_install`, `not_newer`, `too_old_to_upgrade_from`이에요. 크기 상한은 512 MiB예요.
@@ -2419,6 +2481,9 @@ update:
 4. **도우미**(`goatgan update apply --staged`): `request.json`을 지우고, 올라온 패키지를 root만 쓸 수 있는 폴더(Linux
    `/var/lib/goatgan-update`, Windows `%ProgramData%\Goatgan Repo\update-root`)로 **복사한 다음 다시 검증해요.** 서비스 계정이 쓸 수 있는
    폴더의 파일을 믿지 않아서, 검증과 사용 사이에 바뀌는 일을 막아요. 그 뒤 14.3의 공통 절차를 따르고 `result.json`을 써요.
+   같은 이유로 `request.json`의 버전이 semver가 아니면 아무 폴더도 건드리지 않고 실패로 끝내고, 지울 백업은 `backup.json`에 적힌
+   경로가 아니라 그 파일이 있는 `backups/` 아래 폴더예요. 이 폴더에 쓰는 파일(`*.json.tmp`, 백업 폴더와 DB 복사본)은 늘 새로 만들어서
+   미리 놓인 링크를 따라 쓰지 않아요.
 5. **결과**: 새로 뜬 서버가 `result.json`을 감사 기록으로 옮기고, `GET /api/admin/update`의 `last`로 보여 줘요.
 
 **콘솔 화면** (메뉴 "업데이트", `#/update`)

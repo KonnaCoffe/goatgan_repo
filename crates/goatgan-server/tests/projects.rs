@@ -263,8 +263,13 @@ async fn lists_and_search_follow_visibility() {
         e.get("/api/browse/repos/secret", false).await.status(),
         StatusCode::UNAUTHORIZED
     );
+    // A missing name looks the same as a private one without credentials.
     assert_eq!(
         e.get("/api/browse/repos/nope", false).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        e.get("/api/browse/repos/nope", true).await.status(),
         StatusCode::NOT_FOUND
     );
     // A group's page names only the members the caller may list.

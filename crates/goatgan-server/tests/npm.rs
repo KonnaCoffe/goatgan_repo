@@ -134,10 +134,26 @@ impl Env {
         headers: &[(&str, &str)],
         body: impl Into<Body>,
     ) -> axum::response::Response {
+        self.send_from(None, method, uri, headers, body).await
+    }
+
+    /// [`Env::send`] over a connection from `peer`.
+    async fn send_from(
+        &self,
+        peer: Option<&str>,
+        method: &str,
+        uri: &str,
+        headers: &[(&str, &str)],
+        body: impl Into<Body>,
+    ) -> axum::response::Response {
         let mut req = Request::builder()
             .method(method)
             .uri(uri)
             .header("host", HOST);
+        if let Some(peer) = peer {
+            let addr: std::net::SocketAddr = format!("{peer}:40000").parse().unwrap();
+            req = req.extension(axum::extract::ConnectInfo(addr));
+        }
         for (k, v) in headers {
             req = req.header(*k, *v);
         }
@@ -642,6 +658,15 @@ async fn group_merges_hosted_and_proxy() {
     let doc = publish_doc("x", "1.0.0", b"x", latest("1.0.0"));
     e.want("PUT", &format!("{public}x"), e.admin(), &doc, 405)
         .await;
+
+    // Disabling the hosted member does not hand its names to the upstream.
+    goatgan_server::ops::repo_active::set_active(&e.svc, "admin", "npm-hosted", false)
+        .await
+        .unwrap();
+    e.want("GET", &format!("{public}left-pad"), None, "", 404)
+        .await;
+    e.want("GET", &upstream, None, "", 404).await;
+    e.want("GET", nested, e.admin(), "", 404).await;
 }
 
 fn two_version_doc(name: &str, good: &str, bad: &str) -> String {
@@ -703,6 +728,16 @@ async fn failed_publish_leaves_nothing_behind() {
     e.want("GET", &h("y/-/y-1.0.0.tgz"), e.admin(), "", 404)
         .await;
 
+    // a package document over 16 MiB is refused and its tarball rolled back
+    let mut huge: Value =
+        serde_json::from_str(&publish_doc("huge", "1.0.0", b"t", latest("1.0.0"))).unwrap();
+    huge["readme"] = "x".repeat(16 << 20).into();
+    let got = e.want("PUT", &h("huge"), e.admin(), &huge.to_string(), 413).await;
+    assert!(String::from_utf8_lossy(&got).contains("larger than"));
+    e.want("GET", &h("huge"), e.admin(), "", 404).await;
+    e.want("GET", &h("huge/-/huge-1.0.0.tgz"), e.admin(), "", 404)
+        .await;
+
     // not JSON at all
     e.want("PUT", &h("z"), e.admin(), "{\"name\":", 400).await;
 
@@ -714,6 +749,30 @@ async fn failed_publish_leaves_nothing_behind() {
             .await,
         b"real"
     );
+}
+
+/// A publish stores each file under its rule's write policy, though the
+/// publish URL names the package document.
+#[tokio::test]
+async fn publish_follows_the_tarball_rule() {
+    let e = setup_with(
+        "  - { name: npm-token, format: npm, kind: hosted, ruleOverrides: { tarball: { write: { requireToken: true } } } }
+  - { name: npm-closed, format: npm, kind: hosted, ruleOverrides: { tarball: { write: { allow: false } } } }
+",
+    )
+    .await;
+    let doc = publish_doc("ruled", "1.0.0", b"t", latest("1.0.0"));
+    let token = e.token(&["read", "write"]).await;
+    e.want("PUT", "/repository/npm-token/ruled", e.admin(), &doc, 401)
+        .await;
+    e.want("GET", "/repository/npm-token/ruled", e.admin(), "", 404)
+        .await;
+    e.want("PUT", "/repository/npm-token/ruled", Some(&token), &doc, 201)
+        .await;
+    e.want("PUT", "/repository/npm-closed/ruled", Some(&token), &doc, 400)
+        .await;
+    let tgz = "/repository/npm-closed/ruled/-/ruled-1.0.0.tgz";
+    e.want("GET", tgz, e.admin(), "", 404).await;
 }
 
 /// The tarball a client downloads must be byte-identical to what it published,
@@ -796,8 +855,8 @@ async fn group_documents_follow_every_change() {
 
 #[tokio::test]
 async fn rewritten_urls_follow_the_request_address() {
-    let e = setup().await;
-    let tarball_for = |fwd: Option<&'static str>| {
+    let e = setup_with("server: { trustedProxies: ['10.0.0.0/8'] }").await;
+    let tarball_for = |peer: &'static str, fwd: Option<&'static str>| {
         let e = &e;
         async move {
             let mut headers = vec![("authorization", e.admin.as_str())];
@@ -806,7 +865,13 @@ async fn rewritten_urls_follow_the_request_address() {
                 headers.push(("x-forwarded-proto", "https"));
             }
             let resp = e
-                .send("GET", "/repository/npmjs/left-pad", &headers, Body::empty())
+                .send_from(
+                    Some(peer),
+                    "GET",
+                    "/repository/npmjs/left-pad",
+                    &headers,
+                    Body::empty(),
+                )
                 .await;
             let b = resp.into_body().collect().await.unwrap().to_bytes();
             let pk: Value = serde_json::from_slice(&b).unwrap();
@@ -818,10 +883,19 @@ async fn rewritten_urls_follow_the_request_address() {
     };
     let direct = format!("http://{HOST}/repository/npmjs/left-pad/-/left-pad-1.3.0.tgz");
     let proxied = "https://registry.corp.example/repository/npmjs/left-pad/-/left-pad-1.3.0.tgz";
+    let proxy = "10.0.0.1";
     for _ in 0..3 {
-        assert_eq!(tarball_for(None).await, direct);
-        assert_eq!(tarball_for(Some("registry.corp.example")).await, proxied);
+        assert_eq!(tarball_for(proxy, None).await, direct);
+        assert_eq!(
+            tarball_for(proxy, Some("registry.corp.example")).await,
+            proxied
+        );
     }
+    // Anyone else's forwarded address is not believed.
+    assert_eq!(
+        tarball_for("192.0.2.9", Some("evil.example")).await,
+        direct
+    );
 }
 
 /// What the console was told about each request so far: (repo, via, outcome).
@@ -1207,6 +1281,34 @@ async fn web_login_round_trip() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
+#[tokio::test]
+async fn one_client_cannot_fill_the_pending_web_logins() {
+    let e = setup_with("server: { baseUrl: 'https://repo.example/' }").await;
+    let start = |peer: &'static str| {
+        let e = &e;
+        async move {
+            e.send_from(
+                Some(peer),
+                "POST",
+                "/repository/npm-public/-/v1/login",
+                &[],
+                "{}",
+            )
+            .await
+            .status()
+        }
+    };
+    for _ in 0..10 {
+        assert_eq!(start("192.0.2.1").await, StatusCode::OK);
+    }
+    assert_eq!(start("192.0.2.1").await, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        start("192.0.2.2").await,
+        StatusCode::OK,
+        "other clients still log in"
+    );
+}
+
 async fn search(e: &Env, repo: &str, query: &str, auth: Option<&str>) -> (Vec<String>, u64) {
     let v = e
         .json(&format!("/repository/{repo}/-/v1/search?{query}"), auth)
@@ -1247,6 +1349,10 @@ async fn search_hosted_proxy_and_group() {
         .await;
     }
     let admin = e.admin();
+
+    let long = format!("/repository/npm-hosted/-/v1/search?text={}", "a+".repeat(513));
+    let got = e.want("GET", &long, admin, "", 400).await;
+    assert!(String::from_utf8_lossy(&got).contains("longer than"));
 
     // Hosted: name, description and keywords; names first, then the rest.
     let (names, total) = search(&e, "npm-hosted", "text=pad", admin).await;

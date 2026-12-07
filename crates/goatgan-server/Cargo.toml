@@ -28,9 +28,9 @@ flate2 = "1.1.11"
 futures = "0.3.34"
 getrandom = "0.4.3"
 hex = "0.4.3"
-goatgan-formats = { version = "0.3.0", path = "../goatgan-formats" }
-goatgan-rules = { version = "0.3.0", path = "../goatgan-rules" }
-goatgan-storage = { version = "0.3.0", path = "../goatgan-storage" }
+goatgan-formats = { version = "0.3.1", path = "../goatgan-formats" }
+goatgan-rules = { version = "0.3.1", path = "../goatgan-rules" }
+goatgan-storage = { version = "0.3.1", path = "../goatgan-storage" }
 lettre = { version = "0.11.24", default-features = false, features = ["aws-lc-rs", "builder", "hostname", "rustls-platform-verifier", "smtp-transport", "tokio1-rustls"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 rpassword = "7.5.4"
@@ -79,7 +79,7 @@ libc = "0.2.191"
 
 [target."cfg(windows)".dependencies]
 windows-service = "0.8.1"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_EventLog", "Win32_System_Registry"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_EventLog", "Win32_System_Registry"] }
 
 [build-dependencies]
 embed-resource = "3.0.12"

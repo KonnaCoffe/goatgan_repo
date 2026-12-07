@@ -172,7 +172,11 @@ async fn metrics(State(st): State<AppState>, headers: HeaderMap) -> Response {
             }
             // Any scope of an admin will do: metrics change nothing, but name
             // every repository. Others need to be allowed to read the system.
-            Ok(Some(p)) if p.role != "admin" && !p.may(Permission::SystemRead) => {
+            // A token holding no scope at all has no rights.
+            Ok(Some(p))
+                if !(p.role == "admin" && p.scopes.as_ref().is_none_or(|s| !s.is_empty()))
+                    && !p.may(Permission::SystemRead) =>
+            {
                 return (StatusCode::FORBIDDEN, "admin or system:read only\n").into_response()
             }
             Ok(Some(_)) => {}

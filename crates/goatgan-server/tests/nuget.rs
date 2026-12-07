@@ -81,6 +81,8 @@ network: {{ mode: online }}
 repositories:
   - {{ name: nuget-org, format: nuget, kind: proxy, proxy: {{ url: "{up}" }} }}
   - {{ name: nuget-hosted, format: nuget, kind: hosted }}
+  - {{ name: nuget-token, format: nuget, kind: hosted, ruleOverrides: {{ nupkg: {{ write: {{ requireToken: true }} }} }} }}
+  - {{ name: nuget-closed, format: nuget, kind: hosted, ruleOverrides: {{ nupkg: {{ write: {{ allow: false }} }} }} }}
   - name: nuget-public
     format: nuget
     kind: group
@@ -175,14 +177,24 @@ impl Env {
 
     /// Pushes like `dotnet nuget push`: multipart PUT with the API key header.
     async fn push(&self, repo: &str, pkg: &[u8], key: Option<&str>, trailing_slash: bool) -> u16 {
+        let auth = key.map(|k| ("x-nuget-apikey", k));
+        self.push_as(repo, pkg, auth, trailing_slash).await
+    }
+
+    /// Pushes with `auth` as the credential header.
+    async fn push_as(
+        &self,
+        repo: &str,
+        pkg: &[u8],
+        auth: Option<(&str, &str)>,
+        trailing_slash: bool,
+    ) -> u16 {
         let mut body = b"--BoUnDaRy\r\nContent-Type: application/octet-stream\r\nContent-Disposition: form-data; name=package; filename=package.nupkg; filename*=utf-8''package.nupkg\r\n\r\n".to_vec();
         body.extend_from_slice(pkg);
         body.extend_from_slice(b"\r\n--BoUnDaRy--\r\n");
         let slash = if trailing_slash { "/" } else { "" };
         let mut h = vec![("content-type", "multipart/form-data; boundary=\"BoUnDaRy\"")];
-        if let Some(k) = key {
-            h.push(("x-nuget-apikey", k));
-        }
+        h.extend(auth);
         self.call(
             "PUT",
             &format!("/repository/{repo}/v2/package{slash}"),
@@ -219,7 +231,7 @@ async fn service_index_by_kind() {
         .await
         .to_string();
     assert!(group.contains("PackageBaseAddress/3.0.0"), "{group}");
-    // Behind a reverse proxy the forwarded origin is used.
+    // A forwarded origin from a peer that is not a trusted proxy is ignored.
     let (_, fwd) = e
         .call(
             "GET",
@@ -231,8 +243,9 @@ async fn service_index_by_kind() {
             Vec::new(),
         )
         .await;
-    assert!(String::from_utf8_lossy(&fwd)
-        .contains("https://pkg.example.com/repository/nuget-org/v3/flatcontainer/"));
+    let fwd = String::from_utf8_lossy(&fwd);
+    assert!(!fwd.contains("pkg.example.com"), "{fwd}");
+    assert!(fwd.contains(&format!("{}/repository/nuget-org/v3/flatcontainer/", e.base)));
 
     e.want(
         "GET",
@@ -404,6 +417,21 @@ async fn push_restore_delete() {
     );
 }
 
+/// A push stores each file under its rule's write policy, though the push URL
+/// itself matches no rule.
+#[tokio::test]
+async fn push_follows_the_package_rule() {
+    let e = setup().await;
+    let pkg = nupkg("Acme.Rules", "1.0.0", "", b"MZ");
+    let password = Some(("authorization", e.admin.as_str()));
+    let key = Some(("x-nuget-apikey", e.key.as_str()));
+    assert_eq!(e.push_as("nuget-token", &pkg, password, false).await, 401);
+    assert_eq!(e.push_as("nuget-token", &pkg, key, false).await, 201);
+    assert_eq!(e.push_as("nuget-closed", &pkg, key, false).await, 400);
+    let closed = e.svc.repo("nuget-closed").unwrap();
+    assert!(e.svc.db.list_assets(closed.id, "").await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn proxy_and_group() {
     let e = setup().await;
@@ -536,6 +564,46 @@ async fn direct_file_delete_updates_version_list() {
         )
         .await;
     assert_eq!(idx, br#"{"versions":["1.0.0"]}"#);
+}
+
+/// A .nuspec stored by a plain PUT is not size-checked like a push, so
+/// registration skips one over the push limit instead of reading it.
+#[tokio::test]
+async fn registration_skips_oversized_nuspecs() {
+    let e = setup().await;
+    let key = e.key.clone();
+    let p = nupkg("Fat", "1.0.0", "", b"MZ");
+    assert_eq!(e.push("nuget-hosted", &p, Some(&key), false).await, 201);
+    let reg = "/repository/nuget-hosted/v3/registration/fat/index.json";
+    let auth = [("x-nuget-apikey", key.as_str())];
+    let entry = |v: &Value| v["items"][0]["items"][0]["catalogEntry"].clone();
+    let before: Value = serde_json::from_slice(&e.want("GET", reg, &auth, 200).await).unwrap();
+    assert_eq!(entry(&before)["id"], "Fat");
+
+    let big = format!(
+        "<?xml version=\"1.0\"?><package><metadata><id>Fat</id><version>1.0.0</version>\
+         <description>{}</description></metadata></package>",
+        "d".repeat(3 << 20)
+    );
+    // A plain PUT into a new version folder, which push would never store.
+    for (path, data) in [
+        ("fat/2.0.0/fat.nuspec", big.into_bytes()),
+        ("fat/2.0.0/fat.2.0.0.nupkg", b"PK".to_vec()),
+    ] {
+        let (s, body) = e
+            .call("PUT", &format!("/repository/nuget-hosted/{path}"), &auth, data)
+            .await;
+        assert!(s.is_success(), "{path} {s}: {}", String::from_utf8_lossy(&body));
+    }
+    let after: Value = serde_json::from_slice(&e.want("GET", reg, &auth, 200).await).unwrap();
+    let entries = after["items"][0]["items"].as_array().unwrap();
+    let v2 = entries
+        .iter()
+        .map(|i| &i["catalogEntry"])
+        .find(|c| c["version"] == "2.0.0")
+        .expect("2.0.0 listed");
+    assert_eq!(v2["description"], "");
+    assert_eq!(entry(&after)["id"], "Fat");
 }
 
 #[tokio::test]

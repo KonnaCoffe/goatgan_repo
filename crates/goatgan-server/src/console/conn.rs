@@ -8,7 +8,10 @@ use axum::extract::ws::{close_code, CloseFrame, Message, Utf8Bytes, WebSocket};
 use futures::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::broadcast::{
+    self,
+    error::{RecvError, TryRecvError},
+};
 
 use super::{commands, views, Console};
 use crate::auth::Principal;
@@ -51,10 +54,17 @@ struct Conn {
     replies: VecDeque<(String, Value)>,
 }
 
-pub(super) async fn run(console: Arc<Console>, who: Principal, from: String, socket: WebSocket) {
+/// `revoked` was subscribed before `who`'s credentials were checked, so it
+/// holds every revocation since.
+pub(super) async fn run(
+    console: Arc<Console>,
+    who: Principal,
+    mut revoked: broadcast::Receiver<Revoked>,
+    from: String,
+    socket: WebSocket,
+) {
     let (mut tx, mut rx) = socket.split();
     let mut events = console.svc.events.subscribe();
-    let mut revoked = console.svc.events.revocations();
     let mut c = Conn {
         console: console.clone(),
         who,
@@ -62,6 +72,25 @@ pub(super) async fn run(console: Arc<Console>, who: Principal, from: String, soc
         subs: HashMap::new(),
         replies: VecDeque::new(),
     };
+    let close = |code: u16, reason: &'static str| {
+        Message::Close(Some(CloseFrame {
+            code,
+            reason: Utf8Bytes::from_static(reason),
+        }))
+    };
+    let revoked_already = loop {
+        match revoked.try_recv() {
+            Ok(r) if c.revoked_by(r) => break true,
+            Ok(_) => {}
+            Err(TryRecvError::Lagged(_)) => break true,
+            Err(_) => break false,
+        }
+    };
+    let row = user_row(&console, &c.who).await;
+    if revoked_already || row.is_none() {
+        let _ = tx.send(close(CLOSE_REVOKED, "credentials revoked")).await;
+        return;
+    }
     tracing::info!(user = %c.who.username, client = %from, "console connected");
     let hello = json!({
         "type": "hello",
@@ -78,12 +107,6 @@ pub(super) async fn run(console: Arc<Console>, who: Principal, from: String, soc
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
     let mut last_pong = Instant::now();
-    let close = |code: u16, reason: &'static str| {
-        Message::Close(Some(CloseFrame {
-            code,
-            reason: Utf8Bytes::from_static(reason),
-        }))
-    };
 
     loop {
         tokio::select! {
@@ -132,9 +155,7 @@ pub(super) async fn run(console: Arc<Console>, who: Principal, from: String, soc
             r = revoked.recv() => {
                 // Missing a revocation is worse than an extra reconnect.
                 let hit = match r {
-                    Ok(Revoked::User(id)) => c.who.user_id == id,
-                    Ok(Revoked::Token(id)) => c.who.token_id == Some(id),
-                    Ok(Revoked::Session(id)) => c.who.session_id == Some(id),
+                    Ok(r) => c.revoked_by(r),
                     Err(RecvError::Lagged(_)) => true,
                     Err(RecvError::Closed) => false,
                 };
@@ -148,6 +169,10 @@ pub(super) async fn run(console: Arc<Console>, who: Principal, from: String, soc
                     let _ = tx.send(close(close_code::POLICY, "no pong")).await;
                     break;
                 }
+                if user_row(&console, &c.who).await != row {
+                    let _ = tx.send(close(CLOSE_REVOKED, "credentials revoked")).await;
+                    break;
+                }
                 if tx.send(Message::Ping(Default::default())).await.is_err() {
                     break;
                 }
@@ -155,6 +180,21 @@ pub(super) async fn run(console: Arc<Console>, who: Principal, from: String, soc
         }
     }
     tracing::info!(user = %c.who.username, client = %from, "console disconnected");
+}
+
+/// The user's role and password hash. `goatgan reset-password` runs in
+/// another process, whose revocations never reach this one, so a connection
+/// compares the row with the one it started with at every ping.
+async fn user_row(console: &Console, who: &Principal) -> Option<(String, String)> {
+    match console.svc.db.user_by_name(&who.username).await {
+        Ok(u) => u
+            .filter(|u| u.id == who.user_id)
+            .map(|u| (u.role, u.password_hash)),
+        Err(e) => {
+            tracing::warn!(err = %e, "console: reading the user");
+            None
+        }
+    }
 }
 
 async fn send<S>(tx: &mut S, v: &Value) -> Result<(), axum::Error>
@@ -173,6 +213,14 @@ fn server_name() -> String {
 }
 
 impl Conn {
+    fn revoked_by(&self, r: Revoked) -> bool {
+        match r {
+            Revoked::User(id) => self.who.user_id == id,
+            Revoked::Token(id) => self.who.token_id == Some(id),
+            Revoked::Session(id) => self.who.session_id == Some(id),
+        }
+    }
+
     /// Returns the messages to send and whether the message was a command.
     async fn handle(&mut self, text: &str) -> (Vec<Value>, bool) {
         let msg: ClientMsg = match serde_json::from_str(text) {

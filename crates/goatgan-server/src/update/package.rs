@@ -2,7 +2,7 @@
 //! `manifest.json`, `SHA256SUMS`, `SHA256SUMS.sig` and the release files for
 //! one platform. Opening one checks everything before anything is used.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context};
 use ed25519_dalek::VerifyingKey;
@@ -99,7 +99,7 @@ fn unpack_and_check(file: &Path, into: &Path, keys: &[VerifyingKey]) -> Result<P
         if !kind.is_file() {
             return Err(Refused::Malformed(format!("{name:?} is not a plain file")).into());
         }
-        if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+        if !is_file_name(&name) {
             return Err(Refused::Malformed(format!("file name {name:?}")).into());
         }
         if names.contains(&name) {
@@ -146,6 +146,17 @@ fn unpack_and_check(file: &Path, into: &Path, keys: &[VerifyingKey]) -> Result<P
         manifest,
         sums,
     })
+}
+
+/// One plain path component, so it stays inside the unpack folder on every
+/// platform: on Windows `C:x` names the current folder of drive C:.
+fn is_file_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(_)), None)
+    ) && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':'])
 }
 
 impl Package {

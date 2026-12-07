@@ -135,6 +135,8 @@ async fn lock_when_stopped(data_dir: &Path) -> anyhow::Result<DataLock> {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Backup {
+    /// The folder `backup.json` is in, never a path read from it.
+    #[serde(skip)]
     pub dir: PathBuf,
     pub from: String,
     pub to: String,
@@ -183,13 +185,20 @@ pub fn backup_db(
 ) -> anyhow::Result<Backup> {
     let data_dir = &cfg.data.dir;
     let at = crate::db::now_unix();
-    let dir = backups_dir(data_dir).join(format!("pre-{to}-{at}"));
-    std::fs::create_dir_all(&dir)?;
+    let root = backups_dir(data_dir);
+    std::fs::create_dir_all(&root)?;
+    if !is_real_dir(&root) {
+        bail!("{} is not a folder", root.display());
+    }
+    // New folder and files only: the service can write `backups/`, and this
+    // runs as root in the update helper.
+    let dir = root.join(format!("pre-{to}-{at}"));
+    std::fs::create_dir(&dir).with_context(|| format!("create {}", dir.display()))?;
     let file = cfg.sqlite_file();
     for src in file.as_deref().map(db_files).unwrap_or_default() {
         if src.exists() {
             let name = src.file_name().context("database file name")?;
-            std::fs::copy(&src, dir.join(name)).with_context(|| format!("copy {}", src.display()))?;
+            copy_to_new(&src, &dir.join(name)).with_context(|| format!("copy {}", src.display()))?;
         }
     }
     let b = Backup {
@@ -206,11 +215,34 @@ pub fn backup_db(
     Ok(b)
 }
 
+/// A folder itself, not a link to one.
+fn is_real_dir(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
+}
+
+fn copy_to_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    std::io::copy(&mut std::fs::File::open(from)?, &mut out)?;
+    Ok(())
+}
+
 fn list_backups(data_dir: &Path) -> Vec<Backup> {
-    let mut all: Vec<Backup> = std::fs::read_dir(backups_dir(data_dir))
+    let root = backups_dir(data_dir);
+    if !is_real_dir(&root) {
+        return Vec::new();
+    }
+    let mut all: Vec<Backup> = std::fs::read_dir(root)
         .map(|d| {
             d.filter_map(|e| e.ok())
-                .filter_map(|e| remote::read_json::<Backup>(&e.path().join("backup.json")))
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .filter_map(|e| {
+                    let dir = e.path();
+                    let b = remote::read_json::<Backup>(&dir.join("backup.json"))?;
+                    Some(Backup { dir, ..b })
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -619,7 +651,6 @@ pub async fn apply_request(cfg: &Config, exe: PathBuf) -> anyhow::Result<()> {
         return Ok(());
     };
     std::fs::remove_file(d.request())?;
-    let staged = d.staged_version(&req.version);
     let fail = |message: String| Outcome {
         from: env!("CARGO_PKG_VERSION").into(),
         to: req.version.clone(),
@@ -629,6 +660,14 @@ pub async fn apply_request(cfg: &Config, exe: PathBuf) -> anyhow::Result<()> {
         requested_by: req.requested_by.clone(),
         at: crate::db::now_unix(),
     };
+    // The version names folders this deletes, so it must be one path part.
+    if semver::Version::parse(&req.version).is_err() {
+        let outcome = fail(format!("{:?} is not a version", req.version));
+        remote::write_json(&d.result(), &outcome)?;
+        println!("{}", serde_json::to_string(&outcome)?);
+        return Ok(());
+    }
+    let staged = d.staged_version(&req.version);
     let private = private_stage_dir(cfg).join(&req.version);
     let checked = async {
         copy_dir(&staged, &private)?;

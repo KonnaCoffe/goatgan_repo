@@ -178,9 +178,15 @@ async fn exercise(svc: &Service) {
     let r = svc.repo("files").unwrap();
     svc.delete(&r, "a/b/c.txt").await.unwrap();
     assert!(db.blob_ref_mismatches("default").await.unwrap().is_empty());
+    db.put_negative(files, "old", 1).await.unwrap();
+    assert!(db.is_negative(files, "old", 0).await.unwrap());
     db.put_negative(files, "gone", i64::MAX / 2).await.unwrap();
     db.put_negative(files, "gone", i64::MAX / 2).await.unwrap();
     assert!(db.is_negative(files, "gone", 0).await.unwrap());
+    assert!(
+        !db.is_negative(files, "old", 0).await.unwrap(),
+        "a new 404 drops the expired ones"
+    );
     assert_eq!(db.clear_negative(files).await.unwrap(), 1);
     let (n, last) = db.expire_assets(files, "a/", 0, 2, 1).await.unwrap();
     assert_eq!(n, 2);

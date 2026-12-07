@@ -64,6 +64,9 @@ pub const MERGE_PACKUMENT: &str = "npm-packument";
 const PACKUMENT: &str = "packument.json";
 /// Largest accepted publish document.
 const MAX_BODY: u64 = 512 << 20;
+/// Largest stored package document. Every read parses it whole, at several
+/// times its size in memory.
+const MAX_PACKUMENT: usize = 16 << 20;
 
 pub struct Npm {
     rules: RuleSet,
@@ -300,12 +303,25 @@ impl Npm {
         Ok(Some(d))
     }
 
-    async fn save(&self, repo: &dyn RepoAccess, pkg: &str, d: &mut Doc) -> anyhow::Result<String> {
+    /// Stores the document under a new revision, or answers 413 when it
+    /// would pass [`MAX_PACKUMENT`].
+    async fn save(
+        &self,
+        repo: &dyn RepoAccess,
+        pkg: &str,
+        d: &mut Doc,
+    ) -> anyhow::Result<Result<String, Response>> {
         let rev = next_rev(d.get("_rev"));
         d.insert("_rev".into(), rev.clone().into());
-        repo.write(&format!("{pkg}/{PACKUMENT}"), serde_json::to_vec(d)?)
-            .await?;
-        Ok(rev)
+        let data = serde_json::to_vec(d)?;
+        if data.len() > MAX_PACKUMENT {
+            return Ok(Err(err(
+                413,
+                format!("package document would be larger than {MAX_PACKUMENT} bytes"),
+            )));
+        }
+        repo.write(&format!("{pkg}/{PACKUMENT}"), data).await?;
+        Ok(Ok(rev))
     }
 
     /// PUT /<pkg>: a new version with attachments, or (without attachments) a
@@ -477,7 +493,11 @@ impl Npm {
         }
 
         match self.save(repo, pkg, &mut result).await {
-            Ok(rev) => Ok(resp(201, json!({ "ok": true, "id": pkg, "rev": rev }))),
+            Ok(Ok(rev)) => Ok(resp(201, json!({ "ok": true, "id": pkg, "rev": rev }))),
+            Ok(Err(r)) => {
+                rollback(repo, &stored).await;
+                Ok(r)
+            }
             Err(e) => {
                 rollback(repo, &stored).await;
                 Err(e)
@@ -583,8 +603,10 @@ impl Npm {
         cur.insert("versions".into(), versions.into());
         cur.insert("dist-tags".into(), tags.into());
         cur.insert("time".into(), times.into());
-        let rev = self.save(repo, pkg, &mut cur).await?;
-        Ok(resp(200, json!({ "ok": true, "id": pkg, "rev": rev })))
+        Ok(match self.save(repo, pkg, &mut cur).await? {
+            Ok(rev) => resp(200, json!({ "ok": true, "id": pkg, "rev": rev })),
+            Err(r) => r,
+        })
     }
 
     async fn unpublish_all(&self, pkg: &str, repo: &dyn RepoAccess) -> anyhow::Result<Response> {
@@ -646,7 +668,9 @@ impl Npm {
             _ => return Ok(None),
         }
         d.insert("dist-tags".into(), tags.clone().into());
-        self.save(repo, pkg, &mut d).await?;
+        if let Err(r) = self.save(repo, pkg, &mut d).await? {
+            return Ok(Some(r));
+        }
         Ok(Some(resp(
             200,
             json!({ "ok": true, "id": pkg, "dist-tags": tags }),

@@ -1,8 +1,6 @@
 //! `npm search` (`GET /-/v1/search`): the search entry of a package document,
 //! query matching and the response shape of the public registry.
 
-use std::cmp::Ordering;
-
 use serde_json::{json, Map, Value};
 
 use super::packument::{get_obj, sorted_versions, Doc};
@@ -10,6 +8,8 @@ use super::packument::{get_obj, sorted_versions, Doc};
 /// Default and largest page size, as on the public registry.
 pub const DEFAULT_SIZE: usize = 20;
 pub const MAX_SIZE: usize = 250;
+/// Longest `text` parameter, in bytes.
+pub const MAX_TEXT: usize = 1024;
 
 /// A parsed `text` parameter. Words match the name, description or a
 /// keyword (case-insensitive substrings) and must all match;
@@ -56,23 +56,23 @@ impl Query {
             .all(|w| name.contains(w) || desc.contains(w) || kws.iter().any(|k| k.contains(w)))
     }
 
-    /// Exact name first, then names containing the words, then the rest; by name within.
-    pub fn compare(&self, a: &Value, b: &Value) -> Ordering {
-        let rank = |p: &Value| {
-            let name = str_of(p, "name").to_lowercase();
-            let bare = name.rsplit('/').next().unwrap_or_default().to_string();
-            let text = self.words.join(" ");
-            if !text.is_empty() && (name == text || bare == text) {
+    /// Exact name first, then names containing the words, then the rest; by
+    /// name within. Ranks each package once.
+    pub fn sort(&self, found: &mut [Value]) {
+        let text = self.words.join(" ");
+        found.sort_by_cached_key(|p| {
+            let name = str_of(p, "name");
+            let lower = name.to_lowercase();
+            let bare = lower.rsplit('/').next().unwrap_or_default();
+            let rank = if !text.is_empty() && (lower == text || bare == text) {
                 0
-            } else if self.words.iter().all(|w| name.contains(w)) {
+            } else if self.words.iter().all(|w| lower.contains(w)) {
                 1
             } else {
                 2
-            }
-        };
-        rank(a)
-            .cmp(&rank(b))
-            .then_with(|| str_of(a, "name").cmp(str_of(b, "name")))
+            };
+            (rank, name.to_string())
+        });
     }
 }
 
@@ -265,7 +265,7 @@ mod tests {
             json!({"name": "left-pad"}),
             json!({"name": "pad"}),
         ];
-        v.sort_by(|a, b| q.compare(a, b));
+        q.sort(&mut v);
         let names: Vec<_> = v.iter().map(|p| p["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["pad", "left-pad", "zzz"]);
     }

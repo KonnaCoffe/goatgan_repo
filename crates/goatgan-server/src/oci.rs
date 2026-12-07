@@ -54,6 +54,8 @@ use token::Grant;
 
 /// Upload sessions idle longer than this are dropped (with their temporary file).
 const UPLOAD_IDLE: Duration = Duration::from_secs(3600);
+/// Chunked uploads one caller may have open at once.
+const UPLOADS_PER_CALLER: usize = 256;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -126,14 +128,11 @@ fn internal(e: impl std::fmt::Display) -> Response {
 fn service_error(e: Error, missing: &str, bad: &str) -> Response {
     match e {
         Error::NotFound => error(StatusCode::NOT_FOUND, missing, "not found"),
-        Error::Upstream(m) => error(
-            StatusCode::BAD_GATEWAY,
-            "UNKNOWN",
-            format!("upstream unavailable: {m}"),
-        ),
+        Error::Upstream => error(StatusCode::BAD_GATEWAY, "UNKNOWN", e.to_string()),
         Error::RedeployDenied => error(StatusCode::CONFLICT, "DENIED", e.to_string()),
         Error::BadRequest(m) => error(StatusCode::BAD_REQUEST, bad, m),
         Error::ReadOnly => read_only(),
+        Error::TokenRequired(m) => error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", m),
         Error::Internal(e) => internal(e),
     }
 }
@@ -334,6 +333,10 @@ async fn dispatch(
             "unknown registry endpoint",
         );
     };
+    let method = req.method().clone();
+    let read = method == Method::GET || method == Method::HEAD;
+    let need = if read { Access::Read } else { Access::Write };
+    let scope = token::scope(full, need);
     let Some(Target {
         repo,
         image,
@@ -342,11 +345,17 @@ async fn dispatch(
     else {
         let on_domain = request_host(req.headers()).is_some_and(|h| domain_repo(&st, &h).is_some());
         return match full.split_once('/').filter(|(_, i)| docker::valid_name(i)) {
-            Some((repo_name, _)) if !on_domain => error(
-                StatusCode::NOT_FOUND,
-                "NAME_UNKNOWN",
-                format!("no Docker repository {repo_name}"),
-            ),
+            // Without an account a missing name answers like a repository
+            // that needs one, so names cannot be probed.
+            Some((repo_name, _)) if !on_domain => match caller(&st, req.headers()).await {
+                Ok(c) if c.user.is_some() => error(
+                    StatusCode::NOT_FOUND,
+                    "NAME_UNKNOWN",
+                    format!("no Docker repository {repo_name}"),
+                ),
+                Ok(_) | Err(Refused::Invalid) => unauthorized(&st, req.headers(), Some(&scope)),
+                Err(Refused::Other(r)) => r,
+            },
             _ => error(
                 StatusCode::BAD_REQUEST,
                 "NAME_INVALID",
@@ -354,8 +363,6 @@ async fn dispatch(
             ),
         };
     };
-    let method = req.method().clone();
-    let read = method == Method::GET || method == Method::HEAD;
     let mut note = RepoNote {
         repo: repo.name.clone(),
         path: path[full.len() - image.len()..].to_string(),
@@ -367,11 +374,6 @@ async fn dispatch(
             .and_then(|v| v.to_str().ok()?.parse().ok())
             .unwrap_or(0),
     };
-    if !repo.active {
-        return noted(disabled(), note);
-    }
-    let need = if read { Access::Read } else { Access::Write };
-    let scope = token::scope(full, need);
     let caller = match caller(&st, req.headers()).await {
         Ok(c) => c,
         Err(Refused::Invalid) => {
@@ -379,6 +381,13 @@ async fn dispatch(
         }
         Err(Refused::Other(r)) => return noted(r, note),
     };
+    // Without an account, a repository it may not read answers like a missing one.
+    if caller.user.is_none() && !repo.settings.visibility.anonymous_read() {
+        return noted(unauthorized(&st, req.headers(), Some(&scope)), note);
+    }
+    if !repo.active {
+        return noted(disabled(), note);
+    }
     match allowed(&st, &caller, &repo, need).await {
         Ok(true) => {}
         Ok(false) if caller.user.is_none() => {
@@ -779,27 +788,39 @@ struct Upload {
     touched: Instant,
 }
 
+struct Session {
+    /// The user who started it; `None` for anonymous callers.
+    owner: Option<i64>,
+    upload: Arc<tokio::sync::Mutex<Upload>>,
+}
+
 /// Chunked upload sessions by id. They live in memory: a restart drops them
 /// and clients start the upload again.
 #[derive(Default)]
-struct Uploads(Mutex<HashMap<String, Arc<tokio::sync::Mutex<Upload>>>>);
+struct Uploads(Mutex<HashMap<String, Session>>);
 
 impl Uploads {
-    fn start(&self, u: Upload) -> String {
+    /// `None` when `owner` already has [`UPLOADS_PER_CALLER`] open.
+    fn start(&self, owner: Option<i64>, u: Upload) -> Option<String> {
+        let mut m = self.0.lock().unwrap();
+        m.retain(|_, s| {
+            s.upload
+                .try_lock()
+                .map_or(true, |u| u.touched.elapsed() < UPLOAD_IDLE)
+        });
+        if m.values().filter(|s| s.owner == owner).count() >= UPLOADS_PER_CALLER {
+            return None;
+        }
         let mut id = [0u8; 16];
         getrandom::fill(&mut id).expect("system random source");
         let id = hex::encode(id);
-        let mut m = self.0.lock().unwrap();
-        m.retain(|_, s| {
-            s.try_lock()
-                .map_or(true, |s| s.touched.elapsed() < UPLOAD_IDLE)
-        });
-        m.insert(id.clone(), Arc::new(tokio::sync::Mutex::new(u)));
-        id
+        let upload = Arc::new(tokio::sync::Mutex::new(u));
+        m.insert(id.clone(), Session { owner, upload });
+        Some(id)
     }
 
     fn get(&self, id: &str) -> Option<Arc<tokio::sync::Mutex<Upload>>> {
-        self.0.lock().unwrap().get(id).cloned()
+        self.0.lock().unwrap().get(id).map(|s| s.upload.clone())
     }
 
     fn remove(&self, id: &str) {
@@ -858,14 +879,25 @@ async fn start_upload(ctx: &Ctx<'_>, uploads: &Uploads, req: Request) -> Respons
         Ok(f) => f,
         Err(e) => return internal(e),
     };
-    let id = uploads.start(Upload {
-        repo_id: ctx.repo.id,
-        name: ctx.full.to_string(),
-        file: Some(file),
-        hasher: Sha256::new(),
-        size: 0,
-        touched: Instant::now(),
-    });
+    let owner = ctx.caller.user.as_ref().map(|u| u.user_id);
+    let started = uploads.start(
+        owner,
+        Upload {
+            repo_id: ctx.repo.id,
+            name: ctx.full.to_string(),
+            file: Some(file),
+            hasher: Sha256::new(),
+            size: 0,
+            touched: Instant::now(),
+        },
+    );
+    let Some(id) = started else {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "TOOMANYREQUESTS",
+            format!("more than {UPLOADS_PER_CALLER} uploads open; finish or cancel some"),
+        );
+    };
     respond(
         StatusCode::ACCEPTED,
         upload_headers(ctx, &id, 0),

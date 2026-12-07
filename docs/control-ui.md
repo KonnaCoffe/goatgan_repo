@@ -134,6 +134,12 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
   그다음부터 1초, 2초, 4초…, 최대 5분을 기다려야 해요. 주소 하나에서 1분에 40번 넘게 틀리면(아이디가 달라도) 그 1분이 끝날 때까지 막아요.
   15분 동안 조용하면 처음부터 세요. 막힌 동안에는 비밀번호를 확인하지 않아서 Argon2 비용도 들지 않아요.
   없는 아이디도 같은 시간을 들여 확인해서 응답 시간으로 아이디가 있는지 알 수 없어요.
+  * 확인 중인 시도는 앞으로 생길 수 있는 실패로 세요. 앞선 시도가 모두 틀렸을 때 한도를 넘을 수 있는 시도는 거절하지 않고
+    앞선 확인이 끝나기를 기다려요. 그래서 한꺼번에 보낸 추측도 서로를 세고, 맞는 비밀번호를 한꺼번에 보낸 요청(mvn의 병렬
+    다운로드 등)은 차례만 기다려요.
+  * IPv6는 /64를 한 클라이언트로 세요. 아이디는 DB가 비교하는 대로 세서, 끝에 붙인 공백은 다른 아이디가 아니에요.
+    64바이트보다 긴 아이디는 앞 64바이트로 세요(그보다 긴 아이디는 없어요).
+  * Argon2 확인은 CPU 코어 수만큼만 동시에 돌고, 나머지는 차례를 기다려요. 한 번에 19 MiB를 써서 동시 요청이 메모리를 다 쓰지 못해요.
 * 같은 제한기가 다른 모든 경로의 `Authorization: Basic 아이디:비밀번호`도 세요(스크립트, mvn, npm, `/api/console/ticket`).
   콘솔 로그인과 Basic은 한 계산에 함께 들어가서, 둘을 번갈아 써도 피할 수 없어요. 막힌 Basic 요청은 429와 `Retry-After`를
   받아요(본문은 다른 저장소 오류처럼 한 줄 글). 토큰(`goatgan_...`)은 추측할 수 없을 만큼 길어서 세지 않아요.
@@ -158,6 +164,7 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 * 인증은 셋 중 하나예요. 티켓, `Authorization` 헤더, 세션 쿠키 순서로 봐요.
   * 세션 쿠키: 브라우저 콘솔이 쓰는 방법이에요. 업그레이드 요청의 `Origin`이 `server.baseUrl`과 다르면 403으로 거부해요
     (쿠키 기반 WebSocket의 교차 출처 탈취 방지). 쿠키로 붙을 때는 `Origin`이 꼭 있어야 해요. 브라우저는 늘 보내요.
+    요청이 간 호스트 이름 그대로의 `Origin`도 받지만, `server.baseUrl`이 HTTPS면 그 `Origin`도 HTTPS여야 해요.
   * 스크립트는 업그레이드 요청에 `Authorization` 헤더(Basic 또는 `goatgan_` 토큰)를 그대로 실어도 돼요.
   * 헤더를 못 붙이는 클라이언트는 `POST /api/console/ticket`(Basic 또는 `goatgan_` 토큰)으로 30초짜리
     일회용 티켓을 받아 `Sec-WebSocket-Protocol: goatgan.console.v1, ticket.<값>`으로 보내요.
@@ -167,6 +174,9 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 * 서버가 연결을 `4401`로 닫는 때: 사용자의 역할이나 비밀번호가 바뀔 때, 사용자를 지울 때(그 사용자의 모든 연결),
   토큰을 폐기할 때(그 토큰으로 붙은 연결), 로그아웃할 때(그 세션으로 붙은 연결. 같은 브라우저의 다른 탭도 같은 세션이에요).
   비밀번호를 바꾸면 그 사용자의 세션도 모두 지워서, 바꾼 사람이 자기 자신이면 새 비밀번호로 다시 로그인해요. 토큰은 그대로 써요.
+  * 폐기 알림은 자격 증명을 확인하기 전부터 받아요. 확인과 연결 사이, 티켓을 받고 쓰기 전에 폐기돼도 연결은 열리자마자 `4401`로 닫혀요.
+  * 다른 프로세스가 바꾼 것(`goatgan reset-password`)은 알림이 오지 않아서, 연결이 ping마다(20초) 사용자의 역할과
+    비밀번호 해시를 DB에서 다시 읽어 처음과 다르면 `4401`로 닫아요.
 * 세션이 만료돼도 이미 붙은 연결은 닫지 않아요. 끊겼다 다시 붙을 때 401이 나서 로그인 화면으로 가요.
 
 ### 3.3 HTTP 요청의 쿠키 인증
@@ -274,10 +284,10 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | `server.firewall` | `{}` | `firewall::Status` | `{ firewall, scope, port, allowed, canChange, note }`. OS 방화벽이 다른 PC의 접속을 허용하는지 확인해요(8.2 "방화벽"). REST `GET /api/admin/server/firewall` |
 | `server.setFirewall` | `{ allow }` | `firewall::Status` | 규칙을 더하거나 지워요. 권한이 없거나 다룰 방화벽이 없으면 `bad_request`. REST `PUT /api/admin/server/firewall` |
 | `repo.create` | `{ name, format, kind, storage?, settings }` | `{ name }` | 이름 규칙, 중복(`conflict`), storage(설정에 있는 이름, group은 받지 않음, 없으면 `default`), proxy 주소, group 멤버 형식, 룰 덮어쓰기를 확인해요 |
-| `repo.update` | `{ name, settings, clearSecret? }` | `{}` | 이름, 형식, 종류는 바꿀 수 없어요. 원격 비밀번호를 비워 보내면 기존 값을 유지해요. 공개 범위는 `settings.visibility`(`public`, `hidden`, `private`)나 `anonymousRead`로 보내요. 둘이 어긋나면 `bad_request`. 비활성 상태는 바꾸지 않아요 |
+| `repo.update` | `{ name, settings, clearSecret? }` | `{}` | 이름, 형식, 종류는 바꿀 수 없어요. 원격 비밀번호를 비워 보내면 같은 출처의 원격 주소에서는 기존 값을 유지해요. 공개 범위는 `settings.visibility`(`public`, `hidden`, `private`)나 `anonymousRead`로 보내요. 둘이 어긋나면 `bad_request`. 비활성 상태는 바꾸지 않아요 |
 | `repo.setActive` | `{ name, active }` | `{}` | 저장소를 비활성화하거나 다시 켜요. 비활성 저장소는 모든 요청을 거절하고 group에서도 읽지 않아요. 이미 그 상태면 아무 일도 안 해요. 없으면 `not_found` |
 | `repo.delete` | `{ name }` | `{}` | group이 멤버로 쓰고 있으면 `conflict`예요 |
-| `assets.list` | `{ repo, prefix }` | `{ prefix, entries: [{ name, dir, path, size, count?, origin?, by?, at? }] }` | 폴더 한 단계씩 받아요. group은 `bad_request` |
+| `assets.list` | `{ repo, prefix }` | `{ prefix, entries: [{ name, dir, path, size, count?, origin?, by?, at? }], truncated }` | 폴더 한 단계씩 받아요. 폴더 먼저, 이름 순으로 1000개까지이고 더 있으면 `truncated`가 참이에요. group은 `bad_request` |
 | `assets.delete` | `{ repo, path }` | `{ removed }` | proxy에서는 캐시에서 빼기예요(감사 `cache.evict`). `path`가 `/`로 끝나면 폴더째. 지울 게 없으면 `not_found` |
 | `cache.count` | `{ repo, prefix? }` | `{ assets }` | 만료시키기 전에 대상 개수를 보여주려고 써요 |
 | `cache.invalidate` | `{ repo, prefix? }` | `{ jobId }` | proxy만. 만료 시각을 지금으로 바꿔요(블롭은 지우지 않음). 500개씩 나눠 작업으로 실행. 대상이 없으면 `not_found` |
@@ -474,7 +484,8 @@ goatgan-server/console/   index.html, console.css, console.js, 글꼴
   group 안의 group은 허용해요.
 * proxy는 `settings.proxy.url`이 http(s) 주소여야 해요. 종류에 맞지 않는 설정(hosted의 `proxy` 등)은 버리고 저장해요.
 * 원격 비밀번호를 비워 보내면 사용자 이름이 같을 때 기존 비밀번호를 유지해요. 원격 토큰도 비우면 유지해요.
-  둘 다 지우려면 `clearSecret: true`를 보내요.
+  둘 다 지우려면 `clearSecret: true`를 보내요. 원격 주소의 출처(scheme, 호스트, 포트)가 바뀌면 저장된 비밀번호와 토큰은
+  따라가지 않아요. 새 주소에 필요하면 함께 보내요.
 * 토큰 이름은 겹쳐도 돼요. `POST /api/admin/tokens`(자기 토큰 만들기)도 같은 함수를 써서 이벤트와 감사 기록이 남아요.
   감사 대상은 `사용자 / 이름`이에요.
 * 마지막 admin은 역할을 빼거나 지울 수 없어요(`conflict`).

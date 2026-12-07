@@ -17,6 +17,12 @@
 //! (`2026-01-31`, `2026-01-31T12:00:00Z`) or Unix seconds; a date alone is
 //! midnight UTC.
 //!
+//! A query has at most [`MAX_TOKENS`] tokens and nests `(` and `not` at most
+//! [`MAX_DEPTH`] deep, which bounds the recursion of the parser and of the
+//! walks over the tree it builds. It compares `file` at most
+//! [`MAX_FILE_TERMS`] times: each is a subquery over every file of every
+//! listed version.
+//!
 //! The parser builds SQL over `project_versions v JOIN projects p JOIN
 //! repositories r` with every value bound as a parameter.
 
@@ -26,6 +32,15 @@ use goatgan_formats::project::ReleaseType;
 use serde::Serialize;
 
 use crate::db::sql::{like_escape, Arg, Dialect};
+
+/// Tokens (words, values, operators, parentheses) in one query.
+pub const MAX_TOKENS: usize = 512;
+
+/// Levels of `(` and `not` inside one another.
+pub const MAX_DEPTH: usize = 64;
+
+/// Comparisons of the `file` field in one query.
+pub const MAX_FILE_TERMS: usize = 8;
 
 /// A query the parser refused, with the character span at fault.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -180,6 +195,13 @@ fn lex(s: &str) -> Result<Vec<Lexed>, ParseError> {
             i += 1;
             continue;
         }
+        if out.len() == MAX_TOKENS {
+            return Err(err(
+                format!("query is longer than {MAX_TOKENS} tokens"),
+                start,
+                cs.len(),
+            ));
+        }
         let two: String = cs[i..(i + 2).min(cs.len())].iter().collect();
         let op = match two.as_str() {
             "==" => Some((Op::Eq, 2)),
@@ -261,11 +283,31 @@ struct Parser {
     toks: Vec<Lexed>,
     pos: usize,
     len: usize,
+    /// `(` and `not` open around the current token.
+    depth: usize,
+    /// `file` comparisons so far.
+    files: usize,
 }
 
 impl Parser {
     fn peek(&self) -> Option<&Lexed> {
         self.toks.get(self.pos)
+    }
+
+    /// Takes the current `(` or `not`, one level deeper, refusing past
+    /// `MAX_DEPTH`.
+    fn descend(&mut self) -> Result<(), ParseError> {
+        let t = &self.toks[self.pos];
+        if self.depth == MAX_DEPTH {
+            return Err(err(
+                format!("query nests deeper than {MAX_DEPTH} levels"),
+                t.start,
+                t.end,
+            ));
+        }
+        self.depth += 1;
+        self.pos += 1;
+        Ok(())
     }
 
     fn keyword(&self, k: &str) -> bool {
@@ -308,8 +350,10 @@ impl Parser {
 
     fn not(&mut self) -> Result<Expr, ParseError> {
         if self.keyword("not") {
-            self.pos += 1;
-            return Ok(Expr::Not(Box::new(self.not()?)));
+            self.descend()?;
+            let e = self.not()?;
+            self.depth -= 1;
+            return Ok(Expr::Not(Box::new(e)));
         }
         self.primary()
     }
@@ -322,8 +366,9 @@ impl Parser {
         let (start, end) = (t.start, t.end);
         match &t.tok {
             Tok::Open => {
-                self.pos += 1;
+                self.descend()?;
                 let e = self.or()?;
+                self.depth -= 1;
                 match self.peek() {
                     Some(Lexed {
                         tok: Tok::Close, ..
@@ -338,6 +383,16 @@ impl Parser {
             Tok::Word(w) => {
                 let field = Field::parse(w)
                     .ok_or_else(|| err(format!("unknown field {w:?}"), start, end))?;
+                if field == Field::File {
+                    if self.files == MAX_FILE_TERMS {
+                        return Err(err(
+                            format!("query compares file more than {MAX_FILE_TERMS} times"),
+                            start,
+                            end,
+                        ));
+                    }
+                    self.files += 1;
+                }
                 self.pos += 1;
                 let op = match self.peek() {
                     Some(Lexed {
@@ -434,6 +489,8 @@ pub fn parse(q: &str) -> Result<Option<Expr>, ParseError> {
         toks,
         pos: 0,
         len: q.chars().count(),
+        depth: 0,
+        files: 0,
     };
     let e = p.or()?;
     if let Some(l) = p.peek() {
@@ -580,6 +637,46 @@ mod tests {
         assert!(parse("name == a )").is_err());
         assert!(parse("created ~= 2026*").is_err());
         assert_eq!(parse("  ").unwrap(), None);
+    }
+
+    #[test]
+    fn depth_and_length_are_bounded() {
+        let nested = |n: usize| format!("{}name == a{}", "(".repeat(n), ")".repeat(n));
+        assert!(parse(&nested(MAX_DEPTH)).unwrap().is_some());
+        let e = parse(&nested(MAX_DEPTH + 1)).unwrap_err();
+        assert_eq!((e.start, e.end), (MAX_DEPTH, MAX_DEPTH + 1));
+
+        let nots = |n: usize| format!("{}name == a", "not ".repeat(n));
+        assert!(parse(&nots(MAX_DEPTH)).unwrap().is_some());
+        let e = parse(&nots(MAX_DEPTH + 1)).unwrap_err();
+        assert_eq!((e.start, e.end), (4 * MAX_DEPTH, 4 * MAX_DEPTH + 3));
+        assert!(parse(&format!("{}name == a", "not (".repeat(MAX_DEPTH / 2 + 1))).is_err());
+
+        // Siblings do not add up.
+        let wide = vec![nested(MAX_DEPTH); 2].join(" or ");
+        assert!(parse(&wide).unwrap().is_some());
+
+        let chain = |n: usize| vec!["name == a"; n].join(" ");
+        assert!(parse(&chain(MAX_TOKENS / 3)).unwrap().is_some());
+        let long = chain(MAX_TOKENS / 3 + 1);
+        let e = parse(&long).unwrap_err();
+        assert!(e.error.contains("tokens"), "{e}");
+        assert_eq!(e.end, long.len());
+        assert!(parse(&"(".repeat(20_000)).is_err());
+        assert!(parse(&"not ".repeat(20_000)).is_err());
+
+        let files = |n: usize| vec!["file ~= *a*"; n].join(" or ");
+        assert!(parse(&files(MAX_FILE_TERMS)).unwrap().is_some());
+        let long = files(MAX_FILE_TERMS + 1);
+        let e = parse(&long).unwrap_err();
+        assert!(e.error.contains("file"), "{e}");
+        assert_eq!(&long[e.start..e.end], "file");
+        assert_eq!(e.start, long.rfind("file").unwrap());
+
+        // The longest flat chain makes the deepest tree; to_sql and drop walk it.
+        let (q, binds) = sql(&chain(MAX_TOKENS / 3));
+        assert_eq!(binds.len(), MAX_TOKENS / 3);
+        assert_eq!(q.matches(" AND ").count(), MAX_TOKENS / 3 - 1);
     }
 
     #[test]

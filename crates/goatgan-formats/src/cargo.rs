@@ -354,8 +354,9 @@ pub struct PublishInfo {
     pub description: Option<String>,
 }
 
-/// Reads the crate name and description from a publish body's metadata,
-/// without the package. `None` for a malformed body, which must not be published.
+/// Reads the crate name and description (clipped to 2000 characters) from a
+/// publish body's metadata, without the package. `None` for a malformed body,
+/// which must not be published.
 pub fn publish_info(body: &Path) -> std::io::Result<Option<PublishInfo>> {
     let mut f = std::fs::File::open(body)?;
     let mut len = [0u8; 4];
@@ -370,7 +371,11 @@ pub fn publish_info(body: &Path) -> std::io::Result<Option<PublishInfo>> {
     if f.read_exact(&mut meta).is_err() {
         return Ok(None);
     }
-    Ok(serde_json::from_slice(&meta).ok())
+    let info = serde_json::from_slice::<PublishInfo>(&meta).ok();
+    Ok(info.map(|i| PublishInfo {
+        description: i.description.map(|d| project::clip(d, 2000)),
+        ..i
+    }))
 }
 
 /// Crate name and newest version of an index file: the highest version that
@@ -868,6 +873,13 @@ mod tests {
         );
         std::fs::write(&p, b"\x01").unwrap();
         assert_eq!(publish_info(&p).unwrap(), None);
+
+        let meta = json!({"name": "demo", "description": "é".repeat(5000)}).to_string();
+        let mut b = (meta.len() as u32).to_le_bytes().to_vec();
+        b.extend_from_slice(meta.as_bytes());
+        std::fs::write(&p, &b).unwrap();
+        let d = publish_info(&p).unwrap().unwrap().description.unwrap();
+        assert_eq!(d.chars().count(), 2000);
     }
 
     #[test]

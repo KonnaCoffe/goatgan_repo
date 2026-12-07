@@ -571,7 +571,13 @@ impl Db {
 
     // ---- negative cache ----
 
+    /// Remembers a 404 until `until`, and forgets the repository's expired ones.
     pub async fn put_negative(&self, repo_id: i64, path: &str, until: i64) -> anyhow::Result<()> {
+        q(r#"DELETE FROM negative_cache WHERE repo_id=? AND "until"<=?"#)
+            .bind(repo_id)
+            .bind(now_unix())
+            .execute(&self.pool)
+            .await?;
         q(self.dialect().upsert(
             "negative_cache",
             &[("repo_id", "?"), ("path", "?"), (r#""until""#, "?")],

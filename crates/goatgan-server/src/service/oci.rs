@@ -40,9 +40,13 @@ impl Service {
     /// Points `p` in `r` at an asset stored elsewhere without copying bytes
     /// (cross-repository blob mount, digest alias of a cached tag).
     pub async fn oci_link(&self, r: &Repo, p: &str, src: &Asset) -> Result<()> {
-        let pol = r.rules.matches(p).ok_or_else(|| {
-            Error::BadRequest(format!("path not allowed by {} rules", r.format.name()))
-        })?;
+        let pol = if r.kind == RepoKind::Hosted {
+            self.check_put(r, p)?
+        } else {
+            r.rules.matches(p).ok_or_else(|| {
+                Error::BadRequest(format!("path not allowed by {} rules", r.format.name()))
+            })?
+        };
         // A link shares the stored content, so both must be in one storage;
         // otherwise the client uploads the bytes.
         let same_storage = src.repo_id == r.id
@@ -204,7 +208,8 @@ impl Service {
             "registry token endpoint returned {}",
             resp.status()
         );
-        let v: serde_json::Value = serde_json::from_slice(&resp.bytes().await?)?;
+        let body = super::upstream::read_limited(resp, super::upstream::MAX_DOCUMENT).await?;
+        let v: serde_json::Value = serde_json::from_slice(&body)?;
         let token = v["token"]
             .as_str()
             .or_else(|| v["access_token"].as_str())

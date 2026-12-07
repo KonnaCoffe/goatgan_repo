@@ -10,7 +10,7 @@ use goatgan_formats::{RepoAccess, Request, Resolver, Response};
 use tokio_util::io::ReaderStream;
 
 use super::cargo::Step;
-use super::{Error, HostedAccess, Origin, Repo, Result, Service};
+use super::{Error, HostedAccess, Origin, Repo, Result, Service, Writer};
 use crate::auth::Principal;
 use crate::config::RepoKind;
 
@@ -63,7 +63,13 @@ impl Service {
         } else {
             None
         };
-        let access = HostedAccess { svc: self, repo: r };
+        let access = HostedAccess {
+            svc: self,
+            repo: r,
+            writer: Writer::Client {
+                token: inc.user.is_some_and(|u| u.token_id.is_some()),
+            },
+        };
         let resolver = PipelineResolver {
             svc: self,
             repo: r,
@@ -95,9 +101,9 @@ impl Service {
             };
             match step {
                 Step::Respond(resp) => Some(resp),
-                Step::Continue => r.format.intercept(&req).await?,
+                Step::Continue => r.format.intercept(&req).await.map_err(format_error)?,
                 Step::Publish(p) => {
-                    let handled = r.format.intercept(&req).await?;
+                    let handled = r.format.intercept(&req).await.map_err(format_error)?;
                     if handled.as_ref().is_some_and(|h| h.status == 200) {
                         self.cargo_published(r, p, inc.user).await?;
                     }
@@ -128,6 +134,11 @@ impl Service {
     }
 }
 
+/// A format's error, or the service error a [`HostedAccess`] write refused with.
+fn format_error(e: anyhow::Error) -> Error {
+    e.downcast().unwrap_or_else(Error::Internal)
+}
+
 /// Reads through cache, upstream and group merging, as a client GET would.
 struct PipelineResolver<'a> {
     svc: &'a Service,
@@ -156,6 +167,7 @@ impl HostedAccess<'_> {
     }
 
     pub(super) async fn write_file_impl(&self, path: &str, file: &Path) -> anyhow::Result<()> {
+        self.check_write(path)?;
         let f = tokio::fs::File::open(file).await?;
         let spooled = self.svc.spool(ReaderStream::new(f)).await?;
         let kind = self

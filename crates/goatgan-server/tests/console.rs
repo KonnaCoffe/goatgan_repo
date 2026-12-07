@@ -738,6 +738,12 @@ async fn repositories_are_created_changed_and_deleted_live() {
     assert_eq!(repo["settings"]["anonymousRead"], true);
     let rest = body_json(s.http(reqwest::Method::GET, "/api/admin/repos/central")).await;
     assert_eq!(rest["settings"]["proxy"]["url"], "http://127.0.0.1:9/x/");
+    // Another host does not inherit the stored password.
+    let (_, evs) = ok(&mut ws, "u1b", "repo.update", json!({ "name": "central", "settings": { "anonymousRead": true, "proxy": { "url": "http://127.0.0.1:10/x/", "username": "bot" } } })).await;
+    assert_eq!(
+        find(&evs, "repos", "upsert")["data"]["repo"]["settings"]["proxy"]["hasPassword"],
+        false
+    );
     let (_, evs) = ok(&mut ws, "u2", "repo.update", json!({ "name": "central", "clearSecret": true, "settings": { "proxy": { "url": "http://127.0.0.1:9/", "username": "bot" } } })).await;
     assert_eq!(
         find(&evs, "repos", "upsert")["data"]["repo"]["settings"]["proxy"]["hasPassword"],
@@ -2034,6 +2040,38 @@ async fn only_admins_get_a_console_session() {
 }
 
 #[tokio::test]
+async fn a_ticket_issued_before_a_revocation_opens_nothing() {
+    let s = start().await;
+    let r = s
+        .http(reqwest::Method::POST, "/api/admin/users")
+        .header("Content-Type", "application/json")
+        .body(json!({ "username": "ops", "password": "ops-password", "role": "admin" }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let protocols = |t: Value| format!("goatgan.console.v1, ticket.{}", t["ticket"].as_str().unwrap());
+    let ops = plain_client()
+        .post(format!("http://{}/api/console/ticket", s.addr))
+        .basic_auth("ops", Some("ops-password"));
+    let demoted = protocols(body_json(ops).await);
+    let admin = protocols(body_json(s.http(reqwest::Method::POST, "/api/console/ticket")).await);
+    let r = s
+        .http(reqwest::Method::PUT, "/api/admin/users/ops")
+        .header("Content-Type", "application/json")
+        .body(json!({ "role": "reader" }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success());
+    let mut ws = s.connect(&demoted, &[]).await.unwrap();
+    assert_eq!(close_code(&mut ws).await, 4401);
+    // Someone else's ticket still works.
+    let mut ws = s.connect(&admin, &[]).await.unwrap();
+    assert_eq!(recv(&mut ws).await["type"], "hello");
+}
+
+#[tokio::test]
 async fn a_password_change_ends_console_sessions() {
     let s = start().await;
     let r = s
@@ -2141,6 +2179,49 @@ async fn failed_basic_passwords_are_throttled_with_console_logins() {
     );
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(get(right, "198.51.100.1").await.unwrap().status(), 404);
+}
+
+#[tokio::test]
+async fn guesses_sent_at_once_are_throttled_together() {
+    let s = start().await;
+    let burst: Vec<_> = (0..30)
+        .map(|_| login(&s, "admin", "wrong-password"))
+        .collect();
+    let statuses: Vec<u16> = futures::future::join_all(burst)
+        .await
+        .iter()
+        .map(|r| r.status().as_u16())
+        .collect();
+    let checked = statuses.iter().filter(|&&c| c == 401).count();
+    assert_eq!(checked, 6, "{statuses:?}");
+    assert_eq!(statuses.iter().filter(|&&c| c == 429).count(), 24);
+}
+
+#[tokio::test]
+async fn right_passwords_sent_at_once_are_all_let_in() {
+    let s = start().await;
+    let burst: Vec<_> = (0..30).map(|_| login(&s, "admin", &s.password)).collect();
+    let statuses: Vec<u16> = futures::future::join_all(burst)
+        .await
+        .iter()
+        .map(|r| r.status().as_u16())
+        .collect();
+    assert!(statuses.iter().all(|&c| c == 200), "{statuses:?}");
+}
+
+#[tokio::test]
+async fn an_ipv6_network_and_padded_names_are_one_client_and_user() {
+    let s = start_with("trustedProxies: [\"127.0.0.0/8\"]").await;
+    for i in 0..6 {
+        let from = format!("2001:db8:7:7::{:x}", i + 1);
+        let name = format!("admin{}", " ".repeat(i));
+        let r = login_via(&s, &name, "wrong-password", Some(&from)).await;
+        assert_eq!(r.status(), 401);
+    }
+    let r = login_via(&s, "admin", &s.password, Some("2001:db8:7:7:ffff::9")).await;
+    assert_eq!(r.status(), 429);
+    let r = login_via(&s, "admin", &s.password, Some("2001:db8:7:8::1")).await;
+    assert_eq!(r.status(), 200);
 }
 
 #[tokio::test]

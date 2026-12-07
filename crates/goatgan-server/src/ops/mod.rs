@@ -89,7 +89,8 @@ impl From<crate::service::Error> for OpError {
             E::NotFound => not_found("not found"),
             E::BadRequest(m) => bad(m),
             E::RedeployDenied | E::ReadOnly => conflict(e.to_string()),
-            E::Upstream(m) => OpError::new(Code::Unavailable, m),
+            E::Upstream => OpError::new(Code::Unavailable, e.to_string()),
+            E::TokenRequired(m) => OpError::new(Code::Forbidden, m),
             E::Internal(e) => e.into(),
         }
     }
