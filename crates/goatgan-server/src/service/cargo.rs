@@ -34,7 +34,7 @@ const MAX_PER_PAGE: usize = 100;
 /// A write to a hosted repository outside the registry API. Administrators may
 /// still delete files; nobody uploads them.
 fn refuse_direct_write(inc: &Incoming<'_>) -> Step {
-    if inc.method == "DELETE" && inc.user.is_some_and(|u| u.role == "admin") {
+    if inc.method == "DELETE" && inc.user.is_some_and(Principal::is_admin) {
         return Step::Continue;
     }
     Step::Respond(err(
@@ -223,7 +223,7 @@ impl Service {
             .await?;
         let allowed = owners.is_empty()
             || user.is_some_and(|u| {
-                u.role == "admin" || owners.iter().any(|o| o.user_id == u.user_id)
+                u.is_admin() || owners.iter().any(|o| o.user_id == u.user_id)
             });
         Ok((!allowed).then(|| err(403, format!("you are not an owner of crate `{name}`"))))
     }
