@@ -1,12 +1,13 @@
 //! The `.nuspec` manifest inside a `.nupkg`.
 
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-const MAX_NUSPEC: u64 = 2 << 20;
+/// Largest `.nuspec` read, in a push or for registration metadata.
+pub(super) const MAX_NUSPEC: u64 = 2 << 20;
 
 #[derive(Debug, Default, Deserialize)]
 pub struct Nuspec {
@@ -88,10 +89,41 @@ impl Nuspec {
     }
 }
 
-/// Extracts and parses the root-level `.nuspec` of a `.nupkg`, reading only
-/// the zip directory and that one entry.
+/// Entries a package may have. The zip reader keeps a few hundred bytes for
+/// each one, and a 512 MiB file has room for millions.
+const MAX_ENTRIES: usize = 65_535;
+
+/// Central directory headers (`PK\x01\x02`) anywhere in the file, counted up
+/// to `MAX_ENTRIES + 1`. Every entry the zip reader loads starts with one, so
+/// this bounds them whatever the end record claims.
+fn central_headers(mut r: impl Read) -> std::io::Result<usize> {
+    const SIG: &[u8; 4] = b"PK\x01\x02";
+    let mut buf = vec![0u8; 1 << 16];
+    let mut keep = 0; // tail of the last read, for a header split across reads
+    let mut n = 0;
+    loop {
+        let got = r.read(&mut buf[keep..])?;
+        if got == 0 {
+            return Ok(n);
+        }
+        let end = keep + got;
+        n += buf[..end].windows(4).filter(|w| w == SIG).count();
+        if n > MAX_ENTRIES {
+            return Ok(n);
+        }
+        keep = end.min(3);
+        buf.copy_within(end - keep..end, 0);
+    }
+}
+
+/// Extracts and parses the root-level `.nuspec` of a `.nupkg`. Past a scan
+/// for its entry count, only the zip directory and that one entry are read.
 pub fn read_from_nupkg(file: &Path) -> Result<(Vec<u8>, Nuspec), String> {
-    let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    let mut f = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    if central_headers(&mut f).map_err(|e| e.to_string())? > MAX_ENTRIES {
+        return Err(format!("package has more than {MAX_ENTRIES} entries"));
+    }
+    f.rewind().map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(f).map_err(|e| format!("not a valid .nupkg (zip): {e}"))?;
     let index = zip
         .file_names()
@@ -161,6 +193,21 @@ pub(crate) mod tests {
         assert!(read_from_nupkg(&p)
             .unwrap_err()
             .contains("no .nuspec at its root"));
+    }
+
+    #[test]
+    fn entry_count_is_bounded() {
+        let sig = b"PK\x01\x02";
+        // One header split across two reads.
+        let mut split = vec![0u8; (1 << 16) - 2];
+        split.extend_from_slice(sig);
+        split.extend_from_slice(sig);
+        assert_eq!(central_headers(&split[..]).unwrap(), 2);
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("many.nupkg");
+        std::fs::write(&p, sig.repeat(MAX_ENTRIES + 1)).unwrap();
+        assert!(read_from_nupkg(&p).unwrap_err().contains("more than"));
     }
 
     #[test]

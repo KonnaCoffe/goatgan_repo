@@ -255,7 +255,8 @@ async fn registration(req: &Request<'_>, repo_url: &str, rest: &str) -> anyhow::
             "description": "", "authors": "", "summary": "", "projectUrl": "", "tags": [],
         });
         if let Some(repo) = hosted {
-            if let Some(raw) = repo.read(&format!("{id}/{v}/{id}.nuspec")).await? {
+            let path = format!("{id}/{v}/{id}.nuspec");
+            if let Some(raw) = repo.read_at_most(&path, nuspec::MAX_NUSPEC).await? {
                 if let Ok(spec) = nuspec::parse(&raw) {
                     let m = &spec.metadata;
                     if !m.id.is_empty() {

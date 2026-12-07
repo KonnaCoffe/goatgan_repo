@@ -2019,6 +2019,8 @@ telemetry:
 * proxy upstream은 nuget.org의 flat container예요. 서비스 인덱스와 registration은 이 서버가 직접 만들어서 응답 안 주소가
   처음부터 이 서버 주소예요(`X-Forwarded-Proto`/`X-Forwarded-Host`, 없으면 `Host` 기준, 11.7).
 * `DELETE`는 버전을 지워요. 서비스 인덱스와 registration에는 `HEAD`도 응답해요.
+* push는 512 MiB, 항목 65535개, `.nuspec` 2 MiB까지예요(넘으면 413이나 400). hosted registration은 버전마다 `.nuspec`을
+  읽어 설명과 의존성을 채우는데, 2 MiB보다 큰 것(push가 아닌 일반 PUT으로 넣은 것)은 읽지 않고 빈 값으로 둬요.
 
 ### 11.4 체크섬과 Content-Type
 

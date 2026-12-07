@@ -46,6 +46,12 @@ pub trait RepoAccess: Send + Sync {
     async fn write(&self, path: &str, data: Vec<u8>) -> anyhow::Result<()>;
     async fn delete(&self, path: &str) -> anyhow::Result<()>;
 
+    /// [`RepoAccess::read`] for files of at most `max` bytes: a larger file
+    /// is `None`, like a missing one.
+    async fn read_at_most(&self, path: &str, max: u64) -> anyhow::Result<Option<Vec<u8>>> {
+        Ok(self.read(path).await?.filter(|b| b.len() as u64 <= max))
+    }
+
     /// Whether a path is stored, without reading it.
     async fn exists(&self, path: &str) -> anyhow::Result<bool> {
         Ok(self.read(path).await?.is_some())
