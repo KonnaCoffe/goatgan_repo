@@ -183,6 +183,9 @@ npm은 여기에 세 메서드를 더 써요(역시 기본 구현이 있어요).
 * publish 본문은 첨부 tarball을 base64로 담은 JSON 하나예요. 통째로 파싱하지 않고 스트리밍으로 훑어
   첨부 위치만 기록한 뒤(`npm/scan.rs`), tarball을 파일에서 바로 디코딩하며 sha1·sha512를 계산해
   `dist.shasum`·`dist.integrity`를 서버가 채워요. 클라이언트가 보낸 `dist`는 믿지 않아요.
+  본문에서 첨부를 뺀 부분은 64 MiB, 객체·배열은 128겹까지예요(400).
+* hosted에 저장하는 packument는 16 MiB까지예요. publish, deprecate, dist-tag 변경으로 이보다 커지면 `413`이고
+  아무것도 바꾸지 않아요. 문서를 제공하거나 검색할 때 전체를 파싱해서 메모리를 크기의 몇 배 쓰니까 크기를 묶어 둬요.
 * 실패한 publish는 이미 저장한 tarball을 지워 아무것도 남기지 않아요. 버전은 덮어쓸 수 없어요(403).
 * **줄이기**: hosted는 항상, proxy는 오프라인일 때만 packument를 저장소에 있는 tarball에 맞춰 줄여서 제공해요.
   tarball 파일 이름(`dist.tarball`의 마지막 부분, 없으면 `{이름}-{버전}.tgz`)이 `{pkg}/-/`에 없는 버전과 그 `time`,
