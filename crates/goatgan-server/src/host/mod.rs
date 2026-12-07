@@ -130,6 +130,59 @@ pub fn write_private(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
 }
 
+/// Opens `path` to read and returns where the open file really is, with
+/// every link on the way followed. A FIFO does not block the open.
+pub fn open_with_real_path(path: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
+    let mut o = std::fs::OpenOptions::new();
+    o.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = o.open(path)?;
+    #[cfg(target_os = "linux")]
+    let real = {
+        use std::os::fd::AsRawFd;
+        std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?
+    };
+    #[cfg(target_os = "macos")]
+    let real = {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::ffi::OsStrExt;
+        let mut buf = vec![0u8; libc::PATH_MAX as usize];
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let len = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+        PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..len]))
+    };
+    #[cfg(windows)]
+    let real = {
+        use std::os::windows::ffi::OsStringExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+        let mut buf = vec![0u16; 512];
+        loop {
+            let n = unsafe {
+                GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, 0)
+            } as usize;
+            if n == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if n < buf.len() {
+                buf.truncate(n);
+                break;
+            }
+            buf.resize(n, 0);
+        }
+        PathBuf::from(std::ffi::OsString::from_wide(&buf))
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    let real = std::fs::canonicalize(path)?;
+    Ok((file, real))
+}
+
 /// The container image sets `GOATGAN_INSTALL=container`. Such a server has no
 /// OS service to install and is updated by running a newer image.
 pub fn in_container() -> bool {
