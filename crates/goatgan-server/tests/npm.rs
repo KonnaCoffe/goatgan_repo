@@ -134,10 +134,26 @@ impl Env {
         headers: &[(&str, &str)],
         body: impl Into<Body>,
     ) -> axum::response::Response {
+        self.send_from(None, method, uri, headers, body).await
+    }
+
+    /// [`Env::send`] over a connection from `peer`.
+    async fn send_from(
+        &self,
+        peer: Option<&str>,
+        method: &str,
+        uri: &str,
+        headers: &[(&str, &str)],
+        body: impl Into<Body>,
+    ) -> axum::response::Response {
         let mut req = Request::builder()
             .method(method)
             .uri(uri)
             .header("host", HOST);
+        if let Some(peer) = peer {
+            let addr: std::net::SocketAddr = format!("{peer}:40000").parse().unwrap();
+            req = req.extension(axum::extract::ConnectInfo(addr));
+        }
         for (k, v) in headers {
             req = req.header(*k, *v);
         }
@@ -796,8 +812,8 @@ async fn group_documents_follow_every_change() {
 
 #[tokio::test]
 async fn rewritten_urls_follow_the_request_address() {
-    let e = setup().await;
-    let tarball_for = |fwd: Option<&'static str>| {
+    let e = setup_with("server: { trustedProxies: ['10.0.0.0/8'] }").await;
+    let tarball_for = |peer: &'static str, fwd: Option<&'static str>| {
         let e = &e;
         async move {
             let mut headers = vec![("authorization", e.admin.as_str())];
@@ -806,7 +822,13 @@ async fn rewritten_urls_follow_the_request_address() {
                 headers.push(("x-forwarded-proto", "https"));
             }
             let resp = e
-                .send("GET", "/repository/npmjs/left-pad", &headers, Body::empty())
+                .send_from(
+                    Some(peer),
+                    "GET",
+                    "/repository/npmjs/left-pad",
+                    &headers,
+                    Body::empty(),
+                )
                 .await;
             let b = resp.into_body().collect().await.unwrap().to_bytes();
             let pk: Value = serde_json::from_slice(&b).unwrap();
@@ -818,10 +840,19 @@ async fn rewritten_urls_follow_the_request_address() {
     };
     let direct = format!("http://{HOST}/repository/npmjs/left-pad/-/left-pad-1.3.0.tgz");
     let proxied = "https://registry.corp.example/repository/npmjs/left-pad/-/left-pad-1.3.0.tgz";
+    let proxy = "10.0.0.1";
     for _ in 0..3 {
-        assert_eq!(tarball_for(None).await, direct);
-        assert_eq!(tarball_for(Some("registry.corp.example")).await, proxied);
+        assert_eq!(tarball_for(proxy, None).await, direct);
+        assert_eq!(
+            tarball_for(proxy, Some("registry.corp.example")).await,
+            proxied
+        );
     }
+    // Anyone else's forwarded address is not believed.
+    assert_eq!(
+        tarball_for("192.0.2.9", Some("evil.example")).await,
+        direct
+    );
 }
 
 /// What the console was told about each request so far: (repo, via, outcome).
@@ -1205,6 +1236,34 @@ async fn web_login_round_trip() {
         .send("POST", login, &page_headers, form("dev", "dev-password-1"))
         .await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn one_client_cannot_fill_the_pending_web_logins() {
+    let e = setup_with("server: { baseUrl: 'https://repo.example/' }").await;
+    let start = |peer: &'static str| {
+        let e = &e;
+        async move {
+            e.send_from(
+                Some(peer),
+                "POST",
+                "/repository/npm-public/-/v1/login",
+                &[],
+                "{}",
+            )
+            .await
+            .status()
+        }
+    };
+    for _ in 0..10 {
+        assert_eq!(start("192.0.2.1").await, StatusCode::OK);
+    }
+    assert_eq!(start("192.0.2.1").await, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        start("192.0.2.2").await,
+        StatusCode::OK,
+        "other clients still log in"
+    );
 }
 
 async fn search(e: &Env, repo: &str, query: &str, auth: Option<&str>) -> (Vec<String>, u64) {

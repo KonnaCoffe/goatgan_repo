@@ -219,7 +219,7 @@ async fn service_index_by_kind() {
         .await
         .to_string();
     assert!(group.contains("PackageBaseAddress/3.0.0"), "{group}");
-    // Behind a reverse proxy the forwarded origin is used.
+    // A forwarded origin from a peer that is not a trusted proxy is ignored.
     let (_, fwd) = e
         .call(
             "GET",
@@ -231,8 +231,9 @@ async fn service_index_by_kind() {
             Vec::new(),
         )
         .await;
-    assert!(String::from_utf8_lossy(&fwd)
-        .contains("https://pkg.example.com/repository/nuget-org/v3/flatcontainer/"));
+    let fwd = String::from_utf8_lossy(&fwd);
+    assert!(!fwd.contains("pkg.example.com"), "{fwd}");
+    assert!(fwd.contains(&format!("{}/repository/nuget-org/v3/flatcontainer/", e.base)));
 
     e.want(
         "GET",

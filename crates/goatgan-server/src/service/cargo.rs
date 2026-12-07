@@ -144,6 +144,11 @@ impl Service {
                     )));
                 }
                 let resp = match method {
+                    // Owners are account names: not for anonymous callers,
+                    // even where the crates are public. `cargo owner` logs in.
+                    "GET" | "HEAD" if inc.user.is_none() => {
+                        err(401, "listing crate owners needs a login")
+                    }
                     "GET" | "HEAD" => self.list_owners(r, name).await?,
                     "PUT" | "DELETE" => {
                         self.change_owners(r, name, method == "PUT", inc.user, body)

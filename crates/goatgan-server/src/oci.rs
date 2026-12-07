@@ -334,6 +334,10 @@ async fn dispatch(
             "unknown registry endpoint",
         );
     };
+    let method = req.method().clone();
+    let read = method == Method::GET || method == Method::HEAD;
+    let need = if read { Access::Read } else { Access::Write };
+    let scope = token::scope(full, need);
     let Some(Target {
         repo,
         image,
@@ -342,11 +346,17 @@ async fn dispatch(
     else {
         let on_domain = request_host(req.headers()).is_some_and(|h| domain_repo(&st, &h).is_some());
         return match full.split_once('/').filter(|(_, i)| docker::valid_name(i)) {
-            Some((repo_name, _)) if !on_domain => error(
-                StatusCode::NOT_FOUND,
-                "NAME_UNKNOWN",
-                format!("no Docker repository {repo_name}"),
-            ),
+            // Without an account a missing name answers like a repository
+            // that needs one, so names cannot be probed.
+            Some((repo_name, _)) if !on_domain => match caller(&st, req.headers()).await {
+                Ok(c) if c.user.is_some() => error(
+                    StatusCode::NOT_FOUND,
+                    "NAME_UNKNOWN",
+                    format!("no Docker repository {repo_name}"),
+                ),
+                Ok(_) | Err(Refused::Invalid) => unauthorized(&st, req.headers(), Some(&scope)),
+                Err(Refused::Other(r)) => r,
+            },
             _ => error(
                 StatusCode::BAD_REQUEST,
                 "NAME_INVALID",
@@ -354,8 +364,6 @@ async fn dispatch(
             ),
         };
     };
-    let method = req.method().clone();
-    let read = method == Method::GET || method == Method::HEAD;
     let mut note = RepoNote {
         repo: repo.name.clone(),
         path: path[full.len() - image.len()..].to_string(),
@@ -367,11 +375,6 @@ async fn dispatch(
             .and_then(|v| v.to_str().ok()?.parse().ok())
             .unwrap_or(0),
     };
-    if !repo.active {
-        return noted(disabled(), note);
-    }
-    let need = if read { Access::Read } else { Access::Write };
-    let scope = token::scope(full, need);
     let caller = match caller(&st, req.headers()).await {
         Ok(c) => c,
         Err(Refused::Invalid) => {
@@ -379,6 +382,13 @@ async fn dispatch(
         }
         Err(Refused::Other(r)) => return noted(r, note),
     };
+    // Without an account, a repository it may not read answers like a missing one.
+    if caller.user.is_none() && !repo.settings.visibility.anonymous_read() {
+        return noted(unauthorized(&st, req.headers(), Some(&scope)), note);
+    }
+    if !repo.active {
+        return noted(disabled(), note);
+    }
     match allowed(&st, &caller, &repo, need).await {
         Ok(true) => {}
         Ok(false) if caller.user.is_none() => {

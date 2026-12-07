@@ -82,8 +82,9 @@ pub(crate) async fn readable(
     })
 }
 
-/// A repository named in the path, if the caller may read it: 404 when it
-/// does not exist, 401/403 when it may not be read, 403 when disabled.
+/// A repository named in the path, if the caller may read it: 401/403 when
+/// it may not be read, 403 when disabled. A missing name is 404, or 401 for
+/// an anonymous caller, who cannot tell it from a repository it may not read.
 async fn open_repo(
     st: &AppState,
     headers: &HeaderMap,
@@ -91,7 +92,10 @@ async fn open_repo(
 ) -> Result<std::sync::Arc<Repo>, ApiError> {
     let who = caller(st, headers).await?;
     let Some(r) = st.svc.repo(name) else {
-        return Err(ops::not_found(format!("no repository {name:?}")).into());
+        return Err(match who {
+            None => ApiError::from(crate::http::unauthorized()),
+            Some(_) => ops::not_found(format!("no repository {name:?}")).into(),
+        });
     };
     if !readable(st, who.as_ref(), &r).await? {
         return Err(match who {

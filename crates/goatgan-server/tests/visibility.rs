@@ -593,6 +593,41 @@ async fn public_and_hidden_read_without_credentials_private_does_not() {
 }
 
 #[tokio::test]
+async fn anonymous_callers_cannot_tell_private_repositories_from_missing_ones() {
+    let e = setup().await;
+    let reader = e.reader().await;
+    e.put("/repository/files-private/a.txt", "a").await;
+    let unseen = |repo: &'static str| {
+        let e = &e;
+        async move {
+            for method in ["GET", "HEAD", "PUT", "DELETE"] {
+                let path = format!("/repository/{repo}/a.txt");
+                e.want(method, &path, None, "x", 401).await;
+            }
+            for path in [
+                format!("/api/browse/repos/{repo}"),
+                format!("/api/browse/repos/{repo}/tree"),
+                format!("/v2/{repo}/app/manifests/1"),
+            ] {
+                e.anon(&path, 401).await;
+            }
+        }
+    };
+    unseen("files-private").await;
+    unseen("no-such-repo").await;
+    e.set_active("files-private", false).await;
+    unseen("files-private").await;
+
+    // Signed-in callers are told what is missing or disabled.
+    e.get("/repository/no-such-repo/a.txt", &reader, 404).await;
+    e.get("/api/browse/repos/no-such-repo", &reader, 404).await;
+    e.get("/v2/no-such-repo/app/manifests/1", &reader, 404)
+        .await;
+    e.refused("GET", "/repository/files-private/a.txt", Some(&reader), "")
+        .await;
+}
+
+#[tokio::test]
 async fn searches_leave_hidden_repositories_out_for_anonymous_callers() {
     let e = setup().await;
     let reader = e.reader().await;
@@ -639,6 +674,10 @@ async fn searches_leave_hidden_repositories_out_for_anonymous_callers() {
         e.cargo_search("cargo-all", Some(&reader)).await,
         ["open-crate", "hidden-crate", "private-crate"]
     );
+    // Owners are account names, shown only to signed-in readers.
+    let owners = "/repository/cargo-open/api/v1/crates/open-crate/owners";
+    e.anon(owners, 401).await;
+    e.get(owners, &reader, 200).await;
     e.anon("/repository/cargo-hidden/hi/dd/hidden-crate", 200)
         .await;
     e.anon("/repository/cargo-all/hi/dd/hidden-crate", 200)
