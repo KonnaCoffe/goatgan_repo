@@ -1,7 +1,7 @@
 server:
   listen: ":8081"
   baseUrl: "http://localhost:8081"   # external URL when behind a reverse proxy; npm web login needs it
-  # trustedProxies:     # reverse proxies whose X-Forwarded-For is believed (addresses or CIDR)
+  # trustedProxies:     # reverse proxies whose X-Forwarded-For/-Host/-Proto are believed (addresses or CIDR)
   #   - "10.0.0.5"      # the rightmost entry that is not listed here is the client
   #   - "172.16.0.0/12" # default: none, so a forged header changes nothing
   # tls:                # HTTPS on listen instead of HTTP (docs/architecture.md 8.2)

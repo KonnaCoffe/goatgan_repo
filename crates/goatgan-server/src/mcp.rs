@@ -514,6 +514,10 @@ impl Mcp {
                 }
                 let A { repo, prefix } = args(a)?;
                 reader(svc, who, &repo).await?;
+                // A client read, so a disabled repository refuses it.
+                if let Some(r) = svc.repo(&repo) {
+                    ops::repo_active::require_active(&r)?;
+                }
                 ops::repos::list_folder(svc, &repo, &prefix).await
             }
             "jobs.list" => {

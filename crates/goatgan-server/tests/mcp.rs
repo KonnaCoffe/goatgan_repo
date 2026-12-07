@@ -301,6 +301,18 @@ async fn read_tools_answer_what_the_token_reaches() {
             .await,
         Err("bad_request".into())
     );
+    e.call(
+        &e.admin,
+        "repo.setActive",
+        json!({ "name": "a", "active": false }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        e.call(&reader, "assets.list", json!({ "repo": "a" })).await,
+        Err("conflict".into()),
+        "a disabled repository lists nothing"
+    );
 }
 
 #[tokio::test]
