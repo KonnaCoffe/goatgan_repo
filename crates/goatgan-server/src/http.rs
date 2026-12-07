@@ -138,8 +138,12 @@ async fn health(axum::extract::RawQuery(q): axum::extract::RawQuery) -> Response
 
 /// Makes the request's client address ([`crate::client_addr::current`])
 /// available to the handlers, for failed-password throttling.
-async fn client_scope(State(st): State<AppState>, req: Request, next: Next) -> Response {
+async fn client_scope(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
     let from = st.console.client_addr.of(req.extensions(), req.headers());
+    if st.console.client_addr.via_trusted_proxy(req.extensions()) {
+        req.extensions_mut()
+            .insert(crate::client_addr::ViaTrustedProxy);
+    }
     crate::client_addr::scope(from, next.run(req)).await
 }
 
@@ -268,13 +272,11 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         match self {
             Error::NotFound => text(StatusCode::NOT_FOUND, "not found"),
-            Error::Upstream(e) => text(
-                StatusCode::BAD_GATEWAY,
-                format!("upstream unavailable: {e}"),
-            ),
+            Error::Upstream => text(StatusCode::BAD_GATEWAY, self.to_string()),
             Error::RedeployDenied => text(StatusCode::CONFLICT, self.to_string()),
             Error::BadRequest(m) => text(StatusCode::BAD_REQUEST, m),
             Error::ReadOnly => text(StatusCode::METHOD_NOT_ALLOWED, self.to_string()),
+            Error::TokenRequired(m) => text(StatusCode::UNAUTHORIZED, m),
             Error::Internal(e) => internal(e),
         }
     }
@@ -318,21 +320,42 @@ pub(crate) async fn principal(
     }
 }
 
-/// Checks access to a repository: anonymous reads where allowed, otherwise
-/// 401 for anonymous callers and 403 for authenticated ones without rights.
-async fn authorize(
+/// The answer for a repository name that does not exist. A caller without
+/// credentials gets the 401 of a repository it may not read, so it cannot
+/// probe which names exist.
+pub(crate) async fn missing(svc: &Service, headers: &HeaderMap) -> Response {
+    match principal(svc, headers).await {
+        Ok(None) => unauthorized(),
+        Ok(Some(_)) => text(StatusCode::NOT_FOUND, "no such repository"),
+        Err(r) => r,
+    }
+}
+
+/// Whether `who` may go on with a `need` request to `repo`. A caller without
+/// credentials gets 401 for a repository it may not read, as for a missing
+/// name. Then a disabled repository is 403 for everyone, and a signed-in
+/// caller without rights 403. `before_login` paths (the NuGet service index)
+/// need no rights.
+pub(crate) async fn admit(
     svc: &Service,
-    headers: &HeaderMap,
-    repo_id: i64,
-    anon_read: bool,
+    repo: &crate::service::Repo,
+    who: Option<&Principal>,
     need: Access,
-) -> Result<Option<Principal>, Response> {
-    let p = principal(svc, headers).await?;
-    match &p {
-        None if need == Access::Read && anon_read => Ok(None),
+    before_login: bool,
+) -> Result<(), Response> {
+    let anonymous = before_login || repo.settings.visibility.anonymous_read();
+    if who.is_none() && !anonymous {
+        return Err(unauthorized());
+    }
+    if !repo.active {
+        return Err(disabled());
+    }
+    match who {
+        _ if before_login => Ok(()),
+        None if need == Access::Read => Ok(()),
         None => Err(unauthorized()),
-        Some(user) => match user.can(&svc.db, repo_id, need).await {
-            Ok(true) => Ok(p),
+        Some(u) => match u.can(&svc.db, repo.id, need).await {
+            Ok(true) => Ok(()),
             Ok(false) => Err(text(StatusCode::FORBIDDEN, "forbidden")),
             Err(e) => Err(internal(e)),
         },
@@ -349,9 +372,9 @@ fn request_path(repo: &crate::service::Repo, path: String) -> String {
 }
 
 /// The externally visible origin of a request, for URLs in generated documents.
-/// The `X-Forwarded-*` headers count from any peer: they only
-/// shape this response (see docs/architecture.md, 11.7).
-fn request_base(headers: &HeaderMap) -> String {
+/// The `X-Forwarded-*` headers count only from a trusted proxy
+/// (see docs/architecture.md, 11.7).
+fn request_base(ext: &axum::http::Extensions, headers: &HeaderMap) -> String {
     let first = |name: &str| {
         headers
             .get(name)
@@ -359,10 +382,12 @@ fn request_base(headers: &HeaderMap) -> String {
             .map(|v| v.split(',').next().unwrap_or_default().trim().to_string())
             .filter(|v| !v.is_empty())
     };
-    let scheme = first("x-forwarded-proto")
+    let proxied = ext.get::<crate::client_addr::ViaTrustedProxy>().is_some();
+    let forwarded = |name: &str| first(name).filter(|_| proxied);
+    let scheme = forwarded("x-forwarded-proto")
         .filter(|s| s == "http" || s == "https")
         .unwrap_or_else(|| "http".into());
-    let host = first("x-forwarded-host")
+    let host = forwarded("x-forwarded-host")
         .or_else(|| first(header::HOST.as_str()))
         .unwrap_or_else(|| "localhost".into());
     format!("{scheme}://{host}")
@@ -383,7 +408,7 @@ async fn intercepted(
         .iter()
         .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
         .collect();
-    let base = request_base(&parts.headers);
+    let base = request_base(&parts.extensions, &parts.headers);
     let inc = Incoming {
         method: parts.method.as_str(),
         path,
@@ -439,7 +464,7 @@ pub(crate) async fn repo_get(
     req: Request,
 ) -> Response {
     let Some(repo) = st.svc.repo(&name) else {
-        return text(StatusCode::NOT_FOUND, "no such repository");
+        return missing(&st.svc, req.headers()).await;
     };
     let path = request_path(&repo, path);
     let mut note = RepoNote {
@@ -449,34 +474,24 @@ pub(crate) async fn repo_get(
         via: None,
         bytes: 0,
     };
-    if !repo.active {
-        return noted(disabled(), note);
-    }
     let (method, headers) = (req.method().clone(), req.headers().clone());
-    // Discovery documents (the NuGet service index) are readable before login.
-    let user = if repo.format.public_path(&path) {
-        principal(&st.svc, &headers).await
-    } else {
-        authorize(
-            &st.svc,
-            &headers,
-            repo.id,
-            repo.settings.visibility.anonymous_read(),
-            Access::Read,
-        )
-        .await
-    };
-    let user = match user {
+    let base = request_base(req.extensions(), &headers);
+    let user = match principal(&st.svc, &headers).await {
         Ok(u) => u,
         Err(r) => return noted(r, note),
     };
+    // Discovery documents (the NuGet service index) are readable before login.
+    let before_login = repo.format.public_path(&path);
+    if let Err(r) = admit(&st.svc, &repo, user.as_ref(), Access::Read, before_login).await {
+        return noted(r, note);
+    }
     if repo.format.intercepts() {
         if let Some(resp) = intercepted(&st, &repo, req, &path, user.as_ref(), &mut note).await {
             return noted(resp, note);
         }
     }
     let asset_path = repo.format.asset_path(&path);
-    let resp = serve_get(&st, &repo, &asset_path, &mut note, method, &headers).await;
+    let resp = serve_get(&st, &repo, &asset_path, &mut note, method, &headers, &base).await;
     noted(resp, note)
 }
 
@@ -487,13 +502,14 @@ async fn serve_get(
     note: &mut RepoNote,
     method: Method,
     headers: &HeaderMap,
+    base: &str,
 ) -> Response {
     let mut served = match st.svc.get(repo, path).await {
         Ok(s) => s,
         Err(e) => return e.into_response(),
     };
     if repo.format.rewrites(path) {
-        served = match st.svc.rewritten(repo, served, &request_base(headers)).await {
+        served = match st.svc.rewritten(repo, served, base).await {
             Ok(s) => s,
             Err(e) => return e.into_response(),
         };
@@ -535,7 +551,7 @@ pub(crate) async fn repo_put(
     req: Request,
 ) -> Response {
     let Some(repo) = st.svc.repo(&name) else {
-        return text(StatusCode::NOT_FOUND, "no such repository");
+        return missing(&st.svc, req.headers()).await;
     };
     let path = request_path(&repo, path);
     let size = req
@@ -550,13 +566,13 @@ pub(crate) async fn repo_put(
         via: None,
         bytes: size,
     };
-    if !repo.active {
-        return noted(disabled(), note);
-    }
-    let user = match authorize(&st.svc, req.headers(), repo.id, false, Access::Write).await {
+    let user = match principal(&st.svc, req.headers()).await {
         Ok(u) => u,
         Err(r) => return noted(r, note),
     };
+    if let Err(r) = admit(&st.svc, &repo, user.as_ref(), Access::Write, false).await {
+        return noted(r, note);
+    }
     let token_only = repo
         .rules
         .matches(&repo.format.asset_path(&path))
@@ -599,7 +615,7 @@ pub(crate) async fn repo_delete(
     req: Request,
 ) -> Response {
     let Some(repo) = st.svc.repo(&name) else {
-        return text(StatusCode::NOT_FOUND, "no such repository");
+        return missing(&st.svc, req.headers()).await;
     };
     let path = request_path(&repo, path);
     let headers = req.headers().clone();
@@ -610,13 +626,13 @@ pub(crate) async fn repo_delete(
         via: None,
         bytes: 0,
     };
-    if !repo.active {
-        return noted(disabled(), note);
-    }
-    let user = match authorize(&st.svc, &headers, repo.id, false, Access::Write).await {
+    let user = match principal(&st.svc, &headers).await {
         Ok(u) => u,
         Err(r) => return noted(r, note),
     };
+    if let Err(r) = admit(&st.svc, &repo, user.as_ref(), Access::Write, false).await {
+        return noted(r, note);
+    }
     if repo.format.intercepts() {
         if let Some(resp) = intercepted(&st, &repo, req, &path, user.as_ref(), &mut note).await {
             return noted(resp, note);

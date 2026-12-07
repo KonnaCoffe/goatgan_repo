@@ -136,10 +136,10 @@ async fn login(State(st): State<AppState>, req: Request) -> Response {
     let Ok(b) = serde_json::from_slice::<LoginBody>(&bytes) else {
         return error(StatusCode::BAD_REQUEST, "bad_request", "invalid JSON body");
     };
-    let limiter = &st.svc.logins;
-    if let Some(wait) = limiter.check(&from, &b.username) {
-        return throttled(wait);
-    }
+    let attempt = match st.svc.logins.begin(&from, &b.username).await {
+        Ok(a) => a,
+        Err(wait) => return throttled(wait),
+    };
     let user = match auth::check_password(&st.svc.db, &b.username, &b.password).await {
         Ok(u) => u,
         Err(e) => {
@@ -152,7 +152,6 @@ async fn login(State(st): State<AppState>, req: Request) -> Response {
         }
     };
     let Some(user) = user else {
-        limiter.failure(&from, &b.username);
         tracing::info!(user = %b.username, client = %from, "console login failed");
         return error(
             StatusCode::UNAUTHORIZED,
@@ -160,7 +159,7 @@ async fn login(State(st): State<AppState>, req: Request) -> Response {
             "invalid username or password",
         );
     };
-    limiter.success(&from, &b.username);
+    attempt.succeeded();
     // The console is for administrators; nobody else gets a session.
     if user.role != "admin" {
         return error(StatusCode::FORBIDDEN, "forbidden", "admin role required");

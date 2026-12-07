@@ -24,6 +24,8 @@ pub struct Span {
 
 const MAX_SKELETON: usize = 64 << 20; // everything except attachment data
 const MAX_KEY: usize = 64 << 10;
+/// Objects and arrays open at once; serde_json refuses deeper documents anyway.
+const MAX_DEPTH: usize = 128;
 
 struct Frame {
     obj: bool,
@@ -83,11 +85,16 @@ impl<R: BufRead> Scanner<R> {
     fn run(&mut self) -> Res<()> {
         while let Some(b) = self.read_byte()? {
             match b {
-                b'{' | b'[' => self.stack.push(Frame {
-                    obj: b == b'{',
-                    state: 0,
-                    key: String::new(),
-                }),
+                b'{' | b'[' => {
+                    if self.stack.len() == MAX_DEPTH {
+                        return Err(format!("invalid JSON: nests deeper than {MAX_DEPTH} levels"));
+                    }
+                    self.stack.push(Frame {
+                        obj: b == b'{',
+                        state: 0,
+                        key: String::new(),
+                    })
+                }
                 b'}' | b']' => {
                     if self.stack.pop().is_none() {
                         return Err("invalid JSON: unbalanced brackets".into());
@@ -313,6 +320,12 @@ mod tests {
         ] {
             assert!(scan_publish(bad.as_bytes()).is_err(), "{bad}");
         }
+        let nested = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        assert!(scan_publish(nested(MAX_DEPTH).as_bytes()).is_ok());
+        let err = scan_publish(nested(MAX_DEPTH + 1).as_bytes()).unwrap_err();
+        assert!(err.contains("deeper"), "{err}");
+        assert!(scan_publish("[".repeat(1 << 20).as_bytes()).is_err());
+
         let body = r#"{"_attachments":{"a.tgz":{"data":"!!!not-base64!!!"}}}"#;
         let (_, spans) = scan_publish(body.as_bytes()).unwrap();
         let err = decode(body.as_bytes(), spans["a.tgz"]).unwrap_err();

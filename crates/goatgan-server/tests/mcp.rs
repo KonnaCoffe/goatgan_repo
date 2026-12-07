@@ -301,6 +301,42 @@ async fn read_tools_answer_what_the_token_reaches() {
             .await,
         Err("bad_request".into())
     );
+    e.call(
+        &e.admin,
+        "repo.setActive",
+        json!({ "name": "a", "active": false }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        e.call(&reader, "assets.list", json!({ "repo": "a" })).await,
+        Err("conflict".into()),
+        "a disabled repository lists nothing"
+    );
+}
+
+#[tokio::test]
+async fn folder_listing_is_bounded() {
+    let e = setup(false).await;
+    for i in 0..1001 {
+        e.rest("PUT", &format!("/repository/b/many/f{i:04}"), json!("x"))
+            .await;
+    }
+    let reader = e.token("dev", &["repo:b:read"]).await;
+    let out = e
+        .call(&reader, "assets.list", json!({ "repo": "b", "prefix": "many" }))
+        .await
+        .unwrap();
+    let entries = out["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1000);
+    assert_eq!(entries[999]["name"], "f0999");
+    assert_eq!(out["truncated"], true);
+    let top = e
+        .call(&reader, "assets.list", json!({ "repo": "b" }))
+        .await
+        .unwrap();
+    assert_eq!(top["truncated"], false);
+    assert_eq!(top["entries"][0]["count"], 1001);
 }
 
 #[tokio::test]

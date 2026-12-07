@@ -7,7 +7,9 @@
 //! connection comes from a trusted proxy (`server.trustedProxies`), and only
 //! from the right: the
 //! first entry that is not itself a trusted proxy is the client.
-//! `Forwarded` (RFC 7239) is not read.
+//! `Forwarded` (RFC 7239) is not read. The address clients see in responses
+//! (`X-Forwarded-Host`, `X-Forwarded-Proto`) is believed on the same terms:
+//! requests from a trusted proxy carry [`ViaTrustedProxy`].
 
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
@@ -80,6 +82,10 @@ impl<'de> Deserialize<'de> for IpNet {
     }
 }
 
+/// Marks a request whose connection comes from a trusted proxy.
+#[derive(Debug, Clone, Copy)]
+pub struct ViaTrustedProxy;
+
 /// Finds the client address of a request (see the module documentation).
 #[derive(Debug, Clone, Default)]
 pub struct ClientAddr {
@@ -95,6 +101,18 @@ impl ClientAddr {
 
     fn trusted(&self, ip: IpAddr) -> bool {
         self.proxies.iter().any(|n| n.contains(ip))
+    }
+
+    /// Whether `peer` is a reverse proxy in `server.trustedProxies`: its
+    /// connections carry other clients' requests.
+    pub fn is_proxy(&self, peer: IpAddr) -> bool {
+        self.trusted(peer.to_canonical())
+    }
+
+    /// Whether the connection of a request comes from a trusted proxy.
+    pub fn via_trusted_proxy(&self, ext: &Extensions) -> bool {
+        ext.get::<ConnectInfo<SocketAddr>>()
+            .is_some_and(|c| self.is_proxy(c.0.ip()))
     }
 
     /// The client address as text; empty when the connection address is
@@ -159,6 +177,18 @@ fn parse_hop(s: &str) -> Option<IpAddr> {
     }
     let inner = s.strip_prefix('[')?.strip_suffix(']')?;
     IpAddr::from_str(inner).ok().map(|ip| ip.to_canonical())
+}
+
+/// What one client is counted under in rate limits. An IPv6 host picks from
+/// a whole /64, so that is one client.
+pub fn network(client: &str) -> String {
+    match client.parse::<IpAddr>() {
+        Ok(IpAddr::V6(a)) => {
+            let [a, b, c, d, ..] = a.segments();
+            format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+        }
+        _ => client.to_string(),
+    }
 }
 
 #[cfg(test)]

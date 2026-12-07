@@ -208,10 +208,7 @@ pub async fn build(cfg: &Config) -> anyhow::Result<Arc<Service>> {
     // A bad language pack stops the start, like a bad rule set.
     i18n::Packs::load(cfg)?;
     let formats = load_formats(cfg)?;
-    let http = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .read_timeout(std::time::Duration::from_secs(60))
-        .build()?;
+    let http = service::upstream::client()?;
     let events = Arc::new(events::Events::new());
     let net = Arc::new(Network::new(&cfg.network, http.clone(), events.clone()));
     let svc = Arc::new(Service::new(

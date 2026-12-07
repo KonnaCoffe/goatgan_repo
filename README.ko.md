@@ -118,6 +118,8 @@ sudo goatgan service uninstall         # 설정과 데이터는 남겨요 (--pur
 
 패키지로 설치하면 위 과정을 패키지가 대신해요: `sudo apt install ./goatgan_*.deb`, `sudo dnf install ./goatgan-*.rpm`.
 Windows에서는 MSI로 설치하거나 관리자 터미널에서 `goatgan.exe service install --start --open-firewall`을 실행해요.
+서비스가 LocalSystem으로 돌기 때문에 `goatgan.exe`는 `C:\Program Files\goatgan`처럼 관리자만 바꿀 수 있는 폴더에 둬요.
+다른 사용자가 바꿀 수 있는 바이너리는 `service install`이 거절해요.
 기본 설정은 `/etc/goatgan/goatgan.yaml`(Linux) 또는 `%ProgramData%\Goatgan Repo\goatgan.yaml`(Windows)에 있어요.
 
 서비스는 콘솔이 방화벽 규칙을 다룰 수 있도록 root(Linux)나 LocalSystem(Windows)으로 실행해요. `--open-firewall`은 Windows

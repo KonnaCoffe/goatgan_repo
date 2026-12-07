@@ -19,7 +19,9 @@
 //!
 //! A query has at most [`MAX_TOKENS`] tokens and nests `(` and `not` at most
 //! [`MAX_DEPTH`] deep, which bounds the recursion of the parser and of the
-//! walks over the tree it builds.
+//! walks over the tree it builds. It compares `file` at most
+//! [`MAX_FILE_TERMS`] times: each is a subquery over every file of every
+//! listed version.
 //!
 //! The parser builds SQL over `project_versions v JOIN projects p JOIN
 //! repositories r` with every value bound as a parameter.
@@ -36,6 +38,9 @@ pub const MAX_TOKENS: usize = 512;
 
 /// Levels of `(` and `not` inside one another.
 pub const MAX_DEPTH: usize = 64;
+
+/// Comparisons of the `file` field in one query.
+pub const MAX_FILE_TERMS: usize = 8;
 
 /// A query the parser refused, with the character span at fault.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -280,6 +285,8 @@ struct Parser {
     len: usize,
     /// `(` and `not` open around the current token.
     depth: usize,
+    /// `file` comparisons so far.
+    files: usize,
 }
 
 impl Parser {
@@ -376,6 +383,16 @@ impl Parser {
             Tok::Word(w) => {
                 let field = Field::parse(w)
                     .ok_or_else(|| err(format!("unknown field {w:?}"), start, end))?;
+                if field == Field::File {
+                    if self.files == MAX_FILE_TERMS {
+                        return Err(err(
+                            format!("query compares file more than {MAX_FILE_TERMS} times"),
+                            start,
+                            end,
+                        ));
+                    }
+                    self.files += 1;
+                }
                 self.pos += 1;
                 let op = match self.peek() {
                     Some(Lexed {
@@ -473,6 +490,7 @@ pub fn parse(q: &str) -> Result<Option<Expr>, ParseError> {
         pos: 0,
         len: q.chars().count(),
         depth: 0,
+        files: 0,
     };
     let e = p.or()?;
     if let Some(l) = p.peek() {
@@ -646,6 +664,19 @@ mod tests {
         assert_eq!(e.end, long.len());
         assert!(parse(&"(".repeat(20_000)).is_err());
         assert!(parse(&"not ".repeat(20_000)).is_err());
+
+        let files = |n: usize| vec!["file ~= *a*"; n].join(" or ");
+        assert!(parse(&files(MAX_FILE_TERMS)).unwrap().is_some());
+        let long = files(MAX_FILE_TERMS + 1);
+        let e = parse(&long).unwrap_err();
+        assert!(e.error.contains("file"), "{e}");
+        assert_eq!(&long[e.start..e.end], "file");
+        assert_eq!(e.start, long.rfind("file").unwrap());
+
+        // The longest flat chain makes the deepest tree; to_sql and drop walk it.
+        let (q, binds) = sql(&chain(MAX_TOKENS / 3));
+        assert_eq!(binds.len(), MAX_TOKENS / 3);
+        assert_eq!(q.matches(" AND ").count(), MAX_TOKENS / 3 - 1);
     }
 
     #[test]

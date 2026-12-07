@@ -192,6 +192,7 @@ network: {{ mode: online }}
 repositories:
   - {{ name: docker-hosted, format: docker, kind: hosted }}
   - {{ name: docker-base, format: docker, kind: hosted, anonymousRead: true }}
+  - {{ name: docker-closed, format: docker, kind: hosted, ruleOverrides: {{ blob: {{ write: {{ allow: false }} }} }} }}
   - {{ name: docker-remote, format: docker, kind: proxy, proxy: {{ url: "{up}" }} }}
   - name: docker
     format: docker
@@ -822,6 +823,24 @@ async fn push_pull_delete_hosted() {
 }
 
 #[tokio::test]
+async fn open_uploads_are_limited_per_caller() {
+    let e = setup().await;
+    let start = "/v2/docker-hosted/app/blobs/uploads/";
+    let mut first = String::new();
+    for i in 0..256 {
+        let r = e.push("POST", start, &[], Vec::new()).await;
+        assert_eq!(r.status, 202, "upload {i}");
+        if i == 0 {
+            first = r.header("location").to_string();
+        }
+    }
+    let r = e.push("POST", start, &[], Vec::new()).await;
+    assert_eq!((r.status, r.code().as_str()), (429, "TOOMANYREQUESTS"));
+    assert_eq!(e.push("DELETE", &first, &[], Vec::new()).await.status, 204);
+    assert_eq!(e.push("POST", start, &[], Vec::new()).await.status, 202);
+}
+
+#[tokio::test]
 async fn cross_mount_shares_blobs() {
     let e = setup().await;
     let layer = b"base layer shared by many images".to_vec();
@@ -856,6 +875,25 @@ async fn cross_mount_shares_blobs() {
         )
         .await;
     assert_eq!(r.status, 202);
+    // A repository whose rules refuse blobs takes no mount either.
+    let r = e
+        .push(
+            "POST",
+            &format!(
+                "/v2/docker-closed/app/blobs/uploads/?mount={}&from=docker-base/os",
+                digest(&layer)
+            ),
+            &[],
+            Vec::new(),
+        )
+        .await;
+    assert_eq!(r.status, 202);
+    assert_eq!(
+        e.get(&format!("/v2/docker-closed/app/blobs/{}", digest(&layer)))
+            .await
+            .code(),
+        "BLOB_UNKNOWN"
+    );
     // The same bytes pushed again elsewhere still take one blob.
     e.push_blob("docker-hosted/third", &layer).await;
 
@@ -952,6 +990,11 @@ async fn proxy_and_group() {
     // Upstream bytes that do not match the digest are not cached or served.
     let r = e.get(&format!("/v2/{name}/blobs/{BAD_BLOB}")).await;
     assert_eq!(r.status, 502, "{}", String::from_utf8_lossy(&r.body));
+    let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(
+        body["errors"][0]["message"], "upstream unavailable",
+        "the cause stays in the log"
+    );
     let r = e.get(&format!("/v2/{name}/manifests/nope")).await;
     assert_eq!((r.status, r.code().as_str()), (404, "MANIFEST_UNKNOWN"));
     let r = e.get("/v2/docker-remote/team/private/manifests/1.0").await;

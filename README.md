@@ -124,6 +124,8 @@ sudo goatgan service uninstall         # keeps config and data (--purge removes 
 
 Packages do the same for you: `sudo apt install ./goatgan_*.deb` or `sudo dnf install ./goatgan-*.rpm`.
 On Windows, use the MSI or run `goatgan.exe service install --start --open-firewall` from an elevated terminal.
+The service runs as LocalSystem, so put `goatgan.exe` in a folder only administrators can change, such as
+`C:\Program Files\goatgan`; `service install` refuses a binary that other users could replace.
 The default config lives in `/etc/goatgan/goatgan.yaml` (Linux) or `%ProgramData%\Goatgan Repo\goatgan.yaml` (Windows).
 
 The service runs as root (Linux) or LocalSystem (Windows) so the console can manage the firewall rule.

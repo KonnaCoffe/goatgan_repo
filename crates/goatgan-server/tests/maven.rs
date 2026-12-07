@@ -278,12 +278,12 @@ async fn group_merges_hosted_and_proxied_metadata() {
     let own = "/repository/public/com/acme/lib/";
     let meta = format!("{own}maven-metadata.xml");
     let (_, doc) = e.call("GET", &meta, None, "").await;
-    assert!(doc.contains("<version>1.0</version>") && !doc.contains("0.9"), "{doc}");
-    let jar = format!("{own}0.9/lib-0.9.jar");
-    assert_eq!(
-        e.call("GET", &jar, None, "").await.0,
-        StatusCode::NOT_FOUND
+    assert!(
+        doc.contains("<version>1.0</version>") && !doc.contains("0.9"),
+        "{doc}"
     );
+    let jar = format!("{own}0.9/lib-0.9.jar");
+    assert_eq!(e.call("GET", &jar, None, "").await.0, StatusCode::NOT_FOUND);
     let (s, merged) = e
         .call(
             "GET",
@@ -398,6 +398,22 @@ async fn proxy_caches_and_works_offline() {
             ("public".into(), Some(c()), Hit, 200),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_trailing_space_cannot_hide_an_artifact() {
+    let e = setup().await;
+    let jar = "/repository/central/com/acme/lib/0.9/lib-0.9.jar";
+    // Some databases would file the 404 of `lib-0.9.jar ` under `lib-0.9.jar`.
+    assert_eq!(
+        e.call("GET", &format!("{jar}%20"), Some(&e.admin), "")
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(e.up.hits.load(Ordering::SeqCst), 0, "not asked upstream");
+    let (s, body) = e.call("GET", jar, Some(&e.admin), "").await;
+    assert_eq!((s, body.as_str()), (StatusCode::OK, "upstream-jar"));
 }
 
 #[tokio::test]

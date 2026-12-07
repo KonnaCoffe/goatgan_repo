@@ -8,7 +8,6 @@
 //! bodies, never in a URL a server or proxy logs.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +21,7 @@ use serde::Deserialize;
 
 use super::mail::Mailer;
 use crate::auth;
+use crate::client_addr::network;
 use crate::db::now_unix;
 use crate::http::{self, AppState};
 use crate::ops::{self, OpError};
@@ -98,18 +98,6 @@ impl RequestLimiter {
             return Admission::Skip;
         }
         Admission::Send
-    }
-}
-
-/// What one client's requests are counted under. An IPv6 host picks from a
-/// whole /64, so that is one client.
-fn network(client: &str) -> String {
-    match client.parse::<IpAddr>() {
-        Ok(IpAddr::V6(a)) => {
-            let [a, b, c, d, ..] = a.segments();
-            format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
-        }
-        _ => client.to_string(),
     }
 }
 
@@ -309,7 +297,7 @@ async fn confirm(State(st): State<AppState>, req: Request) -> Response {
             // Whoever mistyped the old password a few times may sign in now.
             st.svc
                 .logins
-                .success(&crate::client_addr::current(), &username);
+                .forget(&crate::client_addr::current(), &username);
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(None) => bad_link(),

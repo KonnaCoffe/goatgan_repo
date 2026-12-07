@@ -164,6 +164,34 @@ fn opening_checks_signature_checksums_and_platform() {
     assert!(package::Package::reopen(&dir.path().join("ok"), &keys).is_err());
 }
 
+#[test]
+fn entry_names_that_leave_the_folder_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = update::parse_keys(&public_pem(&key())).unwrap();
+    for name in ["Q:planted.dll", "../planted.dll", "sub/planted.dll"] {
+        let file = dir.path().join("named.update");
+        let mut b = tar::Builder::new(std::fs::File::create(&file).unwrap());
+        let mut h = tar::Header::new_gnu();
+        h.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+        h.set_size(4);
+        h.set_mode(0o644);
+        h.set_cksum();
+        b.append(&h, &b"evil"[..]).unwrap();
+        b.finish().unwrap();
+        drop(b);
+        let into = dir.path().join("named");
+        let err = package::open(&file, &into, &keys).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                package::OpenError::Refused(package::Refused::Malformed(_))
+            ),
+            "{name}: {err}"
+        );
+        assert!(!into.exists(), "{name}");
+    }
+}
+
 struct Env {
     app: axum::Router,
     dir: tempfile::TempDir,
@@ -358,4 +386,85 @@ async fn archive_install_is_replaced_and_rolled_back() {
     let pkg = package::open(&bad, &dir.path().join("pkg2"), &keys).unwrap();
     assert!(apply(&cfg, &target, &pkg, "cli", false).await.is_err());
     assert!(std::fs::read_to_string(&exe).unwrap().contains("0.0.1"));
+}
+
+fn data_config(data: &Path) -> Config {
+    let yaml = format!("data: {{ dir: '{}' }}\n", data.display());
+    serde_yaml::from_str(&yaml).unwrap()
+}
+
+/// The helper reads `request.json` from a folder the service can write; a
+/// version that is a path names nothing it deletes.
+#[tokio::test]
+async fn helper_refuses_a_request_version_that_is_a_path() {
+    use goatgan_server::update::remote::{self, Dirs, Outcome, Request};
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let victim = dir.path().join("victim");
+    std::fs::create_dir_all(&victim).unwrap();
+    std::fs::write(victim.join("keep"), b"keep").unwrap();
+    let d = Dirs::new(&data);
+    let req = Request {
+        version: victim.display().to_string(),
+        requested_by: "admin".into(),
+        at: 0,
+        not_before: None,
+        db_backed_up: false,
+    };
+    remote::write_json(&d.request(), &req).unwrap();
+
+    let cfg = data_config(&data);
+    goatgan_server::host::update::apply_request(&cfg, dir.path().join("goatgan"))
+        .await
+        .unwrap();
+    assert!(victim.join("keep").exists());
+    let o: Outcome = remote::read_json(&d.result()).unwrap();
+    assert!(!o.ok, "{o:?}");
+    assert!(!d.request().exists());
+}
+
+/// Old backups are removed by the folder they are in, whatever their
+/// `backup.json` says.
+#[test]
+fn pruning_backups_stays_in_the_backups_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let victim = dir.path().join("victim");
+    std::fs::create_dir_all(&victim).unwrap();
+    for i in 0..4 {
+        let b = data.join("backups").join(format!("old-{i}"));
+        std::fs::create_dir_all(&b).unwrap();
+        let json = json!({ "dir": victim, "from": "0.0.1", "to": "0.0.2", "at": i });
+        std::fs::write(b.join("backup.json"), json.to_string()).unwrap();
+    }
+    let cfg = data_config(&data);
+    let b = goatgan_server::host::update::backup_db(&cfg, "0.0.1", "99.0.0", None, vec![]).unwrap();
+    assert!(b.dir.starts_with(data.join("backups")));
+    assert!(victim.exists(), "a backup.json named a folder outside backups/");
+    let mut left: Vec<String> = std::fs::read_dir(data.join("backups"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left.len(), 3, "{left:?}");
+    assert!(left.contains(&"old-3".to_string()) && left.contains(&"old-2".to_string()));
+}
+
+/// The helper writes as root into the service's folder: a link planted at
+/// the temporary name is replaced, not written through.
+#[cfg(unix)]
+#[test]
+fn shared_json_is_not_written_through_a_planted_link() {
+    use goatgan_server::update::remote::{self, Dirs};
+
+    let dir = tempfile::tempdir().unwrap();
+    let d = Dirs::new(&dir.path().join("data"));
+    std::fs::create_dir_all(&d.root).unwrap();
+    let victim = dir.path().join("victim");
+    std::fs::write(&victim, b"keep").unwrap();
+    std::os::unix::fs::symlink(&victim, d.result().with_extension("json.tmp")).unwrap();
+    remote::write_json(&d.result(), &json!({ "ok": true })).unwrap();
+    assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+    assert!(!std::fs::symlink_metadata(d.result()).unwrap().is_symlink());
 }

@@ -1,7 +1,7 @@
 //! Windows: run under the service control manager (SCM) and register with it.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -222,6 +222,17 @@ pub fn install(opts: InstallOptions) -> anyhow::Result<()> {
     }
     let exe = std::env::current_exe()?.canonicalize()?;
     let exe = PathBuf::from(exe.display().to_string().trim_start_matches(r"\\?\"));
+    for p in [exe.parent().context("the binary has no folder")?, &exe] {
+        if let Some(why) = changeable_by_others(p)? {
+            bail!(
+                "{} cannot hold the binary of a LocalSystem service: {why}. Copy goatgan.exe to a \
+                 folder only administrators can change, such as C:\\Program Files\\goatgan, and run \
+                 it from there",
+                p.display()
+            );
+        }
+    }
+    let default_place = opts.config.is_none();
     let config = match opts.config {
         Some(p) => std::path::absolute(p)?,
         None => default_config_path().expect("windows has a default"),
@@ -235,6 +246,11 @@ pub fn install(opts: InstallOptions) -> anyhow::Result<()> {
     let mut created = Vec::new();
     if !base.exists() {
         created.push(base.clone());
+    } else if default_place {
+        trusted_default(&base)?;
+        if config.exists() {
+            trusted_default(&config)?;
+        }
     }
     std::fs::create_dir_all(&base)?;
     if !config.exists() {
@@ -256,6 +272,8 @@ pub fn install(opts: InstallOptions) -> anyhow::Result<()> {
     let cfg = Config::load(Some(&config)).with_context(|| format!("check {}", config.display()))?;
     if !cfg.data.dir.exists() && !created.iter().any(|c| cfg.data.dir.starts_with(c)) {
         created.push(cfg.data.dir.clone());
+    } else if default_place && !created.iter().any(|c| cfg.data.dir.starts_with(c)) {
+        trusted_default(&cfg.data.dir)?;
     }
     std::fs::create_dir_all(&cfg.data.dir)?;
     std::fs::create_dir_all(base.join("logs"))?;
@@ -463,6 +481,115 @@ pub fn control(verb: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The default folder and what is in it, when they existed before the
+/// install: a standard user may create `%ProgramData%\Goatgan Repo` first.
+fn trusted_default(p: &Path) -> anyhow::Result<()> {
+    match changeable_by_others(p)? {
+        None => Ok(()),
+        Some(why) => bail!(
+            "{} already exists and {why}, so the LocalSystem service will not read its \
+             configuration or keep its keys there. Remove it, or let only SYSTEM and \
+             Administrators own and change it, then install again",
+            p.display()
+        ),
+    }
+}
+
+/// SYSTEM, Administrators, TrustedInstaller.
+const ADMIN_SIDS: [&str; 3] = [
+    "S-1-5-18",
+    "S-1-5-32-544",
+    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+];
+/// Everyone, Authenticated Users, Users, INTERACTIVE.
+const BROAD_SIDS: [&str; 4] = ["S-1-1-0", "S-1-5-11", "S-1-5-32-545", "S-1-5-4"];
+
+/// Why someone other than an administrator could change `path`, if anyone
+/// can: its owner, or an entry of its own access list that lets a broad
+/// group write, delete or re-permission it.
+fn changeable_by_others(path: &Path) -> anyhow::Result<Option<String>> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        GetAce, ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID,
+    };
+    const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+    const INHERIT_ONLY_ACE: u8 = 0x08;
+    // FILE_WRITE_DATA, FILE_APPEND_DATA, FILE_DELETE_CHILD, DELETE, WRITE_DAC,
+    // WRITE_OWNER, GENERIC_ALL, GENERIC_WRITE.
+    const CHANGE: u32 =
+        0x2 | 0x4 | 0x40 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x1000_0000 | 0x4000_0000;
+
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut owner: PSID = null_mut();
+    let mut dacl: *mut ACL = null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+    let err = unsafe {
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut sd,
+        )
+    };
+    if err != 0 {
+        bail!(
+            "read the permissions of {}: {}",
+            path.display(),
+            std::io::Error::from_raw_os_error(err as i32)
+        );
+    }
+    let found = (|| -> anyhow::Result<Option<String>> {
+        let owner = sid_string(owner)?;
+        if !ADMIN_SIDS.contains(&owner.as_str()) {
+            return Ok(Some(format!("it is owned by {owner}")));
+        }
+        if dacl.is_null() {
+            return Ok(Some("it has no access list".into()));
+        }
+        for i in 0..unsafe { (*dacl).AceCount } {
+            let mut ace = null_mut();
+            if unsafe { GetAce(dacl, i.into(), &mut ace) } == 0 {
+                bail!("read the permissions of {}", path.display());
+            }
+            let ace = unsafe { &*(ace as *const ACCESS_ALLOWED_ACE) };
+            if ace.Header.AceType != ACCESS_ALLOWED_ACE_TYPE
+                || ace.Header.AceFlags & INHERIT_ONLY_ACE != 0
+                || ace.Mask & CHANGE == 0
+            {
+                continue;
+            }
+            let sid = sid_string(std::ptr::addr_of!(ace.SidStart) as PSID)?;
+            if BROAD_SIDS.contains(&sid.as_str()) {
+                return Ok(Some(format!("{sid} may change it")));
+            }
+        }
+        Ok(None)
+    })();
+    unsafe { LocalFree(sd) };
+    found
+}
+
+fn sid_string(sid: windows_sys::Win32::Security::PSID) -> anyhow::Result<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    let mut s = std::ptr::null_mut();
+    if unsafe { ConvertSidToStringSidW(sid, &mut s) } == 0 {
+        bail!("read a SID: {}", std::io::Error::last_os_error());
+    }
+    let len = (0..).take_while(|&i| unsafe { *s.add(i) } != 0).count();
+    let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(s, len) });
+    unsafe { LocalFree(s.cast()) };
+    Ok(text)
+}
+
 pub async fn status() -> anyhow::Result<()> {
     let svc = open(ServiceAccess::QUERY_STATUS | ServiceAccess::QUERY_CONFIG)?;
     println!("service: {:?}", svc.query_status()?.current_state);
@@ -472,4 +599,23 @@ pub async fn status() -> anyhow::Result<()> {
     println!("data:    {}", cfg.data.dir.display());
     super::print_health(&cfg).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folders_standard_users_can_change_are_found() {
+        let open = tempfile::tempdir().unwrap();
+        let granted = Command::new("icacls")
+            .arg(open.path())
+            .args(["/grant", "*S-1-5-32-545:(M)", "/Q"])
+            .status()
+            .unwrap();
+        assert!(granted.success());
+        assert!(changeable_by_others(open.path()).unwrap().is_some());
+        let windir = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        assert_eq!(changeable_by_others(&windir.join("System32")).unwrap(), None);
+    }
 }
