@@ -131,7 +131,14 @@
         <!-- The firewall rule for goatgan.exe (host/firewall.rs). A missing rule is fine. -->
         <CustomAction Id='GoatganFirewallRemove' Directory='Bin' Execute='deferred' Impersonate='no' Return='ignore'
             ExeCommand='"[SystemFolder]netsh.exe" advfirewall firewall delete rule name=Goatgan' />
+        <!-- A standard user may create %ProgramData%\Goatgan Repo before the first install and
+             plant goatgan.yaml in it; the folder, goatgan.yaml and data\, if they exist, must be
+             owned by SYSTEM or Administrators. The owner is read from the SDDL, so no localized
+             names. Runs before CreateFolders sets the folder's DACL. -->
+        <CustomAction Id='GoatganTrustedFolder' Directory='CommonAppDataFolder' Execute='deferred' Impersonate='no' Return='check'
+            ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command &quot;foreach ($p in '[GOATGANDATADIR]', '[GOATGANDATADIR]goatgan.yaml', '[GOATGANDATADIR]data') { if (Test-Path -LiteralPath $p) { $s = (Get-Acl -LiteralPath $p).Sddl; if (-not ($s -like 'O:SY*' -or $s -like 'O:BA*')) { exit 1 } } }&quot;" />
         <InstallExecuteSequence>
+            <Custom Action='GoatganTrustedFolder' Before='CreateFolders'>NOT REMOVE~="ALL"</Custom>
             <Custom Action='GoatganRecovery' After='InstallServices'>NOT REMOVE~="ALL"</Custom>
             <Custom Action='GoatganFirewallRemove' Before='RemoveFiles'>REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
         </InstallExecuteSequence>

@@ -1421,6 +1421,11 @@ WantedBy=multi-user.target
     ACL을 덮어쓰니(8.5), 다른 제품의 폴더와 겹치면 그 제품을 망가뜨려요. 겹치지 않게 표시 이름 폴더를 써요.
     서비스 이름 `Goatgan`과 이벤트 원본 `Goatgan`은 폴더가 아니라 그대로 써요.
   * `service install`은 ACL을 설치가 새로 만든 폴더에만 적용해요. 이미 있던 폴더는 그대로 두고 안내만 해요.
+  * `--config` 없이 기본 폴더를 쓰는데 그 폴더, `goatgan.yaml`, `data`가 이미 있으면, 소유자가 SYSTEM·Administrators·TrustedInstaller가
+    아니거나 자기 ACL이 Everyone·Authenticated Users·Users·INTERACTIVE에게 쓰기·지우기·권한 바꾸기를 주면 설치를 거절해요.
+    일반 사용자도 `%ProgramData%` 아래에 폴더를 만들 수 있어서, 미리 만든 폴더와 `goatgan.yaml`을 LocalSystem 서비스가 쓰게 되기 때문이에요.
+* `service install`은 `goatgan.exe`와 그 폴더에도 같은 검사를 해요. 일반 사용자가 바꿀 수 있는 곳(예: `C:\` 아래에 만든 폴더는
+  Authenticated Users에게 수정 권한이 상속돼요)에 있으면 거절하고, `C:\Program Files\goatgan`처럼 관리자만 바꾸는 폴더로 옮기라고 안내해요.
   * `icacls <폴더> /inheritance:r /grant:r ...(OI)(CI)...`를 폴더에만 실행해요. Windows가 상속 항목을 안에 있는
     `goatgan.yaml`, `data`, `logs`에 전파해요. `/T`를 붙이면 파일마다 상속이 끊긴 빈 DACL이 남아 서비스가 `goatgan.yaml`을
     읽지 못해요(`os error 5`).
@@ -1574,6 +1579,8 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
   제거할 때 지워요.
 * `%ProgramData%\Goatgan Repo`의 권한은 상속을 끊고 SYSTEM·Administrators에만 모든 권한을 줘요
   (`MsiLockPermissionsEx`, SDDL `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`). `service install`과 달리 이미 있던 폴더에도 이 권한을 적용해요.
+  그 전에 지연 커스텀 액션 `GoatganTrustedFolder`(PowerShell `Get-Acl`의 SDDL)가 이미 있는 폴더, `goatgan.yaml`, `data`의 소유자가
+  SYSTEM이나 Administrators인지 확인하고, 아니면 설치를 실패시켜요. 일반 사용자가 먼저 만든 폴더와 그 안의 `goatgan.yaml`을 믿지 않아요.
 * 방화벽 규칙은 설치 때 더하지 않아요. 제거할 때(업그레이드는 빼고) 지연 커스텀 액션
   `"[SystemFolder]netsh.exe" advfirewall firewall delete rule name=Goatgan`으로 콘솔이나 `service install`이 더한 규칙을 지워요.
   규칙이 없어도 제거는 계속해요.
