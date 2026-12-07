@@ -249,7 +249,7 @@ Cargo는 sparse index 방식만 지원해요(`formats/cargo.yaml`, `goatgan-form
   `dep:`·`?/`를 쓰는 기능은 `features2`와 `v: 2`로, `pubtime` 추가). `.crate`를 먼저 저장하고 index를 실패하면 지워요.
 * 같은 버전(빌드 메타데이터만 다른 것 포함)과 대소문자만 다른 이름은 409로 막아요.
   일반 `DELETE`로 `.crate`를 지우면 `on_changed`가 그 버전 줄을 index에서 빼요.
-* hosted는 레지스트리 API로만 써요. 그 밖의 경로에 `PUT`하면 405이고, 일반 `DELETE`는 `admin` 역할만 해요.
+* hosted는 레지스트리 API로만 써요. 그 밖의 경로에 `PUT`하면 405이고, 일반 `DELETE`는 `admin`(토큰이면 `admin` 스코프도)만 해요.
   index 파일이나 `.crate`를 직접 쓰면 소유자 확인을 지나치기 때문이에요. 메타데이터를 읽지 못하는 publish는 400이에요.
 * 인증: `cargo login` 토큰은 `Authorization` 헤더에 스킴 없이 들어와서, `goatgan_`로 시작하면 Bearer처럼 받아요.
   Cargo는 `config.json`을 먼저 익명으로 받고 401이면 토큰을 붙여 다시 요청해요. 그래서 `auth-required`는
@@ -280,7 +280,7 @@ Cargo는 sparse index 방식만 지원해요(`formats/cargo.yaml`, `goatgan-form
 **`cargo owner`**: 소유자는 hosted 저장소의 크레이트별로 둬요. proxy·group에서는 405예요.
 
 * 새 크레이트(index 파일이 없던 것)를 처음 publish한 사용자가 첫 소유자가 돼요.
-* 소유자가 있는 크레이트는 소유자와 관리자(`admin` 역할)만 publish·yank·unyank·소유자 변경을 해요. 그 밖에는 403이에요.
+* 소유자가 있는 크레이트는 소유자와 관리자(`admin` 역할, 토큰이면 `admin` 스코프도)만 publish·yank·unyank·소유자 변경을 해요. 그 밖에는 403이에요.
   저장소 쓰기 권한은 그 전에 따로 봐요(소유자도 쓰기 권한이 없으면 못 올려요).
 * 소유자가 없는 크레이트(반입·번들로 들어와 index가 먼저 있던 것, 마지막 소유자 계정을 지운 것)는 저장소 쓰기 권한으로 판단해요.
   이후 publish해도 소유자가 생기지 않고, `--add`로 소유자를 넣으면 그때부터 소유자 규칙을 따라요.
@@ -703,7 +703,8 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 | `GET /api/account/options`, `POST /api/account/password-reset/{request,check,confirm}`, `GET`·`POST /api/setup` | 없음 | 로그인 없이 | 4장 |
 
 관리 API 밖: `GET /metrics`(익명 허용이 꺼진 경우)는 `admin` 소유자의 아무 토큰이나 비밀번호, 또는 `system:read`를 가진
-`system_manager`가 읽어요. Cargo의 publish·yank·owner에서 크레이트 소유자 규칙을 건너뛰는 것은 `admin` 역할뿐이에요.
+`system_manager`가 읽어요(아무 스코프도 없는 토큰은 안 돼요). Cargo의 publish·yank·owner에서 크레이트 소유자 규칙을
+건너뛰는 것은 `admin` 역할뿐이고, 토큰이면 `admin` 스코프도 있어야 해요. hosted Cargo 저장소의 파일을 직접 지우는 것도 같아요.
 파일 삭제(`DELETE /repository/…`, 관리 API의 파일 삭제·정리·반입)는 소유자를 보지 않고 저장소 쓰기 권한으로 해요.
 
 **정한 것**
@@ -824,6 +825,9 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
   * **서버 PC에서 열면 코드가 필요 없어요.** 접속한 주소가 루프백이고, `Host`가 `localhost`나 루프백 IP이고,
     프록시 헤더(`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`)가 없을 때예요. `GET /api/setup`의
     `codeRequired`가 `false`이면 화면이 코드 칸을 숨겨요. 리버스 프록시를 거친 요청은 같은 PC에서 왔어도 코드를 받아요.
+    전달 헤더를 붙이지 않는 같은 PC의 프록시(헤더 설정 없는 `proxy_pass`, TCP 전달)는 구별할 수 없어서, 그 주소를
+    `server.trustedProxies`에 적어야 해요. 상대 주소가 그 목록에 있으면 코드를 받아요.
+    서버 PC의 다른 로컬 사용자도 코드 없이 만들 수 있으니, 여러 사람이 쓰는 PC에서는 사용자를 먼저 만들어 두세요(`goatgan setup`).
   * 다른 PC에서 열면 설정 코드가 있어야 만들 수 있어서, 포트가 열려 있어도 서버 파일이나 로그를 못 보는 사람은 관리자가 될 수 없어요.
     틀린 코드는 로그인 실패처럼 클라이언트 주소마다 세서 늦춰요(`429` + `Retry-After`).
   * 주소 값이 틀리면 관리자를 만들기 전에 `400`으로 답해요. 관리자를 만든 뒤 새 포트를 열지 못하면 관리자는 그대로 두고
@@ -839,7 +843,7 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
 * 비밀번호는 DB에만 있어요. 파일로 남기지 않아요.
 * **비밀번호를 잊으면**: `goatgan reset-password <아이디> [--password-stdin]`이 새 비밀번호를 정해요. 관리 REST의 비밀번호 변경과 같은
   코드(`ops::account::change_password`)라 비밀번호 규칙을 지키고, 그 사용자의 콘솔 세션과 재설정 링크를 지우고, 감사 기록
-  `user.password`(사용자 `cli`)를 남겨요. 서버가 실행 중이어도 돼요.
+  `user.password`(사용자 `cli`)를 남겨요. 서버가 실행 중이어도 돼요. 그 서버에 열린 그 사용자의 콘솔 연결은 20초 안에 닫혀요.
 * 브라우저가 보낸 `POST /api/setup`은 `Origin`이 `server.baseUrl`, `localhost`, IP 주소 중 하나여야 해요(아니면 403).
   바깥 사이트가 DNS rebinding으로 이 서버를 같은 출처처럼 부르지 못하게 해요. 다른 호스트 이름으로 열려면 `server.baseUrl`을
   그 주소로 적어요.

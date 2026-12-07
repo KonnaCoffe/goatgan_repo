@@ -252,15 +252,15 @@ pub async fn password_login(
     username: &str,
     password: &str,
 ) -> anyhow::Result<Result<User, Denied>> {
-    if let Some(wait) = limiter.check(client, username) {
-        return Ok(Err(Denied::Throttled(wait)));
-    }
+    let attempt = match limiter.begin(client, username) {
+        Ok(a) => a,
+        Err(wait) => return Ok(Err(Denied::Throttled(wait))),
+    };
     let Some(u) = check_password(db, username, password).await? else {
-        limiter.failure(client, username);
         tracing::info!(user = %username, client = %client, "password authentication failed");
         return Ok(Err(Denied::Invalid));
     };
-    limiter.success(client, username);
+    attempt.succeeded();
     Ok(Ok(u))
 }
 
@@ -292,19 +292,29 @@ pub async fn session_principal(db: &Db, session: &str) -> anyhow::Result<Option<
 
 /// Checks a user's password. Unknown users cost the same Argon2
 /// run as known ones, so timing does not tell which user names exist.
+/// Checks run one per core at a time: each holds 19 MiB and a core, and the
+/// ones waiting for a turn hold nothing yet.
 pub async fn check_password(
     db: &Db,
     username: &str,
     password: &str,
 ) -> anyhow::Result<Option<User>> {
     static DUMMY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    static SLOTS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
     let user = db.user_by_name(username).await?;
     let (pw, hash) = (
         password.to_string(),
         user.as_ref().map(|u| u.password_hash.clone()),
     );
+    let slot = SLOTS
+        .get_or_init(|| {
+            tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(4, |n| n.get()))
+        })
+        .acquire()
+        .await?;
     // Argon2 is deliberately slow; keep it off the async workers.
     let ok = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
         let hash = hash.unwrap_or_else(|| {
             DUMMY
                 .get_or_init(|| hash_password("goatgan-dummy-password").unwrap_or_default())

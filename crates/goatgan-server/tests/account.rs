@@ -1280,6 +1280,30 @@ async fn the_setup_code_survives_a_restart() {
     assert_eq!(e.setup_code(), code);
 }
 
+/// A same-machine proxy need not add a forwarding header; once it is in
+/// `server.trustedProxies`, what it relays still needs the setup code.
+#[tokio::test]
+async fn a_trusted_proxy_on_this_machine_is_not_the_operator() {
+    async fn code_required(top: &str) -> Value {
+        let e = setup(top).await;
+        let mut req = Request::get("/api/setup")
+            .header("host", "localhost:8081")
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                40000,
+            ))));
+        let resp = e.app.clone().oneshot(req).await.unwrap();
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice::<Value>(&body).unwrap()["codeRequired"].clone()
+    }
+    assert_eq!(code_required(NO_ADMIN).await, false);
+    let behind_proxy = format!("{NO_ADMIN}\nserver: {{ trustedProxies: [\"127.0.0.1\"] }}");
+    assert_eq!(code_required(&behind_proxy).await, true);
+}
+
 /// An operator who chose a password left nothing to claim on the web. The
 /// binary, because the environment belongs to the whole process.
 #[tokio::test]

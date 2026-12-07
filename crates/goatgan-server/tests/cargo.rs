@@ -858,7 +858,10 @@ async fn crate_owners() {
         .await;
     assert_eq!(e.owners("owned", &carol).await, ["bob"]);
     e.publish("owned", "0.3.0", &alice, 403).await;
-    // Administrators are not stopped by ownership.
+    // Administrators are not stopped by ownership; an administrator's token
+    // without the admin scope is.
+    let narrow = e.token(&["read", "write"]).await;
+    e.publish("owned", "0.3.0", &narrow, 403).await;
     e.publish("owned", "0.3.0", &e.admin, 200).await;
     // Crate names are case-insensitive.
     e.change_owners("PUT", "OWNED", &["alice"], &bob, 200).await;
@@ -928,8 +931,10 @@ async fn only_owners_change_a_crate() {
         e.want("PUT", &uri, Some(&bob), "x", 405).await;
         e.want("PUT", &uri, Some(&e.admin), "x", 405).await;
     }
+    let narrow = e.token(&["read", "write"]).await;
     for path in ["ow/ne/owned", "crates/owned/owned-0.1.0.crate"] {
         let uri = format!("/repository/cargo-hosted/{path}");
         e.want("DELETE", &uri, Some(&bob), "", 405).await;
+        e.want("DELETE", &uri, Some(&narrow), "", 405).await;
     }
 }
