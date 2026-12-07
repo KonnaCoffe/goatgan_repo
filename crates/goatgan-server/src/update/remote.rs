@@ -12,6 +12,7 @@
 //! └─ last-result.json   the outcome reported last
 //! ```
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -92,7 +93,15 @@ pub fn write_json<T: Serialize>(p: &Path, v: &T) -> anyhow::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(v)?)?;
+    // A new file, never one already there: the update helper writes as root
+    // into a folder the service can write, which could plant a link here.
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    f.write_all(&serde_json::to_vec_pretty(v)?)?;
+    drop(f);
     std::fs::rename(&tmp, p)?;
     Ok(())
 }

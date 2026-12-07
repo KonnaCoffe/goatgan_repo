@@ -639,7 +639,8 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 * `system_manager`는 사용자 API로 사용자·권한·남의 토큰을 보지도 바꾸지도 못해요. 감사 기록(`system:read`)에는 사용자
   이름과 권한 변경이 남아 있고, 저장소를 지우면 그 저장소의 권한도 함께 지워져요.
 * 서버의 파일을 읽는 반입(`import`의 `path`, `bundles/import`의 `path`)은 `admin`만 해요. 데이터 폴더(`setup.code`, DB)를
-  저장소로 반입해 읽을 수 있기 때문이에요.
+  저장소로 반입해 읽을 수 있기 때문이에요. 서버 폴더 반입은 링크를 따라가지 않고, 파일을 연 뒤 실제 위치가 반입 폴더
+  안인지 확인해요. 폴더에 쓸 수 있는 사람이 목록을 만든 뒤 파일이나 폴더를 링크로 바꿔도 밖의 파일은 읽지 않아요.
 * 역할을 올리면 그 계정의 기존 비밀번호와 토큰, 이메일로 받는 재설정 링크가 새 권한을 얻어요. `user_manager`가 만든 계정을
   올릴 때는 비밀번호를 바꾸고 이메일과 토큰을 확인해요. 이메일은 콘솔 화면에 보이지 않아서 `GET /api/admin/users`로 봐요.
 * 콘솔 세션은 `admin`에게만 만들고, 그 사용자가 `admin`에서 빠지면 남은 세션은 아무 권한도 없어요. 새 역할의 권한이 쿠키로
@@ -1421,6 +1422,11 @@ WantedBy=multi-user.target
     ACL을 덮어쓰니(8.5), 다른 제품의 폴더와 겹치면 그 제품을 망가뜨려요. 겹치지 않게 표시 이름 폴더를 써요.
     서비스 이름 `Goatgan`과 이벤트 원본 `Goatgan`은 폴더가 아니라 그대로 써요.
   * `service install`은 ACL을 설치가 새로 만든 폴더에만 적용해요. 이미 있던 폴더는 그대로 두고 안내만 해요.
+  * `--config` 없이 기본 폴더를 쓰는데 그 폴더, `goatgan.yaml`, `data`가 이미 있으면, 소유자가 SYSTEM·Administrators·TrustedInstaller가
+    아니거나 자기 ACL이 Everyone·Authenticated Users·Users·INTERACTIVE에게 쓰기·지우기·권한 바꾸기를 주면 설치를 거절해요.
+    일반 사용자도 `%ProgramData%` 아래에 폴더를 만들 수 있어서, 미리 만든 폴더와 `goatgan.yaml`을 LocalSystem 서비스가 쓰게 되기 때문이에요.
+* `service install`은 `goatgan.exe`와 그 폴더에도 같은 검사를 해요. 일반 사용자가 바꿀 수 있는 곳(예: `C:\` 아래에 만든 폴더는
+  Authenticated Users에게 수정 권한이 상속돼요)에 있으면 거절하고, `C:\Program Files\goatgan`처럼 관리자만 바꾸는 폴더로 옮기라고 안내해요.
   * `icacls <폴더> /inheritance:r /grant:r ...(OI)(CI)...`를 폴더에만 실행해요. Windows가 상속 항목을 안에 있는
     `goatgan.yaml`, `data`, `logs`에 전파해요. `/T`를 붙이면 파일마다 상속이 끊긴 빈 DACL이 남아 서비스가 `goatgan.yaml`을
     읽지 못해요(`os error 5`).
@@ -1574,6 +1580,8 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
   제거할 때 지워요.
 * `%ProgramData%\Goatgan Repo`의 권한은 상속을 끊고 SYSTEM·Administrators에만 모든 권한을 줘요
   (`MsiLockPermissionsEx`, SDDL `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`). `service install`과 달리 이미 있던 폴더에도 이 권한을 적용해요.
+  그 전에 지연 커스텀 액션 `GoatganTrustedFolder`(PowerShell `Get-Acl`의 SDDL)가 이미 있는 폴더, `goatgan.yaml`, `data`의 소유자가
+  SYSTEM이나 Administrators인지 확인하고, 아니면 설치를 실패시켜요. 일반 사용자가 먼저 만든 폴더와 그 안의 `goatgan.yaml`을 믿지 않아요.
 * 방화벽 규칙은 설치 때 더하지 않아요. 제거할 때(업그레이드는 빼고) 지연 커스텀 액션
   `"[SystemFolder]netsh.exe" advfirewall firewall delete rule name=Goatgan`으로 콘솔이나 `service install`이 더한 규칙을 지워요.
   규칙이 없어도 제거는 계속해요.
@@ -2137,6 +2145,14 @@ telemetry:
 돌지 않아요. 태그가 `main`에 없는 커밋이면 거절해요. Linux·Windows·macOS 패키지를 빌드해 릴리스에 올리므로 OS마다 다른
 코드(`src/host/`)가 빌드되는지도 여기서 봐요. "Run workflow"에 태그를 주면 그 릴리스를 다시 빌드해요.
 
+* `version` 작업이 `refs/tags/<태그>`를 받아 `main`에 있는지 확인한 커밋 SHA를 내보내고, 뒤의 작업은 모두 그 SHA를 빌드해요.
+  `publish`는 올리기 전에 태그가 아직 그 커밋인지 다시 확인해요.
+* 기본 `GITHUB_TOKEN` 권한은 `contents: read`예요. 릴리스를 올리는 `publish`만 `contents: write`, 이미지를 올리는 `image`만
+  `packages: write`를 받아요.
+* 서명 키는 GitHub environment `release`의 secret이에요. 서명하는 `updates`와 `publish`만 그 environment를 쓰고, environment는
+  `v*` 태그와 `main`에서만 배포를 받도록 저장소 설정에서 제한해요.
+* 외부 action은 커밋 SHA로 고정하고 버전을 주석으로 적어요.
+
 macOS 빌드는 실패해도 릴리스를 막지 않고 macOS 파일만 빠져요. 호스팅 macOS 러너를 오래 받지 못하는 때가 있어서예요.
 
 워크플로에 들어 있지 않아서 손으로 돌리는 것이에요.
@@ -2301,8 +2317,8 @@ mcp:
 
 ### 14.2 릴리스 서명과 업데이트 패키지
 
-* release.yml이 `SHA256SUMS`에 Ed25519로 서명해 `SHA256SUMS.sig`(64바이트 서명)를 함께 올려요. 개인키는 GitHub secret
-  `RELEASE_SIGNING_KEY`(PEM)에 있고, 공개키는 `crates/goatgan-server/update/release-keys.pem`으로 바이너리에 들어가요. 공개키는 목록이라
+* release.yml이 `SHA256SUMS`에 Ed25519로 서명해 `SHA256SUMS.sig`(64바이트 서명)를 함께 올려요. 개인키는 GitHub environment `release`의
+  secret `RELEASE_SIGNING_KEY`(PEM)에 있고, 공개키는 `crates/goatgan-server/update/release-keys.pem`으로 바이너리에 들어가요. 공개키는 목록이라
   키를 바꿀 때는 새 키를 이전 키로 서명한 릴리스에 먼저 넣어요. 공개키가 하나도 없는 빌드는 업데이트를 거절해요.
 
   ```
@@ -2321,6 +2337,8 @@ mcp:
                                            (Windows: -windows-x86_64.zip, .msi / macOS: -macos-universal.tar.gz)
   ```
 
+* tar 항목 이름은 경로 구분자(`/`, `\`)와 `:`(Windows 드라이브)가 없고 `.`으로 시작하지 않는 이름 하나여야 해요. 아니면 그 항목을
+  쓰기 전에 `bad_package`로 거절해요. 서명 확인보다 먼저 풀어도 풀 폴더 밖에는 쓰지 않아요.
 * 검증 순서: 서명(내장 공개키) → 각 파일의 sha256과 목록에 있는 파일이 모두 있는지 → `manifest.json`의 os·arch가 이 서버와 같은지 →
   설치 방식에 맞는 파일이 있는지 → 버전이 지금보다 높은지 → `minFrom` 이상인지. 거절 이유는 `bad_package`, `bad_signature`,
   `bad_checksum`, `wrong_platform`, `wrong_install`, `not_newer`, `too_old_to_upgrade_from`이에요. 크기 상한은 512 MiB예요.
@@ -2420,6 +2438,9 @@ update:
 4. **도우미**(`goatgan update apply --staged`): `request.json`을 지우고, 올라온 패키지를 root만 쓸 수 있는 폴더(Linux
    `/var/lib/goatgan-update`, Windows `%ProgramData%\Goatgan Repo\update-root`)로 **복사한 다음 다시 검증해요.** 서비스 계정이 쓸 수 있는
    폴더의 파일을 믿지 않아서, 검증과 사용 사이에 바뀌는 일을 막아요. 그 뒤 14.3의 공통 절차를 따르고 `result.json`을 써요.
+   같은 이유로 `request.json`의 버전이 semver가 아니면 아무 폴더도 건드리지 않고 실패로 끝내고, 지울 백업은 `backup.json`에 적힌
+   경로가 아니라 그 파일이 있는 `backups/` 아래 폴더예요. 이 폴더에 쓰는 파일(`*.json.tmp`, 백업 폴더와 DB 복사본)은 늘 새로 만들어서
+   미리 놓인 링크를 따라 쓰지 않아요.
 5. **결과**: 새로 뜬 서버가 `result.json`을 감사 기록으로 옮기고, `GET /api/admin/update`의 `last`로 보여 줘요.
 
 **콘솔 화면** (메뉴 "업데이트", `#/update`)

@@ -4,7 +4,9 @@ name: Release
 # tag (created if missing). "Run workflow" with a tag rebuilds and replaces the files of an existing
 # release. A tag on a commit that is not on main is refused.
 # Update packages and SHA256SUMS are signed with the RELEASE_SIGNING_KEY secret (an Ed25519
-# private key in PEM; its public key is crates/goatgan-server/update/release-keys.pem).
+# private key in PEM; its public key is crates/goatgan-server/update/release-keys.pem). The secret
+# belongs to the `release` environment, which only v* tags and main ("Run workflow") may deploy
+# to; the jobs that sign name it.
 # The release is published when Linux and Windows build; a macOS build that fails (hosted
 # macOS runners are sometimes unavailable) leaves the macOS files out. "Run workflow" with the
 # same tag later rebuilds everything and replaces the files and SHA256SUMS.
@@ -17,6 +19,9 @@ on:
         description: "Tag to build, for example v0.1.0"
         required: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # Oldest glibc the Linux binary runs on: Debian 10, Ubuntu 20.04, RHEL/Rocky 8.
@@ -27,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.v.outputs.ref }}
+      # The commit checked here; every later job builds this commit, not the tag again.
+      sha: ${{ steps.main.outputs.sha }}
       version: ${{ steps.read.outputs.version }}
     steps:
       - id: v
@@ -38,11 +45,12 @@ jobs:
             push)              echo "ref=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT" ;;
             workflow_dispatch) echo "ref=$INPUT_TAG"       >> "$GITHUB_OUTPUT" ;;
           esac
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.v.outputs.ref }}
+          ref: refs/tags/${{ steps.v.outputs.ref }}
           fetch-depth: 0
       - name: The tag is on main
+        id: main
         env:
           REF: ${{ steps.v.outputs.ref }}
         run: |
@@ -51,6 +59,7 @@ jobs:
             echo "::error::$REF is not on main"
             exit 1
           fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Read the version and match it to the tag
         id: read
         env:
@@ -69,19 +78,21 @@ jobs:
     env:
       V: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version.outputs.ref }}
-      - uses: dtolnay/rust-toolchain@stable
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
       - name: Zig (cargo-zigbuild's C toolchain), from the ziglang package on PyPI
         run: |
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install --quiet ziglang==0.17.1
           "$RUNNER_TEMP/zig/bin/python" -c 'import ziglang, os; print(os.path.dirname(ziglang.__file__))' >> "$GITHUB_PATH"
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-zigbuild,cargo-deb,cargo-generate-rpm
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build against glibc ${{ env.GLIBC }}
         run: |
           cargo zigbuild --release -p goatgan-server --bin goatgan --target "x86_64-unknown-linux-gnu.$GLIBC"
@@ -128,7 +139,7 @@ jobs:
           docker rm -f smoke
           docker save "goatgan:$V" | gzip -9 > "dist/goatgan-$V-linux-x86_64-image.tar.gz"
           ls -l dist
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
           path: dist/*
@@ -139,14 +150,16 @@ jobs:
     env:
       V: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version.outputs.ref }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@v2
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-wix
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: WiX Toolset 3.14.1
         shell: pwsh
         run: |
@@ -168,7 +181,7 @@ jobs:
           Copy-Item configs\goatgan.example.yaml "$dir\goatgan.yaml"
           Compress-Archive $dir "dist\$dir.zip"
           Get-ChildItem dist
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
           path: dist/*
@@ -179,13 +192,14 @@ jobs:
     env:
       V: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version.outputs.ref }}
-      - uses: dtolnay/rust-toolchain@stable
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
+          toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build a universal binary (Apple silicon and Intel)
         run: |
           for t in aarch64-apple-darwin x86_64-apple-darwin; do
@@ -206,7 +220,7 @@ jobs:
           cp configs/goatgan.example.yaml "$dir/goatgan.yaml"
           tar -czf "dist/$dir.tar.gz" "$dir"
           ls -l dist
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
           path: dist/*
@@ -215,14 +229,15 @@ jobs:
     needs: [version, linux, windows, macos]
     if: always() && needs.version.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success'
     runs-on: ubuntu-latest
+    environment: release
     env:
       V: ${{ needs.version.outputs.version }}
       RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version.outputs.ref }}
-      - uses: actions/download-artifact@v8
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
@@ -250,7 +265,7 @@ jobs:
             echo "::warning::no macOS build; the release has no macOS files"
           fi
           for f in updates/*.update; do tar -tvf "$f"; done
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: updates
           path: updates/*
@@ -259,14 +274,23 @@ jobs:
     needs: [version, linux, windows, macos, updates]
     if: always() && needs.updates.result == 'success'
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.version.outputs.ref }}
+      SHA: ${{ needs.version.outputs.sha }}
     steps:
-      - uses: actions/download-artifact@v8
+      - name: The tag still names the commit that was built
+        run: |
+          now=$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)
+          if [ "$now" != "$SHA" ]; then
+            echo "::error::$TAG moved from $SHA to $now during the build"
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
@@ -297,7 +321,7 @@ jobs:
       V: ${{ needs.version.outputs.version }}
       EVENT: ${{ github.event_name }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux
           path: dist
