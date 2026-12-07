@@ -1,7 +1,7 @@
 //! Creating, changing and deleting repositories while the server runs, and
 //! deleting files from them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -270,48 +270,45 @@ pub fn folder(prefix: &str) -> OpResult<String> {
     Ok(format!("{p}/"))
 }
 
+/// Entries [`list_folder`] returns at most.
+pub const FOLDER_LIMIT: usize = 1000;
+
 /// One folder level of a hosted or proxy repository: sub-folders with their
-/// file count and size, then files.
+/// file count and size, then files, the first [`FOLDER_LIMIT`] by name.
+/// `truncated` says there are more.
 pub async fn list_folder(svc: &Service, repo: &str, prefix: &str) -> OpResult<Value> {
-    #[derive(Default)]
-    struct Dir {
-        count: u64,
-        size: i64,
-    }
     let r = get(svc, repo)?;
     if r.kind == RepoKind::Group {
         return Err(bad("a group stores no files; browse its members"));
     }
     let prefix = folder(prefix)?;
-    let mut dirs: BTreeMap<String, Dir> = BTreeMap::new();
-    let mut files = Vec::new();
-    for a in svc.db.list_assets(r.id, &prefix).await? {
-        let rest = &a.path[prefix.len()..];
-        match rest.split_once('/') {
-            Some((d, _)) => {
-                let e = dirs.entry(d.to_string()).or_default();
-                e.count += 1;
-                e.size += a.size;
-            }
-            None => files.push(json!({
-                "name": rest,
-                "dir": false,
-                "path": a.path,
-                "size": a.size,
-                "origin": a.origin,
-                "at": a.cached_at,
-                "expiresAt": a.expires_at,
-            })),
+    let mut rows = svc
+        .db
+        .tree(r.id, &prefix, FOLDER_LIMIT as i64 + 1)
+        .await?;
+    let truncated = rows.len() > FOLDER_LIMIT;
+    rows.truncate(FOLDER_LIMIT);
+    let mut entries = Vec::with_capacity(rows.len());
+    for e in rows {
+        if let Some(name) = e.name.strip_suffix('/') {
+            entries.push(json!({ "name": name, "dir": true, "path": format!("{prefix}{name}"), "count": e.files, "size": e.size }));
+            continue;
         }
+        let path = format!("{prefix}{}", e.name);
+        let Some(a) = svc.db.get_asset(r.id, &path).await? else {
+            continue; // removed since the listing
+        };
+        entries.push(json!({
+            "name": e.name,
+            "dir": false,
+            "path": a.path,
+            "size": a.size,
+            "origin": a.origin,
+            "at": a.cached_at,
+            "expiresAt": a.expires_at,
+        }));
     }
-    let mut entries: Vec<Value> = dirs
-        .into_iter()
-        .map(|(name, d)| {
-            json!({ "name": name, "dir": true, "path": format!("{prefix}{name}"), "count": d.count, "size": d.size })
-        })
-        .collect();
-    entries.extend(files);
-    Ok(json!({ "prefix": prefix, "entries": entries }))
+    Ok(json!({ "prefix": prefix, "entries": entries, "truncated": truncated }))
 }
 
 /// Tells consoles a repository's definition or contents changed.

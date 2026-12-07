@@ -277,7 +277,7 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | `repo.update` | `{ name, settings, clearSecret? }` | `{}` | 이름, 형식, 종류는 바꿀 수 없어요. 원격 비밀번호를 비워 보내면 기존 값을 유지해요. 공개 범위는 `settings.visibility`(`public`, `hidden`, `private`)나 `anonymousRead`로 보내요. 둘이 어긋나면 `bad_request`. 비활성 상태는 바꾸지 않아요 |
 | `repo.setActive` | `{ name, active }` | `{}` | 저장소를 비활성화하거나 다시 켜요. 비활성 저장소는 모든 요청을 거절하고 group에서도 읽지 않아요. 이미 그 상태면 아무 일도 안 해요. 없으면 `not_found` |
 | `repo.delete` | `{ name }` | `{}` | group이 멤버로 쓰고 있으면 `conflict`예요 |
-| `assets.list` | `{ repo, prefix }` | `{ prefix, entries: [{ name, dir, path, size, count?, origin?, by?, at? }] }` | 폴더 한 단계씩 받아요. group은 `bad_request` |
+| `assets.list` | `{ repo, prefix }` | `{ prefix, entries: [{ name, dir, path, size, count?, origin?, by?, at? }], truncated }` | 폴더 한 단계씩 받아요. 폴더 먼저, 이름 순으로 1000개까지이고 더 있으면 `truncated`가 참이에요. group은 `bad_request` |
 | `assets.delete` | `{ repo, path }` | `{ removed }` | proxy에서는 캐시에서 빼기예요(감사 `cache.evict`). `path`가 `/`로 끝나면 폴더째. 지울 게 없으면 `not_found` |
 | `cache.count` | `{ repo, prefix? }` | `{ assets }` | 만료시키기 전에 대상 개수를 보여주려고 써요 |
 | `cache.invalidate` | `{ repo, prefix? }` | `{ jobId }` | proxy만. 만료 시각을 지금으로 바꿔요(블롭은 지우지 않음). 500개씩 나눠 작업으로 실행. 대상이 없으면 `not_found` |
