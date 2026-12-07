@@ -741,6 +741,30 @@ async fn failed_publish_leaves_nothing_behind() {
     );
 }
 
+/// A publish stores each file under its rule's write policy, though the
+/// publish URL names the package document.
+#[tokio::test]
+async fn publish_follows_the_tarball_rule() {
+    let e = setup_with(
+        "  - { name: npm-token, format: npm, kind: hosted, ruleOverrides: { tarball: { write: { requireToken: true } } } }
+  - { name: npm-closed, format: npm, kind: hosted, ruleOverrides: { tarball: { write: { allow: false } } } }
+",
+    )
+    .await;
+    let doc = publish_doc("ruled", "1.0.0", b"t", latest("1.0.0"));
+    let token = e.token(&["read", "write"]).await;
+    e.want("PUT", "/repository/npm-token/ruled", e.admin(), &doc, 401)
+        .await;
+    e.want("GET", "/repository/npm-token/ruled", e.admin(), "", 404)
+        .await;
+    e.want("PUT", "/repository/npm-token/ruled", Some(&token), &doc, 201)
+        .await;
+    e.want("PUT", "/repository/npm-closed/ruled", Some(&token), &doc, 400)
+        .await;
+    let tgz = "/repository/npm-closed/ruled/-/ruled-1.0.0.tgz";
+    e.want("GET", tgz, e.admin(), "", 404).await;
+}
+
 /// The tarball a client downloads must be byte-identical to what it published,
 /// and the checksums in the package document must describe exactly those bytes.
 #[tokio::test]
