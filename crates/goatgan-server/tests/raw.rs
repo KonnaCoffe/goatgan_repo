@@ -372,6 +372,37 @@ repositories:
     assert_eq!(leaked.load(Ordering::SeqCst), 0);
 }
 
+#[tokio::test]
+async fn a_failed_upstream_is_not_named_to_the_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = format!(
+        r#"
+data: {{ dir: '{}' }}
+network: {{ mode: online }}
+repositories:
+  - {{ name: down, format: raw, kind: proxy, anonymousRead: true, proxy: {{ url: "http://127.0.0.1:9/secret-path/" }} }}
+"#,
+        dir.path().display()
+    );
+    let cfg: Config = serde_yaml::from_str(&yaml).unwrap();
+    let svc = goatgan_server::build(&cfg).await.unwrap();
+    goatgan_server::account::setup::create_admin(&svc, "admin", ADMIN_PASSWORD)
+        .await
+        .unwrap();
+    let app = goatgan_server::http::router(goatgan_server::http::AppState::new(svc, &cfg));
+    let req = Request::builder()
+        .uri("/repository/down/file")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    let status = resp.status();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        (status, String::from_utf8_lossy(&body).as_ref()),
+        (StatusCode::BAD_GATEWAY, "upstream unavailable\n")
+    );
+}
+
 /// A browser repeats a cached Basic login on another site's form post.
 #[tokio::test]
 async fn cross_site_basic_writes_are_refused() {

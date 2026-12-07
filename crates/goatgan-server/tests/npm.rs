@@ -658,6 +658,15 @@ async fn group_merges_hosted_and_proxy() {
     let doc = publish_doc("x", "1.0.0", b"x", latest("1.0.0"));
     e.want("PUT", &format!("{public}x"), e.admin(), &doc, 405)
         .await;
+
+    // Disabling the hosted member does not hand its names to the upstream.
+    goatgan_server::ops::repo_active::set_active(&e.svc, "admin", "npm-hosted", false)
+        .await
+        .unwrap();
+    e.want("GET", &format!("{public}left-pad"), None, "", 404)
+        .await;
+    e.want("GET", &upstream, None, "", 404).await;
+    e.want("GET", nested, e.admin(), "", 404).await;
 }
 
 fn two_version_doc(name: &str, good: &str, bad: &str) -> String {

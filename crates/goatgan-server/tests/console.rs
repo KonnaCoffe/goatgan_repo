@@ -738,6 +738,12 @@ async fn repositories_are_created_changed_and_deleted_live() {
     assert_eq!(repo["settings"]["anonymousRead"], true);
     let rest = body_json(s.http(reqwest::Method::GET, "/api/admin/repos/central")).await;
     assert_eq!(rest["settings"]["proxy"]["url"], "http://127.0.0.1:9/x/");
+    // Another host does not inherit the stored password.
+    let (_, evs) = ok(&mut ws, "u1b", "repo.update", json!({ "name": "central", "settings": { "anonymousRead": true, "proxy": { "url": "http://127.0.0.1:10/x/", "username": "bot" } } })).await;
+    assert_eq!(
+        find(&evs, "repos", "upsert")["data"]["repo"]["settings"]["proxy"]["hasPassword"],
+        false
+    );
     let (_, evs) = ok(&mut ws, "u2", "repo.update", json!({ "name": "central", "clearSecret": true, "settings": { "proxy": { "url": "http://127.0.0.1:9/", "username": "bot" } } })).await;
     assert_eq!(
         find(&evs, "repos", "upsert")["data"]["repo"]["settings"]["proxy"]["hasPassword"],

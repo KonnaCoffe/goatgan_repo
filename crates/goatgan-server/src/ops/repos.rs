@@ -104,8 +104,17 @@ pub async fn create(svc: &Service, who: &str, n: NewRepo) -> OpResult<Arc<Repo>>
     Ok(r)
 }
 
+/// Whether two upstream URLs share scheme, host and port.
+fn same_origin(a: &str, b: &str) -> bool {
+    match (reqwest::Url::parse(a), reqwest::Url::parse(b)) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => false,
+    }
+}
+
 /// Replaces a repository's settings. Name, format and kind stay. An empty
-/// upstream password or token keeps the stored one; `clear_secret` removes them.
+/// upstream password or token keeps the stored one while the upstream stays on
+/// the same origin; `clear_secret` removes them.
 pub async fn update(
     svc: &Service,
     who: &str,
@@ -120,7 +129,8 @@ pub async fn update(
         if clear_secret {
             new.password.clear();
             new.token.clear();
-        } else {
+        } else if same_origin(&new.url, &prev.url) {
+            // A stored secret was given for its host only, never for one the editor names.
             if new.password.is_empty() && new.username == prev.username {
                 new.password = prev.password.clone();
             }

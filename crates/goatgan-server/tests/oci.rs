@@ -952,6 +952,11 @@ async fn proxy_and_group() {
     // Upstream bytes that do not match the digest are not cached or served.
     let r = e.get(&format!("/v2/{name}/blobs/{BAD_BLOB}")).await;
     assert_eq!(r.status, 502, "{}", String::from_utf8_lossy(&r.body));
+    let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(
+        body["errors"][0]["message"], "upstream unavailable",
+        "the cause stays in the log"
+    );
     let r = e.get(&format!("/v2/{name}/manifests/nope")).await;
     assert_eq!((r.status, r.code().as_str()), (404, "MANIFEST_UNKNOWN"));
     let r = e.get("/v2/docker-remote/team/private/manifests/1.0").await;

@@ -284,7 +284,7 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | `server.firewall` | `{}` | `firewall::Status` | `{ firewall, scope, port, allowed, canChange, note }`. OS 방화벽이 다른 PC의 접속을 허용하는지 확인해요(8.2 "방화벽"). REST `GET /api/admin/server/firewall` |
 | `server.setFirewall` | `{ allow }` | `firewall::Status` | 규칙을 더하거나 지워요. 권한이 없거나 다룰 방화벽이 없으면 `bad_request`. REST `PUT /api/admin/server/firewall` |
 | `repo.create` | `{ name, format, kind, storage?, settings }` | `{ name }` | 이름 규칙, 중복(`conflict`), storage(설정에 있는 이름, group은 받지 않음, 없으면 `default`), proxy 주소, group 멤버 형식, 룰 덮어쓰기를 확인해요 |
-| `repo.update` | `{ name, settings, clearSecret? }` | `{}` | 이름, 형식, 종류는 바꿀 수 없어요. 원격 비밀번호를 비워 보내면 기존 값을 유지해요. 공개 범위는 `settings.visibility`(`public`, `hidden`, `private`)나 `anonymousRead`로 보내요. 둘이 어긋나면 `bad_request`. 비활성 상태는 바꾸지 않아요 |
+| `repo.update` | `{ name, settings, clearSecret? }` | `{}` | 이름, 형식, 종류는 바꿀 수 없어요. 원격 비밀번호를 비워 보내면 같은 출처의 원격 주소에서는 기존 값을 유지해요. 공개 범위는 `settings.visibility`(`public`, `hidden`, `private`)나 `anonymousRead`로 보내요. 둘이 어긋나면 `bad_request`. 비활성 상태는 바꾸지 않아요 |
 | `repo.setActive` | `{ name, active }` | `{}` | 저장소를 비활성화하거나 다시 켜요. 비활성 저장소는 모든 요청을 거절하고 group에서도 읽지 않아요. 이미 그 상태면 아무 일도 안 해요. 없으면 `not_found` |
 | `repo.delete` | `{ name }` | `{}` | group이 멤버로 쓰고 있으면 `conflict`예요 |
 | `assets.list` | `{ repo, prefix }` | `{ prefix, entries: [{ name, dir, path, size, count?, origin?, by?, at? }] }` | 폴더 한 단계씩 받아요. group은 `bad_request` |
@@ -484,7 +484,8 @@ goatgan-server/console/   index.html, console.css, console.js, 글꼴
   group 안의 group은 허용해요.
 * proxy는 `settings.proxy.url`이 http(s) 주소여야 해요. 종류에 맞지 않는 설정(hosted의 `proxy` 등)은 버리고 저장해요.
 * 원격 비밀번호를 비워 보내면 사용자 이름이 같을 때 기존 비밀번호를 유지해요. 원격 토큰도 비우면 유지해요.
-  둘 다 지우려면 `clearSecret: true`를 보내요.
+  둘 다 지우려면 `clearSecret: true`를 보내요. 원격 주소의 출처(scheme, 호스트, 포트)가 바뀌면 저장된 비밀번호와 토큰은
+  따라가지 않아요. 새 주소에 필요하면 함께 보내요.
 * 토큰 이름은 겹쳐도 돼요. `POST /api/admin/tokens`(자기 토큰 만들기)도 같은 함수를 써서 이벤트와 감사 기록이 남아요.
   감사 대상은 `사용자 / 이름`이에요.
 * 마지막 admin은 역할을 빼거나 지울 수 없어요(`conflict`).

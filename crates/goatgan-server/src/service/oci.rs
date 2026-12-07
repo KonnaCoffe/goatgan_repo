@@ -204,7 +204,8 @@ impl Service {
             "registry token endpoint returned {}",
             resp.status()
         );
-        let v: serde_json::Value = serde_json::from_slice(&resp.bytes().await?)?;
+        let body = super::upstream::read_limited(resp, super::upstream::MAX_DOCUMENT).await?;
+        let v: serde_json::Value = serde_json::from_slice(&body)?;
         let token = v["token"]
             .as_str()
             .or_else(|| v["access_token"].as_str())

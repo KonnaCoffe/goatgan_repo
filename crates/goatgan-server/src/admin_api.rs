@@ -186,7 +186,7 @@ struct UpdateQuery {
 #[utoipa::path(
     put, path = "/api/admin/repos/{name}", tag = "repositories",
     params(("name" = String, Path, description = "Repository name"), UpdateQuery),
-    request_body(content = RepoSettings, description = "The new settings. Name, format and kind stay. An empty upstream password or token keeps the stored one."),
+    request_body(content = RepoSettings, description = "The new settings. Name, format and kind stay. An empty upstream password or token keeps the stored one while the upstream stays on the same origin."),
     responses(
         (status = 200, body = crate::openapi::RepoView),
         (status = 400, response = crate::openapi::BadRequest),

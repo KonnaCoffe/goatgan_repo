@@ -4,7 +4,8 @@
 //! - hosted: the `oci_referrers` rows written when such a manifest is pushed;
 //! - proxy: the upstream's answer, cached at `<image>/_referrers/sha256/<hex>`
 //!   (TTL from `formats/docker.yaml`). An upstream without the API counts as none;
-//! - group: every member's list, first occurrence of a digest wins.
+//! - group: every member's list, first occurrence of a digest wins. Proxy
+//!   members after a hosted member that holds the image are not asked.
 //!
 //! An unknown subject is an empty index, not 404 (the spec's discovery rule).
 
@@ -31,7 +32,16 @@ pub(super) async fn referrers(ctx: &Ctx<'_>, d: &str, note: &mut RepoNote) -> Re
             "unsupported digest",
         );
     };
-    let mut found = match collect(&ctx.st.svc, ctx.repo.clone(), ctx.image, hex, Vec::new()).await {
+    let mut found = match collect(
+        &ctx.st.svc,
+        ctx.repo.clone(),
+        ctx.image,
+        hex,
+        Vec::new(),
+        false,
+    )
+    .await
+    {
         Ok(f) => f,
         Err(e) => return internal(e),
     };
@@ -56,6 +66,7 @@ fn collect<'a>(
     image: &'a str,
     hex: &'a str,
     mut visited: Vec<String>,
+    private: bool,
 ) -> BoxFuture<'a, anyhow::Result<Vec<Value>>> {
     Box::pin(async move {
         if visited.contains(&repo.name) {
@@ -64,19 +75,27 @@ fn collect<'a>(
         visited.push(repo.name.clone());
         match repo.kind {
             RepoKind::Hosted => hosted(svc, &repo, image, hex).await,
+            // An earlier hosted member of the group holds this image.
+            RepoKind::Proxy if private => Ok(Vec::new()),
             RepoKind::Proxy => match svc.get(&repo, &referrers_path(image, hex)).await {
                 Ok(s) => Ok(docker::referrers_of(&s.into_bytes().await?).unwrap_or_default()),
                 Err(Error::NotFound) => Ok(Vec::new()),
-                Err(Error::Upstream(m)) => {
-                    tracing::debug!(repo = %repo.name, err = %m, "upstream referrers unavailable");
-                    Ok(Vec::new())
-                }
+                Err(Error::Upstream) => Ok(Vec::new()),
                 Err(e) => Err(anyhow::anyhow!("{e}")),
             },
             RepoKind::Group => {
+                let package = repo.format.package_of(&referrers_path(image, hex));
+                let mut private = private;
                 let mut out = Vec::new();
-                for m in svc.active_members(&repo) {
-                    out.extend(collect(svc, m, image, hex, visited.clone()).await?);
+                for m in svc.members(&repo) {
+                    let holds = match &package {
+                        Some(k) if !private => svc.holds(m.clone(), k, visited.clone()).await?,
+                        _ => false,
+                    };
+                    if m.active {
+                        out.extend(collect(svc, m, image, hex, visited.clone(), private).await?);
+                    }
+                    private |= holds;
                 }
                 Ok(out)
             }
