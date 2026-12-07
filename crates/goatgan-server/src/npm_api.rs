@@ -556,6 +556,10 @@ async fn search(
     if let Err(r) = http::admit(&st.svc, &repo, user.as_ref(), Access::Read, false).await {
         return http::noted(r, note);
     }
+    if params.text.len() > search::MAX_TEXT {
+        let msg = format!("search text is longer than {} bytes", search::MAX_TEXT);
+        return http::noted(json_error(StatusCode::BAD_REQUEST, &msg), note);
+    }
     let size = number(params.size.as_deref(), search::DEFAULT_SIZE).clamp(1, search::MAX_SIZE);
     let from = number(params.from.as_deref(), 0).min(10_000);
     let q = SearchQuery::parse(&params.text);

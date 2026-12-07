@@ -1291,7 +1291,17 @@ impl RepoAccess for HostedAccess<'_> {
     }
 
     async fn read(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
-        let Some(a) = self.svc.db.get_asset(self.repo.id, path).await? else {
+        self.read_at_most(path, u64::MAX).await
+    }
+
+    async fn read_at_most(&self, path: &str, max: u64) -> anyhow::Result<Option<Vec<u8>>> {
+        let Some(a) = self
+            .svc
+            .db
+            .get_asset(self.repo.id, path)
+            .await?
+            .filter(|a| a.size as u64 <= max)
+        else {
             return Ok(None);
         };
         let mut out = Vec::new();

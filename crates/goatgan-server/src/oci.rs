@@ -54,6 +54,8 @@ use token::Grant;
 
 /// Upload sessions idle longer than this are dropped (with their temporary file).
 const UPLOAD_IDLE: Duration = Duration::from_secs(3600);
+/// Chunked uploads one caller may have open at once.
+const UPLOADS_PER_CALLER: usize = 256;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -786,27 +788,39 @@ struct Upload {
     touched: Instant,
 }
 
+struct Session {
+    /// The user who started it; `None` for anonymous callers.
+    owner: Option<i64>,
+    upload: Arc<tokio::sync::Mutex<Upload>>,
+}
+
 /// Chunked upload sessions by id. They live in memory: a restart drops them
 /// and clients start the upload again.
 #[derive(Default)]
-struct Uploads(Mutex<HashMap<String, Arc<tokio::sync::Mutex<Upload>>>>);
+struct Uploads(Mutex<HashMap<String, Session>>);
 
 impl Uploads {
-    fn start(&self, u: Upload) -> String {
+    /// `None` when `owner` already has [`UPLOADS_PER_CALLER`] open.
+    fn start(&self, owner: Option<i64>, u: Upload) -> Option<String> {
+        let mut m = self.0.lock().unwrap();
+        m.retain(|_, s| {
+            s.upload
+                .try_lock()
+                .map_or(true, |u| u.touched.elapsed() < UPLOAD_IDLE)
+        });
+        if m.values().filter(|s| s.owner == owner).count() >= UPLOADS_PER_CALLER {
+            return None;
+        }
         let mut id = [0u8; 16];
         getrandom::fill(&mut id).expect("system random source");
         let id = hex::encode(id);
-        let mut m = self.0.lock().unwrap();
-        m.retain(|_, s| {
-            s.try_lock()
-                .map_or(true, |s| s.touched.elapsed() < UPLOAD_IDLE)
-        });
-        m.insert(id.clone(), Arc::new(tokio::sync::Mutex::new(u)));
-        id
+        let upload = Arc::new(tokio::sync::Mutex::new(u));
+        m.insert(id.clone(), Session { owner, upload });
+        Some(id)
     }
 
     fn get(&self, id: &str) -> Option<Arc<tokio::sync::Mutex<Upload>>> {
-        self.0.lock().unwrap().get(id).cloned()
+        self.0.lock().unwrap().get(id).map(|s| s.upload.clone())
     }
 
     fn remove(&self, id: &str) {
@@ -865,14 +879,25 @@ async fn start_upload(ctx: &Ctx<'_>, uploads: &Uploads, req: Request) -> Respons
         Ok(f) => f,
         Err(e) => return internal(e),
     };
-    let id = uploads.start(Upload {
-        repo_id: ctx.repo.id,
-        name: ctx.full.to_string(),
-        file: Some(file),
-        hasher: Sha256::new(),
-        size: 0,
-        touched: Instant::now(),
-    });
+    let owner = ctx.caller.user.as_ref().map(|u| u.user_id);
+    let started = uploads.start(
+        owner,
+        Upload {
+            repo_id: ctx.repo.id,
+            name: ctx.full.to_string(),
+            file: Some(file),
+            hasher: Sha256::new(),
+            size: 0,
+            touched: Instant::now(),
+        },
+    );
+    let Some(id) = started else {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "TOOMANYREQUESTS",
+            format!("more than {UPLOADS_PER_CALLER} uploads open; finish or cancel some"),
+        );
+    };
     respond(
         StatusCode::ACCEPTED,
         upload_headers(ctx, &id, 0),

@@ -192,6 +192,9 @@ npm은 여기에 세 메서드를 더 써요(역시 기본 구현이 있어요).
 * publish 본문은 첨부 tarball을 base64로 담은 JSON 하나예요. 통째로 파싱하지 않고 스트리밍으로 훑어
   첨부 위치만 기록한 뒤(`npm/scan.rs`), tarball을 파일에서 바로 디코딩하며 sha1·sha512를 계산해
   `dist.shasum`·`dist.integrity`를 서버가 채워요. 클라이언트가 보낸 `dist`는 믿지 않아요.
+  본문에서 첨부를 뺀 부분은 64 MiB, 객체·배열은 128겹까지예요(400).
+* hosted에 저장하는 packument는 16 MiB까지예요. publish, deprecate, dist-tag 변경으로 이보다 커지면 `413`이고
+  아무것도 바꾸지 않아요. 문서를 제공하거나 검색할 때 전체를 파싱해서 메모리를 크기의 몇 배 쓰니까 크기를 묶어 둬요.
 * 실패한 publish는 이미 저장한 tarball을 지워 아무것도 남기지 않아요. 버전은 덮어쓸 수 없어요(403).
 * **줄이기**: hosted는 항상, proxy는 오프라인일 때만 packument를 저장소에 있는 tarball에 맞춰 줄여서 제공해요.
   tarball 파일 이름(`dist.tarball`의 마지막 부분, 없으면 `{이름}-{버전}.tgz`)이 `{pkg}/-/`에 없는 버전과 그 `time`,
@@ -226,13 +229,15 @@ npm은 여기에 세 메서드를 더 써요(역시 기본 구현이 있어요).
   익명에게도 드러나요(3.4 "없는 저장소").
 
 **`npm search`** (`GET -/v1/search?text=&size=&from=`). 읽기 권한은 일반 GET과 같아요. `size`는 기본 20, 1~250, `from`은 0~10000이고
-잘못된 값은 기본값으로 읽어요. 응답은 공개 레지스트리 모양(`objects[].package`, `score`, `searchScore`, `total`, `time`)이고,
+잘못된 값은 기본값으로 읽어요. `text`는 1024바이트까지이고 더 길면 `400 {error}`예요.
+응답은 공개 레지스트리 모양(`objects[].package`, `score`, `searchScore`, `total`, `time`)이고,
 `package.maintainers`는 항상 배열이에요.
 
 * hosted: 저장된 packument를 읽어 이름·설명·키워드에 대소문자 없이 부분 일치하는 것을 찾아요. 검색어의 단어는 모두 맞아야 하고,
   `keywords:a,b`(그중 하나), `scope:x`도 받아요. 다른 한정자(`author:`, `is:` 등)는 무시해요. 이름이 검색어와 같은 것, 이름에 들어 있는 것,
   나머지 순서예요. 점수는 고정값(1)이에요. 버전·설명·키워드·날짜는 `latest` 버전에서, `publisher`는 그 버전의 `_npmUser`에서 가져와요.
   검색으로 읽은 문서는 다운로드로 세지 않아요(정리 정책의 마지막 접근 시각을 바꾸지 않아요). 저장된 문서를 그대로 읽고 줄이지 않아요.
+  파싱과 정렬은 `spawn_blocking`에서 해요.
 * proxy: 온라인이면 upstream의 `-/v1/search`에 `text`와 `size = from + size`를 넘겨 그 결과를 써요. 오프라인이거나 upstream이
   실패하면 캐시된 packument를 hosted와 같은 방법으로 찾아요.
 * group: 멤버 순서대로 결과를 모으고 같은 이름은 먼저 나온 멤버 것만 남겨요. `total`은 멤버 `total`의 합에서 겹친 수를 뺀 값이에요.
@@ -275,6 +280,7 @@ Cargo는 sparse index 방식만 지원해요(`formats/cargo.yaml`, `goatgan-form
 * 검색과 소유자는 DB와 다른 저장소가 필요해서 포맷이 아니라 서버(`src/service/cargo.rs`)가 처리해요.
   `Service::intercept`가 포맷보다 먼저 보고, hosted 쓰기 요청은 본문을 스풀한 뒤 저장소 잠금 안에서 처리해요.
   저장은 `cargo_crate_owners`(소유자)와 `cargo_crates`(검색용 설명)예요. 크레이트 이름은 소문자로 저장해요.
+  설명은 다른 포맷의 프로젝트 설명처럼 2000자에서 잘라 저장해요.
 
 **`cargo search`**: 응답은 `{"crates":[{name, max_version, description}], "meta":{"total"}}`, `per_page`는 기본 10, 1~100으로 맞춰요.
 
@@ -524,6 +530,7 @@ WWW-Authenticate: Bearer realm="<server.baseUrl>/v2/token",service="<baseUrl의 
   저장소(hosted나 proxy 캐시)에 blob이 있으면 바이트 복사 없이 자산만 연결하고, 없거나 대상 저장소의 `blob` 룰이
   업로드를 받지 않으면 일반 업로드 세션을 열어요.
 * 업로드 세션은 메모리에 있어요. 1시간 동안 쓰지 않으면 정리하고, 재시작하면 사라져서 클라이언트가 처음부터 다시 올려요.
+  한 사용자가 동시에 열 수 있는 세션은 256개이고, 넘으면 `429 TOOMANYREQUESTS`예요(끝내거나 `DELETE`로 취소하면 다시 열려요).
   본문은 데이터 폴더의 스풀 폴더(2.1)에 이어 쓰며 sha256을 계산해요(크기 제한 없음).
 * manifest PUT은 4MiB 이하, `schemaVersion: 2`, OCI manifest/index와 Docker schema 2/manifest list만 받아요.
   참조하는 blob(`MANIFEST_BLOB_UNKNOWN`)과 index의 하위 manifest(`MANIFEST_UNKNOWN`)가 같은 이미지에 먼저 있어야 해요.
@@ -965,6 +972,7 @@ admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관�
   * 연산자는 `==` `!=` `~=`(글롭 `*` `?`) `!~`이고, 날짜 필드에만 `>` `>=` `<` `<=`를 써요.
   * 값은 따옴표(역슬래시 이스케이프)나 맨 단어예요. 글자는 대소문자 없이 비교해요.
   * 질의 하나는 토큰(필드, 연산자, 값, 괄호, `and` `or` `not`) 512개까지이고, 괄호와 `not`은 64겹까지 겹쳐요.
+    `file` 비교는 버전마다 파일 목록을 훑는 하위 질의라서 한 질의에 8번까지예요.
 * 필드(괄호 안은 별명):
 
   | 필드 | 별명 |
@@ -2059,6 +2067,8 @@ telemetry:
 * proxy upstream은 nuget.org의 flat container예요. 서비스 인덱스와 registration은 이 서버가 직접 만들어서 응답 안 주소가
   처음부터 이 서버 주소예요(`X-Forwarded-Proto`/`X-Forwarded-Host`, 없으면 `Host` 기준, 11.7).
 * `DELETE`는 버전을 지워요. 서비스 인덱스와 registration에는 `HEAD`도 응답해요.
+* push는 512 MiB, 항목 65535개, `.nuspec` 2 MiB까지예요(넘으면 413이나 400). hosted registration은 버전마다 `.nuspec`을
+  읽어 설명과 의존성을 채우는데, 2 MiB보다 큰 것(push가 아닌 일반 PUT으로 넣은 것)은 읽지 않고 빈 값으로 둬요.
 
 ### 11.4 체크섬과 Content-Type
 

@@ -566,6 +566,34 @@ async fn direct_file_delete_updates_version_list() {
     assert_eq!(idx, br#"{"versions":["1.0.0"]}"#);
 }
 
+/// A .nuspec stored by a plain PUT is not size-checked like a push, so
+/// registration skips one over the push limit instead of reading it.
+#[tokio::test]
+async fn registration_skips_oversized_nuspecs() {
+    let e = setup().await;
+    let key = e.key.clone();
+    let p = nupkg("Fat", "1.0.0", "", b"MZ");
+    assert_eq!(e.push("nuget-hosted", &p, Some(&key), false).await, 201);
+    let reg = "/repository/nuget-hosted/v3/registration/fat/index.json";
+    let auth = [("x-nuget-apikey", key.as_str())];
+    let entry = |v: &Value| v["items"][0]["items"][0]["catalogEntry"].clone();
+    let before: Value = serde_json::from_slice(&e.want("GET", reg, &auth, 200).await).unwrap();
+    assert_eq!(entry(&before)["id"], "Fat");
+
+    let big = format!(
+        "<?xml version=\"1.0\"?><package><metadata><id>Fat</id><version>1.0.0</version>\
+         <description>{}</description></metadata></package>",
+        "d".repeat(3 << 20)
+    );
+    let (s, body) = e
+        .call("PUT", "/repository/nuget-hosted/fat/1.0.0/fat.nuspec", &auth, big.into_bytes())
+        .await;
+    assert!(s.is_success(), "{s}: {}", String::from_utf8_lossy(&body));
+    let after: Value = serde_json::from_slice(&e.want("GET", reg, &auth, 200).await).unwrap();
+    assert_eq!(entry(&after)["id"], "fat");
+    assert_eq!(entry(&after)["description"], "");
+}
+
 #[tokio::test]
 async fn large_push_round_trips_exact_bytes() {
     let e = setup().await;
