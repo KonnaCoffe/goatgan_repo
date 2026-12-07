@@ -22,6 +22,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
+use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -29,7 +30,7 @@ use crate::auth::{self, Principal};
 use crate::client_addr::ClientAddr;
 use crate::config::ServerConfig;
 use crate::db::now_unix;
-use crate::events::Topic;
+use crate::events::{Revoked, Topic};
 use crate::http::AppState;
 use crate::service::Service;
 
@@ -42,7 +43,7 @@ pub struct Console {
     svc: Arc<Service>,
     /// Finds the client behind trusted reverse proxies.
     pub client_addr: ClientAddr,
-    tickets: Mutex<HashMap<String, (Principal, Instant)>>,
+    tickets: Mutex<HashMap<String, Ticket>>,
     /// Requests being handled, WebSocket connections excluded.
     pub inflight: AtomicU64,
     started_at: i64,
@@ -102,7 +103,7 @@ impl Console {
             return !matches!(site, "same-origin" | "none");
         }
         get("origin")
-            .is_some_and(|o| origin_of(o) != self.origin() && !same_host(o, headers))
+            .is_some_and(|o| origin_of(o) != self.origin() && !same_host(o, headers, self.https()))
     }
 
     /// `server.baseUrl` is HTTPS: session cookies get `Secure`.
@@ -169,19 +170,37 @@ impl Console {
         }
     }
 
-    fn issue_ticket(&self, p: Principal) -> String {
+    fn issue_ticket(&self, who: Principal, revoked: broadcast::Receiver<Revoked>) -> String {
         let mut t = self.tickets.lock().unwrap();
-        t.retain(|_, (_, at)| at.elapsed() < TICKET_TTL);
+        t.retain(|_, t| t.at.elapsed() < TICKET_TTL);
         let ticket = auth::new_password();
-        t.insert(ticket.clone(), (p, Instant::now()));
+        t.insert(
+            ticket.clone(),
+            Ticket {
+                who,
+                at: Instant::now(),
+                revoked,
+            },
+        );
         ticket
     }
 
     /// A ticket works once and only within its lifetime.
-    fn take_ticket(&self, ticket: &str) -> Option<Principal> {
-        let (p, at) = self.tickets.lock().unwrap().remove(ticket)?;
-        (at.elapsed() < TICKET_TTL).then_some(p)
+    fn take_ticket(&self, ticket: &str) -> Option<Ticket> {
+        self.tickets
+            .lock()
+            .unwrap()
+            .remove(ticket)
+            .filter(|t| t.at.elapsed() < TICKET_TTL)
     }
+}
+
+/// Credentials checked for a connection that comes later.
+struct Ticket {
+    who: Principal,
+    at: Instant,
+    /// Subscribed before the check, so the connection sees what was revoked since.
+    revoked: broadcast::Receiver<Revoked>,
 }
 
 /// `https://Repo.Example.com:8443/path` → `https://repo.example.com:8443`.
@@ -194,11 +213,16 @@ pub(crate) fn origin_of(url: &str) -> String {
 
 /// The page's origin names the host this request was sent to. A page on a
 /// name rebound to this address passes too, but it has no session cookie for
-/// it and no ticket, so it cannot get past the checks that follow.
-fn same_host(origin: &str, headers: &HeaderMap) -> bool {
+/// it and no ticket, so it cannot get past the checks that follow. With
+/// `https` (`server.baseUrl` is HTTPS) the page must be HTTPS too: a plain
+/// page on the same name is whatever the network put there.
+fn same_host(origin: &str, headers: &HeaderMap, https: bool) -> bool {
     let Ok(o) = reqwest::Url::parse(origin) else {
         return false;
     };
+    if https && o.scheme() != "https" {
+        return false;
+    }
     let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
         return false;
     };
@@ -252,9 +276,10 @@ async fn admin_from_header(svc: &Service, headers: &HeaderMap) -> Result<Princip
     responses((status = 200, body = crate::openapi::Ticket)),
 )]
 async fn ticket(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let revoked = st.svc.events.revocations();
     match admin_from_header(&st.svc, &headers).await {
         Ok(p) => Json(serde_json::json!({
-            "ticket": st.console.issue_ticket(p),
+            "ticket": st.console.issue_ticket(p, revoked),
             "expiresIn": TICKET_TTL.as_secs(),
         }))
         .into_response(),
@@ -274,7 +299,9 @@ async fn upgrade(
     // console opened by IP or another name, or `baseUrl` just changed).
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
     if let Some(origin) = origin {
-        if origin_of(origin) != st.console.origin() && !same_host(origin, &headers) {
+        if origin_of(origin) != st.console.origin()
+            && !same_host(origin, &headers, st.console.https())
+        {
             return plain(StatusCode::FORBIDDEN, "origin not allowed");
         }
     }
@@ -293,24 +320,24 @@ async fn upgrade(
     }
     let ticket = offered.iter().find_map(|p| p.strip_prefix(TICKET_PREFIX));
     let session = login::session_cookie(&headers);
-    let principal = if let Some(t) = ticket {
+    let (principal, revoked) = if let Some(t) = ticket {
         match st.console.take_ticket(t) {
-            Some(p) => p,
+            Some(t) => (t.who, t.revoked),
             None => return plain(StatusCode::UNAUTHORIZED, "ticket expired or already used"),
         }
-    } else if headers.contains_key(header::AUTHORIZATION) || session.is_none() {
-        match admin_from_header(&st.svc, &headers).await {
-            Ok(p) => p,
-            Err(r) => return r,
-        }
     } else {
-        // Cookies are sent by browsers only, and a browser always says where
-        // the page came from: without an Origin, the cookie is not used.
-        if origin.is_none() {
+        let revoked = st.svc.events.revocations();
+        let who = if headers.contains_key(header::AUTHORIZATION) || session.is_none() {
+            admin_from_header(&st.svc, &headers).await
+        } else if origin.is_none() {
+            // Cookies are sent by browsers only, and a browser always says where
+            // the page came from: without an Origin, the cookie is not used.
             return plain(StatusCode::FORBIDDEN, "origin required");
-        }
-        match session_admin(&st.svc, session.unwrap_or_default()).await {
-            Ok(p) => p,
+        } else {
+            session_admin(&st.svc, session.unwrap_or_default()).await
+        };
+        match who {
+            Ok(p) => (p, revoked),
             Err(r) => return r,
         }
     };
@@ -318,7 +345,7 @@ async fn upgrade(
     let from = console.client_addr.of(&ext, &headers);
     ws.protocols([PROTOCOL]).on_upgrade(move |socket| {
         let tracker = console.conns.clone();
-        tracker.track_future(conn::run(console, principal, from, socket))
+        tracker.track_future(conn::run(console, principal, revoked, from, socket))
     })
 }
 
@@ -360,15 +387,33 @@ mod tests {
         };
         assert!(same_host(
             "http://192.0.2.7:18082",
-            &host("192.0.2.7:18082")
+            &host("192.0.2.7:18082"),
+            false
         ));
         assert!(same_host(
             "http://Repo.Example.com",
-            &host("repo.example.com")
+            &host("repo.example.com"),
+            false
         ));
-        assert!(!same_host("http://evil.example", &host("localhost:8081")));
-        assert!(!same_host("http://localhost:8082", &host("localhost:8081")));
-        assert!(!same_host("null", &host("localhost:8081")));
-        assert!(!same_host("http://localhost:8081", &HeaderMap::new()));
+        assert!(!same_host(
+            "http://evil.example",
+            &host("localhost:8081"),
+            false
+        ));
+        assert!(!same_host(
+            "http://localhost:8082",
+            &host("localhost:8081"),
+            false
+        ));
+        assert!(!same_host("null", &host("localhost:8081"), false));
+        assert!(!same_host("http://localhost:8081", &HeaderMap::new(), false));
+    }
+
+    #[test]
+    fn an_https_console_takes_no_plain_page() {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, "repo.example.com".parse().unwrap());
+        assert!(same_host("https://repo.example.com", &h, true));
+        assert!(!same_host("http://repo.example.com", &h, true));
     }
 }
