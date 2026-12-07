@@ -2144,6 +2144,14 @@ telemetry:
 돌지 않아요. 태그가 `main`에 없는 커밋이면 거절해요. Linux·Windows·macOS 패키지를 빌드해 릴리스에 올리므로 OS마다 다른
 코드(`src/host/`)가 빌드되는지도 여기서 봐요. "Run workflow"에 태그를 주면 그 릴리스를 다시 빌드해요.
 
+* `version` 작업이 `refs/tags/<태그>`를 받아 `main`에 있는지 확인한 커밋 SHA를 내보내고, 뒤의 작업은 모두 그 SHA를 빌드해요.
+  `publish`는 올리기 전에 태그가 아직 그 커밋인지 다시 확인해요.
+* 기본 `GITHUB_TOKEN` 권한은 `contents: read`예요. 릴리스를 올리는 `publish`만 `contents: write`, 이미지를 올리는 `image`만
+  `packages: write`를 받아요.
+* 서명 키는 GitHub environment `release`의 secret이에요. 서명하는 `updates`와 `publish`만 그 environment를 쓰고, environment는
+  `v*` 태그와 `main`에서만 배포를 받도록 저장소 설정에서 제한해요.
+* 외부 action은 커밋 SHA로 고정하고 버전을 주석으로 적어요.
+
 macOS 빌드는 실패해도 릴리스를 막지 않고 macOS 파일만 빠져요. 호스팅 macOS 러너를 오래 받지 못하는 때가 있어서예요.
 
 워크플로에 들어 있지 않아서 손으로 돌리는 것이에요.
@@ -2308,8 +2316,8 @@ mcp:
 
 ### 14.2 릴리스 서명과 업데이트 패키지
 
-* release.yml이 `SHA256SUMS`에 Ed25519로 서명해 `SHA256SUMS.sig`(64바이트 서명)를 함께 올려요. 개인키는 GitHub secret
-  `RELEASE_SIGNING_KEY`(PEM)에 있고, 공개키는 `crates/goatgan-server/update/release-keys.pem`으로 바이너리에 들어가요. 공개키는 목록이라
+* release.yml이 `SHA256SUMS`에 Ed25519로 서명해 `SHA256SUMS.sig`(64바이트 서명)를 함께 올려요. 개인키는 GitHub environment `release`의
+  secret `RELEASE_SIGNING_KEY`(PEM)에 있고, 공개키는 `crates/goatgan-server/update/release-keys.pem`으로 바이너리에 들어가요. 공개키는 목록이라
   키를 바꿀 때는 새 키를 이전 키로 서명한 릴리스에 먼저 넣어요. 공개키가 하나도 없는 빌드는 업데이트를 거절해요.
 
   ```
