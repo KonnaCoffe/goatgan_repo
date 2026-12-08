@@ -40,7 +40,6 @@ static ASSETS: &[Asset] = &[
     asset!("console.js", "text/javascript; charset=utf-8", false),
     asset!("theme.js", "text/javascript; charset=utf-8", false),
     asset!("brand/favicon.png", "image/png", false),
-    asset!("brand/mark-white.png", "image/png", false),
     asset!("brand/login-hero.webp", "image/webp", false),
     asset!("brand/not-found.webp", "image/webp", false),
     asset!("brand/empty.webp", "image/webp", false),

@@ -47,7 +47,6 @@ async fn unknown_addresses_show_browsers_a_page_and_clients_a_bare_404() {
         ("not-found.webp", "image/webp"),
         ("empty.webp", "image/webp"),
         ("favicon.png", "image/png"),
-        ("mark-white.png", "image/png"),
     ] {
         let r = http
             .get(format!("{base}/console/brand/{path}"))

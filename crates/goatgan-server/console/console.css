@@ -24,7 +24,7 @@
   --ok: #1A9E5C; --warn: #C98A12; --bad: #D93636; --idle: #A1A1AA;
   --hit: #1A9E5C; --fetch: #4B4FD6; --stale: #C98A12; --miss: #A1A1AA; --upload: #0E9AA7; --error: #D93636;
   --bg: #fff; --row-hover: #FAFAFB; --nav-hover: #EFEFF2; --nav-on: #EBEBEF; --line-3: var(--line-3); --seg: #F1F1F4;
-  --accent-strong: #3F43C4; --on-ink: #fff; --logo-bg: #1C1C21;
+  --accent-strong: #3F43C4; --on-ink: #fff;
   --warn-bg: #FFF7E6; --warn-line: #F3E2BD; --warn-ink: #7A5205;
   --bad-bg: #FFF7F7; --bad-line: #F4D4D4; --bad-ink: #8E2323; --info-bg: #F7F7FE; --info-line: #DCDDF7;
   --k-proxy-bg: #E3F4EC; --k-proxy: #137A48; --k-group-bg: #FCEFD9; --k-group: #9A6608;
@@ -39,7 +39,7 @@
   --ok: #3BC47E; --warn: #E0A532; --bad: #F06464; --idle: #6E6E78;
   --hit: #3BC47E; --fetch: #7175EC; --stale: #E0A532; --miss: #6E6E78; --upload: #2BB8C4; --error: #F06464;
   --bg: #1C1D22; --row-hover: #212228; --nav-hover: #24252C; --nav-on: #2B2C34; --line-3: #2A2B32; --seg: #26272E;
-  --accent-strong: #8B8EF2; --on-ink: #17181D; --logo-bg: #2E2F37;
+  --accent-strong: #8B8EF2; --on-ink: #17181D;
   --warn-bg: #2E2512; --warn-line: #4A3A16; --warn-ink: #E8C176;
   --bad-bg: #2E1A1C; --bad-line: #4E2A2D; --bad-ink: #F3A3A3; --info-bg: #1F2040; --info-line: #34366A;
   --k-proxy-bg: #163527; --k-proxy: #6FD3A0; --k-group-bg: #3A2C12; --k-group: #E8B85A;
@@ -64,7 +64,7 @@ svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-widt
 .shell.wide #side { display: none; }
 aside.nav { background: var(--side); border-right: 1px solid var(--line); padding: 12px 10px; display: flex; flex-direction: column; gap: 1px; overflow: auto; }
 .ws { display: flex; align-items: center; gap: 8px; padding: 6px 8px 14px; font-weight: 600; }
-.ws .logo { width: 22px; height: 22px; border-radius: 6px; background: var(--logo-bg); padding: 2px; box-sizing: border-box; }
+.ws .logo { width: 24px; height: 24px; }
 .ws small { margin-left: auto; color: var(--ink-4); font-weight: 400; }
 .find { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 8px; border: 1px solid var(--line); background: var(--bg); border-radius: 7px; color: var(--ink-4); font-size: 13px; cursor: pointer; width: 100%; text-align: left; }
 .find kbd { margin-left: auto; font: 11px var(--sans); color: var(--ink-4); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
