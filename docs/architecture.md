@@ -1521,8 +1521,9 @@ packaging/
 crates/goatgan-server/windows/
 └─ eventlog.mc           이벤트 로그 메시지 (+ mc.exe 출력 eventlog.rc, MSG00001.bin, 8.4)
 crates/goatgan-server/wix/
-├─ main.wxs              MSI 정의
-└─ goatgan.yaml            MSI 기본 설정 (%ProgramData%\Goatgan Repo\goatgan.yaml)
+└─ main.wxs              MSI 정의
+crates/goatgan-setup/      setup.exe: 설정 화면과 안에 담은 MSI
+crates/goatgan-settings/   설치에서 묻는 설정의 규칙, 기본 설정 파일, 값 쓰기
 ```
 
 **빌드**
@@ -1541,6 +1542,10 @@ cargo install cargo-wix
 cargo build --release -p goatgan-server --bin goatgan
 $env:WIX = "$env:LOCALAPPDATA\wix314"          # PowerShell
 cargo wix -p goatgan-server --no-build           # target/wix/goatgan-server-<버전>-x86_64.msi
+
+# setup.exe: GOATGAN_MSI의 msi를 담고 관리자 권한을 요청해요. 없이 빌드하면 화면만 볼 수 있어요.
+$env:GOATGAN_MSI = "$PWD\target\wix\goatgan-server-<버전>-x86_64.msi"
+cargo build --release -p goatgan-setup
 ```
 
 * `cargo wix -i 0.1.1 -o <파일>`로 버전을 올린 msi를 하나 더 만들면 업그레이드를 시험할 수 있어요.
@@ -1555,12 +1560,12 @@ cargo wix -p goatgan-server --no-build           # target/wix/goatgan-server-<�
 * `packaging/linux/goatgan.service` = `systemd::packaged_unit_file()`. `service install`이 기본 경로로 만드는 unit과
   첫 줄 주석만 달라요. 포트와 `TimeoutStopSec`은 기본 설정에서 읽어요.
 * `packaging/linux/goatgan.yaml` = `default_config_yaml("/var/lib/goatgan", ":8081")` (`service install`과 같음).
-* `wix/goatgan.yaml` = `default_config_yaml("data", ":8081")`. 상대 경로는 설정 파일 기준이라
+* MSI의 기본 설정은 `goatgan_settings::default_yaml("data", ":8081")`이에요. 상대 경로는 설정 파일 기준이라
   `%ProgramData%\Goatgan Repo\data`가 되고, `service install`이 쓰는 절대 경로와 같은 곳이에요.
 * `wix/main.wxs`의 서비스 이름, 표시 이름, 설명, 계정, 지연 시작, 복구 동작(5초·5초·60초, 리셋 1일,
   비정상 종료 코드에도 적용), preshutdown 45초, 폴더 이름과 ACL, 이벤트 원본 레지스트리가 `windows::install`과
   같은지 문자열로 확인해요.
-* `.gitattributes`가 `packaging/**`와 `wix/goatgan.yaml`을 LF로 고정해요. Windows 체크아웃(`core.autocrlf=true`)에서도
+* `.gitattributes`가 `packaging/**`를 LF로 고정해요. Windows 체크아웃(`core.autocrlf=true`)에서도
   비교가 맞고, Windows에서 만든 deb의 스크립트도 LF여야 하기 때문이에요.
 
 생성 코드를 바꾸면 테스트가 실패하면서 아래 명령을 안내해요. 실행하면 파일이 새로 써져요.
@@ -1602,7 +1607,7 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
 | 작업 | 러너 | 결과 |
 |---|---|---|
 | linux | ubuntu-latest | glibc 2.28 대상 바이너리, `.deb`, `.rpm`, `tar.gz`. Rocky Linux 8과 Debian 10 컨테이너에서 `--version`을 실행해 봐요 |
-| windows | windows-latest | WiX 3.14.1 바이너리 zip으로 `.msi`, 그리고 `zip` |
+| windows | windows-latest | WiX 3.14.1 바이너리 zip으로 `.msi`, 그 msi를 담은 `setup.exe`, 그리고 `zip` |
 | macos | macos-latest | `aarch64`·`x86_64` 빌드를 `lipo`로 합친 유니버설 바이너리 `tar.gz` |
 | updates | ubuntu-latest | 플랫폼마다 서명한 업데이트 패키지 `.update`(14.2) |
 | publish | ubuntu-latest | `SHA256SUMS`를 만들어 서명(`SHA256SUMS.sig`)하고 `gh release upload --clobber`로 올려요 |
@@ -1630,8 +1635,24 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
 * 방화벽 규칙은 설치 때 더하지 않아요. 제거할 때(업그레이드는 빼고) 지연 커스텀 액션
   `"[SystemFolder]netsh.exe" advfirewall firewall delete rule name=Goatgan`으로 콘솔이나 `service install`이 더한 규칙을 지워요.
   규칙이 없어도 제거는 계속해요.
-* 이 폴더와 `goatgan.yaml`은 영구 컴포넌트예요. 제거해도 설정, `data\`, `logs\`가 남고, 업그레이드는
-  `goatgan.yaml`을 덮어쓰지 않아요(`NeverOverwrite`). 업그레이드는 major upgrade(이전 버전 제거 후 설치)예요.
+* 이 폴더는 영구 컴포넌트예요. 제거해도 설정, `data\`, `logs\`가 남아요. 업그레이드는 major upgrade(이전 버전 제거 후 설치)이고,
+  같은 버전의 다른 패키지도 업그레이드로 처리해요.
+* `goatgan.yaml`은 `InstallFiles` 다음의 지연 커스텀 액션 `goatgan write-config`가 써요. 파일이 있으면 아무것도 하지 않아서,
+  업그레이드와 `goatgan update`의 `msiexec /i ... /qn`은 설정을 바꾸지 않아요. 값은 공개 속성으로 받아요.
+  `GOATGAN_LISTEN`(포트 또는 host:port), `GOATGAN_URL`(`-`는 지움), `GOATGAN_DATA`, `GOATGAN_MODE`, `GOATGAN_CHECK`,
+  `GOATGAN_REMOTE`, `GOATGAN_FIREWALL`, `GOATGAN_REPLACE`예요. 속성이 비면 기본값이거나 파일의 값 그대로예요.
+* `GOATGAN_REPLACE=1`이면 준 값의 줄만 바꾸고 이전 파일을 `goatgan.yaml.bak`으로 남겨요.
+* `GOATGAN_DATA`는 로컬 드라이브의 전체 경로여야 해요. 새 폴더와 빈 폴더는 SYSTEM·Administrators에만 권한을 줘요. 파일이 있는 폴더는
+  `goatgan.db`가 있고 다른 사용자가 바꿀 수 없을 때만 쓰고, 아니면 설치를 실패시켜요.
+
+**Windows 설치 프로그램** (`crates/goatgan-setup`)
+
+* `goatgan-<버전>-windows-x86_64-setup.exe`는 MSI를 담은 GUI(egui, Direct3D)예요. 한국어와 영어이고 Windows 표시 언어를 따라요.
+* 새 설치는 서버 설정 → 저장소와 업데이트 → 확인 순서로 묻고, 포트 사용 중, URL 형식, 폴더 경로를 화면에서 검사해요.
+* 설정 파일이 있으면 묻지 않고 설치해요. 같은 버전이 설치되어 있으면 설정 유지와 다시 설정 중에서 골라요.
+  더 새 버전이 있으면 설치하지 않아요.
+* 설치는 `msiexec /qn`에 위 속성을 넘겨요. 로그는 `%TEMP%\goatgan-setup.log`예요.
+* 업데이트 패키지(14.2)에는 setup.exe를 넣지 않아요. `goatgan update`와 원격 업데이트는 MSI를 써요.
 * Windows Installer 5(Windows 7 / Server 2008 R2 이상)가 필요해요.
 
 **Windows 통합 시험** (`packaging/windows/`): 관리자 PowerShell에서 실행하고 결과를 `target\windows-check\*.txt`에 남겨요.
@@ -1646,7 +1667,7 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
 * `msi-check.ps1`: 새 설치(`Program Files\Goatgan Repo\bin`, 시스템 PATH, 서비스 Running, `/health`, 지연 시작·복구·preshutdown,
   ACL, 이벤트 원본, 이벤트 ID 1) → `goatgan.yaml`의 `listen`을 고침 → 버전을 올린 msi 설치(major upgrade, 제품 항목 1개,
   `goatgan.yaml` 유지, 고친 설정으로 응답) → 제거(서비스·exe·PATH·이벤트 원본·제품 항목 삭제, `goatgan.yaml`·`data\goatgan.db`·
-  `logs\` 유지).
+  `logs\` 유지) → `GOATGAN_*` 속성으로 설치 → `GOATGAN_REPLACE=1`로 다시 설치.
 
 ### 8.6 컨테이너 이미지
 
