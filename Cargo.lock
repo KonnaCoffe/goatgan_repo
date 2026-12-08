@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "goatgan-formats"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1631,7 +1631,7 @@ dependencies = [
 
 [[package]]
 name = "goatgan-rules"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "regex",
  "serde",
@@ -1641,7 +1641,7 @@ dependencies = [
 
 [[package]]
 name = "goatgan-server"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1705,7 +1705,7 @@ dependencies = [
 
 [[package]]
 name = "goatgan-settings"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "serde_yaml",
  "tempfile",
@@ -1714,7 +1714,7 @@ dependencies = [
 
 [[package]]
 name = "goatgan-setup"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "embed-manifest",
@@ -1727,7 +1727,7 @@ dependencies = [
 
 [[package]]
 name = "goatgan-storage"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "bytes",

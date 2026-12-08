@@ -16,7 +16,7 @@ winresource = "0.1.34"
 
 [target."cfg(windows)".dependencies]
 eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "default_fonts"] }
-goatgan-settings = { version = "0.3.1", path = "../goatgan-settings" }
+goatgan-settings = { version = "0.4.0", path = "../goatgan-settings" }
 image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
 rfd = "0.18.0"
 windows-sys = { version = "0.61", features = ["Win32_System_ApplicationInstallationAndServicing", "Win32_UI_WindowsAndMessaging"] }
