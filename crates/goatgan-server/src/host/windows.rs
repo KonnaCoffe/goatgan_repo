@@ -416,11 +416,12 @@ fn private_dir(dir: &Path) -> anyhow::Result<()> {
             dir.display()
         );
     }
-    trusted_default(dir)?;
+    // Restrict first: a folder just made still has what its parent hands down,
+    // which at a drive root lets every user write.
     if empty {
         restrict(dir)?;
     }
-    Ok(())
+    trusted_default(dir)
 }
 
 /// SYSTEM and Administrators only, inherited by what is inside.
