@@ -9,7 +9,10 @@ pub struct Profile {
     pub display_name: String,
     pub email: String,
 }
-from_row!(Profile { display_name, email });
+from_row!(Profile {
+    display_name,
+    email
+});
 
 /// `Ok(None)` where a unique index refused the row.
 fn unless_taken<T>(r: anyhow::Result<T>) -> anyhow::Result<Option<T>> {
@@ -21,11 +24,7 @@ fn unless_taken<T>(r: anyhow::Result<T>) -> anyhow::Result<Option<T>> {
 }
 
 /// Everything a new password ends: console sessions and reset links.
-async fn replace_password(
-    tx: &mut Tx,
-    user_id: i64,
-    hash: &str,
-) -> anyhow::Result<()> {
+async fn replace_password(tx: &mut Tx, user_id: i64, hash: &str) -> anyhow::Result<()> {
     q("UPDATE users SET password_hash=? WHERE id=?")
         .bind(hash)
         .bind(user_id)
@@ -69,8 +68,10 @@ impl Db {
         role: &str,
         profile: &Profile,
     ) -> anyhow::Result<Option<i64>> {
-        q("INSERT INTO users(username, password_hash, role, display_name, email, created_at) \
-           VALUES (?,?,?,?,?,?)")
+        q(
+            "INSERT INTO users(username, password_hash, role, display_name, email, created_at) \
+           VALUES (?,?,?,?,?,?)",
+        )
         .bind(username)
         .bind(password_hash)
         .bind(role)
@@ -108,10 +109,8 @@ impl Db {
     /// old one. `false`: the address is taken.
     pub async fn set_profile(&self, user_id: i64, profile: &Profile) -> anyhow::Result<bool> {
         let mut tx = self.tx().await?;
-        q(
-            "DELETE FROM password_resets WHERE user_id=? \
-             AND EXISTS (SELECT 1 FROM users WHERE id=? AND email <> ?)",
-        )
+        q("DELETE FROM password_resets WHERE user_id=? \
+             AND EXISTS (SELECT 1 FROM users WHERE id=? AND email <> ?)")
         .bind(user_id)
         .bind(user_id)
         .bind(&profile.email)
@@ -166,13 +165,12 @@ impl Db {
 
     /// Whether a reset link is there and not expired.
     pub async fn password_reset_open(&self, token_hash: &str) -> anyhow::Result<bool> {
-        let row: Option<(i64,)> = q(
-            "SELECT user_id FROM password_resets WHERE token_hash=? AND expires_at > ?",
-        )
-        .bind(token_hash)
-        .bind(now_unix())
-        .fetch_optional(&self.pool)
-        .await?;
+        let row: Option<(i64,)> =
+            q("SELECT user_id FROM password_resets WHERE token_hash=? AND expires_at > ?")
+                .bind(token_hash)
+                .bind(now_unix())
+                .fetch_optional(&self.pool)
+                .await?;
         Ok(row.is_some())
     }
 

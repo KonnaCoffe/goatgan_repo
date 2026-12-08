@@ -2050,7 +2050,12 @@ async fn a_ticket_issued_before_a_revocation_opens_nothing() {
         .await
         .unwrap();
     assert_eq!(r.status(), 201);
-    let protocols = |t: Value| format!("goatgan.console.v1, ticket.{}", t["ticket"].as_str().unwrap());
+    let protocols = |t: Value| {
+        format!(
+            "goatgan.console.v1, ticket.{}",
+            t["ticket"].as_str().unwrap()
+        )
+    };
     let ops = plain_client()
         .post(format!("http://{}/api/console/ticket", s.addr))
         .basic_auth("ops", Some("ops-password"));

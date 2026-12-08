@@ -88,7 +88,9 @@ impl Pool {
 
 /// Opens (and creates) a SQLite database file.
 pub async fn open_sqlite(path: &std::path::Path) -> anyhow::Result<Pool> {
-    use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+    use sqlx::sqlite::{
+        SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+    };
     let opts = SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true)
@@ -254,7 +256,9 @@ macro_rules! sqlx_fetch {
             .map(|r| {
                 Ok(Row {
                     cols: cols.clone(),
-                    vals: (0..r.len()).map(|i| $decode(r, i)).collect::<anyhow::Result<_>>()?,
+                    vals: (0..r.len())
+                        .map(|i| $decode(r, i))
+                        .collect::<anyhow::Result<_>>()?,
                 })
             })
             .collect()
@@ -529,8 +533,16 @@ pub mod mssql {
 
         pub async fn begin(self: &Arc<Self>) -> anyhow::Result<Conn> {
             let mut c = self.get().await?;
-            c.run(|cl| Box::pin(async move { cl.simple_query("BEGIN TRANSACTION").await?.into_results().await.map(|_| ()) }))
-                .await?;
+            c.run(|cl| {
+                Box::pin(async move {
+                    cl.simple_query("BEGIN TRANSACTION")
+                        .await?
+                        .into_results()
+                        .await
+                        .map(|_| ())
+                })
+            })
+            .await?;
             c.in_tx = true;
             Ok(c)
         }
@@ -562,10 +574,14 @@ pub mod mssql {
         }
     }
 
-    type Fut<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = tiberius::Result<T>> + Send + 'a>>;
+    type Fut<'a, T> =
+        std::pin::Pin<Box<dyn std::future::Future<Output = tiberius::Result<T>> + Send + 'a>>;
 
     impl Conn {
-        async fn run<T>(&mut self, f: impl for<'a> FnOnce(&'a mut Client) -> Fut<'a, T>) -> anyhow::Result<T> {
+        async fn run<T>(
+            &mut self,
+            f: impl for<'a> FnOnce(&'a mut Client) -> Fut<'a, T>,
+        ) -> anyhow::Result<T> {
             let client = self.client.as_mut().context("connection closed")?;
             self.reusable = false;
             let out = f(client).await?;
@@ -574,8 +590,16 @@ pub mod mssql {
         }
 
         pub async fn commit(mut self) -> anyhow::Result<()> {
-            self.run(|cl| Box::pin(async move { cl.simple_query("COMMIT").await?.into_results().await.map(|_| ()) }))
-                .await?;
+            self.run(|cl| {
+                Box::pin(async move {
+                    cl.simple_query("COMMIT")
+                        .await?
+                        .into_results()
+                        .await
+                        .map(|_| ())
+                })
+            })
+            .await?;
             self.in_tx = false;
             Ok(())
         }
@@ -603,17 +627,27 @@ pub mod mssql {
             // sp_executesql and end with it; it goes as a plain batch.
             if q.args.is_empty() && q.sql.trim_start().to_ascii_uppercase().starts_with("SET ") {
                 let sql = q.sql.clone();
-                self.run(|cl| Box::pin(async move { cl.simple_query(sql).await?.into_results().await.map(|_| ()) }))
-                    .await
-                    .with_context(|| format!("running {}", q.sql))?;
-                return Ok(Done { rows: 0, last_id: None });
+                self.run(|cl| {
+                    Box::pin(
+                        async move { cl.simple_query(sql).await?.into_results().await.map(|_| ()) },
+                    )
+                })
+                .await
+                .with_context(|| format!("running {}", q.sql))?;
+                return Ok(Done {
+                    rows: 0,
+                    last_id: None,
+                });
             }
             let (sql, tq) = Self::query(q);
             let rows = self
                 .run(|cl| Box::pin(async move { tq.execute(cl).await.map(|r| r.total()) }))
                 .await
                 .with_context(|| format!("running {sql}"))?;
-            Ok(Done { rows, last_id: None })
+            Ok(Done {
+                rows,
+                last_id: None,
+            })
         }
 
         pub async fn fetch(&mut self, q: Q) -> anyhow::Result<Vec<Row>> {
@@ -625,7 +659,11 @@ pub mod mssql {
             let Some(first) = rows.first() else {
                 return Ok(Vec::new());
             };
-            let cols: Arc<[String]> = first.columns().iter().map(|c| c.name().to_string()).collect();
+            let cols: Arc<[String]> = first
+                .columns()
+                .iter()
+                .map(|c| c.name().to_string())
+                .collect();
             rows.into_iter()
                 .map(|r| {
                     Ok(Row {

@@ -292,10 +292,7 @@ pub async fn list_folder(svc: &Service, repo: &str, prefix: &str) -> OpResult<Va
         return Err(bad("a group stores no files; browse its members"));
     }
     let prefix = folder(prefix)?;
-    let mut rows = svc
-        .db
-        .tree(r.id, &prefix, FOLDER_LIMIT as i64 + 1)
-        .await?;
+    let mut rows = svc.db.tree(r.id, &prefix, FOLDER_LIMIT as i64 + 1).await?;
     let truncated = rows.len() > FOLDER_LIMIT;
     rows.truncate(FOLDER_LIMIT);
     let mut entries = Vec::with_capacity(rows.len());

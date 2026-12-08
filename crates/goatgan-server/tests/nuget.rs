@@ -245,7 +245,10 @@ async fn service_index_by_kind() {
         .await;
     let fwd = String::from_utf8_lossy(&fwd);
     assert!(!fwd.contains("pkg.example.com"), "{fwd}");
-    assert!(fwd.contains(&format!("{}/repository/nuget-org/v3/flatcontainer/", e.base)));
+    assert!(fwd.contains(&format!(
+        "{}/repository/nuget-org/v3/flatcontainer/",
+        e.base
+    )));
 
     e.want(
         "GET",
@@ -429,7 +432,13 @@ async fn push_follows_the_package_rule() {
     assert_eq!(e.push_as("nuget-token", &pkg, key, false).await, 201);
     assert_eq!(e.push_as("nuget-closed", &pkg, key, false).await, 400);
     let closed = e.svc.repo("nuget-closed").unwrap();
-    assert!(e.svc.db.list_assets(closed.id, "").await.unwrap().is_empty());
+    assert!(e
+        .svc
+        .db
+        .list_assets(closed.id, "")
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
@@ -591,9 +600,18 @@ async fn registration_skips_oversized_nuspecs() {
         ("fat/2.0.0/fat.2.0.0.nupkg", b"PK".to_vec()),
     ] {
         let (s, body) = e
-            .call("PUT", &format!("/repository/nuget-hosted/{path}"), &auth, data)
+            .call(
+                "PUT",
+                &format!("/repository/nuget-hosted/{path}"),
+                &auth,
+                data,
+            )
             .await;
-        assert!(s.is_success(), "{path} {s}: {}", String::from_utf8_lossy(&body));
+        assert!(
+            s.is_success(),
+            "{path} {s}: {}",
+            String::from_utf8_lossy(&body)
+        );
     }
     let after: Value = serde_json::from_slice(&e.want("GET", reg, &auth, 200).await).unwrap();
     let entries = after["items"][0]["items"].as_array().unwrap();

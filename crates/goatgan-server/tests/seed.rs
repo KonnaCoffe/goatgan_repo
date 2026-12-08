@@ -12,7 +12,9 @@ use tower::ServiceExt;
 
 const ADMIN_PASSWORD: &str = "Admin-password-1";
 
-async fn service(dir: &std::path::Path) -> (std::sync::Arc<goatgan_server::service::Service>, Config) {
+async fn service(
+    dir: &std::path::Path,
+) -> (std::sync::Arc<goatgan_server::service::Service>, Config) {
     let yaml = format!(
         "data: {{ dir: '{}' }}\nnetwork: {{ mode: offline }}\n\
          repositories:\n  - {{ name: from-config, format: raw, kind: hosted }}\n",
@@ -56,13 +58,21 @@ async fn seeds_once_then_skips() {
     let dry = seed::run(&svc, seed::parse(SEED).unwrap(), Source::Cli, &by, true)
         .await
         .unwrap();
-    assert!(dry.items.iter().all(|i| i.outcome == "wouldCreate"), "{:?}", outcomes(&dry));
+    assert!(
+        dry.items.iter().all(|i| i.outcome == "wouldCreate"),
+        "{:?}",
+        outcomes(&dry)
+    );
     assert!(svc.repo("libs").is_none(), "a dry run makes nothing");
 
     let first = seed::run(&svc, seed::parse(SEED).unwrap(), Source::Cli, &by, false)
         .await
         .unwrap();
-    assert!(first.items.iter().all(|i| i.outcome == "created"), "{:?}", outcomes(&first));
+    assert!(
+        first.items.iter().all(|i| i.outcome == "created"),
+        "{:?}",
+        outcomes(&first)
+    );
     // 3 repositories, 1 user, 2 grants, 1 token.
     assert_eq!(first.items.len(), 7);
     let token = first.items.iter().find_map(|i| i.token.clone()).unwrap();
@@ -74,7 +84,11 @@ async fn seeds_once_then_skips() {
     let again = seed::run(&svc, seed::parse(SEED).unwrap(), Source::Cli, &by, false)
         .await
         .unwrap();
-    assert!(again.items.iter().all(|i| i.outcome == "skipped"), "{:?}", outcomes(&again));
+    assert!(
+        again.items.iter().all(|i| i.outcome == "skipped"),
+        "{:?}",
+        outcomes(&again)
+    );
     assert!(again.items.iter().all(|i| i.token.is_none()));
 }
 
@@ -140,7 +154,8 @@ async fn rest_is_for_administrators_and_takes_values() {
             base64::engine::general_purpose::STANDARD.encode(format!("{u}:{p}"))
         )
     };
-    let body = "users:\n  - { name: dev, role: reader, password: { value: \"Dev-password-123\" } }\n";
+    let body =
+        "users:\n  - { name: dev, role: reader, password: { value: \"Dev-password-123\" } }\n";
     let (s, text) = post(basic("admin", ADMIN_PASSWORD), body).await;
     assert_eq!(s, StatusCode::OK, "{text}");
     let v: Value = serde_json::from_str(&text).unwrap();

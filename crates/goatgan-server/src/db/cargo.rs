@@ -16,11 +16,9 @@ from_row!(CrateOwner { user_id, username });
 impl Db {
     /// The owners of a crate, by username. Empty for crates nobody owns.
     pub async fn crate_owners(&self, repo_id: i64, krate: &str) -> anyhow::Result<Vec<CrateOwner>> {
-        q(
-            "SELECT o.user_id, u.username FROM cargo_crate_owners o \
+        q("SELECT o.user_id, u.username FROM cargo_crate_owners o \
              JOIN users u ON u.id = o.user_id \
-             WHERE o.repo_id=? AND o.crate=? ORDER BY u.username",
-        )
+             WHERE o.repo_id=? AND o.crate=? ORDER BY u.username")
         .bind(repo_id)
         .bind(krate)
         .fetch_all(&self.pool)
@@ -38,7 +36,12 @@ impl Db {
         for id in user_ids {
             q(d.insert_ignore(
                 "cargo_crate_owners",
-                &[("repo_id", "?"), ("crate", "?"), ("user_id", "?"), ("created_at", "?")],
+                &[
+                    ("repo_id", "?"),
+                    ("crate", "?"),
+                    ("user_id", "?"),
+                    ("created_at", "?"),
+                ],
                 &["repo_id", "crate", "user_id"],
             ))
             .bind(repo_id)

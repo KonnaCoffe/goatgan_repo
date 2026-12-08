@@ -165,7 +165,12 @@ pub fn open_with_real_path(path: &Path) -> std::io::Result<(std::fs::File, PathB
         let mut buf = vec![0u16; 512];
         loop {
             let n = unsafe {
-                GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, 0)
+                GetFinalPathNameByHandleW(
+                    file.as_raw_handle(),
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                    0,
+                )
             } as usize;
             if n == 0 {
                 return Err(std::io::Error::last_os_error());

@@ -198,7 +198,8 @@ pub fn backup_db(
     for src in file.as_deref().map(db_files).unwrap_or_default() {
         if src.exists() {
             let name = src.file_name().context("database file name")?;
-            copy_to_new(&src, &dir.join(name)).with_context(|| format!("copy {}", src.display()))?;
+            copy_to_new(&src, &dir.join(name))
+                .with_context(|| format!("copy {}", src.display()))?;
         }
     }
     let b = Backup {
@@ -593,7 +594,9 @@ pub async fn rollback(cfg: &Config, t: &Target) -> anyhow::Result<Backup> {
 /// `goatgan update` again from a copy of `exe`, replacing `exe` (`--exe`):
 /// an installer cannot replace a running binary. Returns the copy's exit code.
 pub fn run_from_copy(data_dir: &Path, exe: &Path) -> anyhow::Result<i32> {
-    let dir = Dirs::new(data_dir).root.join(format!("cli-{}", std::process::id()));
+    let dir = Dirs::new(data_dir)
+        .root
+        .join(format!("cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let copy = dir.join(exe.file_name().context("binary name")?);
     std::fs::copy(exe, &copy).context("copy the binary for the update")?;
@@ -682,7 +685,15 @@ pub async fn apply_request(cfg: &Config, exe: PathBuf) -> anyhow::Result<()> {
     }
     .await;
     let outcome = match checked {
-        Ok(pkg) => match apply(cfg, &Target::of(exe), &pkg, &req.requested_by, req.db_backed_up).await {
+        Ok(pkg) => match apply(
+            cfg,
+            &Target::of(exe),
+            &pkg,
+            &req.requested_by,
+            req.db_backed_up,
+        )
+        .await
+        {
             Ok(o) => o,
             Err(e) => fail(format!("{e:#}")),
         },

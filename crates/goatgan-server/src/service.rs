@@ -984,9 +984,7 @@ impl Service {
         self.record(r, p, &spooled, &pol.kind, origin, None, "", "")
             .await?;
         if hook {
-            r.format
-                .on_changed(&HostedAccess::hook(self, r), p)
-                .await?;
+            r.format.on_changed(&HostedAccess::hook(self, r), p).await?;
         }
         Ok(())
     }
@@ -1089,9 +1087,7 @@ impl Service {
         if !self.remove(r, p).await? {
             return Err(Error::NotFound);
         }
-        r.format
-            .on_changed(&HostedAccess::hook(self, r), p)
-            .await?;
+        r.format.on_changed(&HostedAccess::hook(self, r), p).await?;
         Ok(())
     }
 
@@ -1134,9 +1130,7 @@ impl Service {
         for p in paths {
             let key = parent(parent(p));
             if seen.insert(key.to_string()) {
-                r.format
-                    .on_changed(&HostedAccess::hook(self, r), p)
-                    .await?;
+                r.format.on_changed(&HostedAccess::hook(self, r), p).await?;
             }
         }
         Ok(())
