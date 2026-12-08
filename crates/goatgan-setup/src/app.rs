@@ -7,7 +7,7 @@ use std::sync::Arc;
 use eframe::egui::{self, vec2, Color32, FontFamily, RichText, Ui};
 use goatgan_settings::{check_base_url, check_listen, Settings};
 
-use crate::install::{self, Found, VERSION};
+use crate::install::{self, Action, Found, Outcome, Stage, VERSION};
 use crate::text::{Text, EN, KO};
 
 const NAVY: Color32 = Color32::from_rgb(27, 29, 46);
@@ -24,16 +24,24 @@ const MODES: [&str; 3] = ["auto", "online", "offline"];
 #[derive(Clone, PartialEq)]
 enum Page {
     Welcome,
-    /// A configuration is there and stays: upgrade, or install after removal.
-    Existing,
-    Reinstall,
+    /// Installed already, or a configuration is left: what to do with it.
+    Choose,
     Server,
     Storage,
     Review,
     Installing,
     Done,
+    Removed,
     Failed(String),
     Newer(String),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Choice {
+    Keep,
+    Change,
+    Clean,
+    Remove,
 }
 
 #[derive(Clone)]
@@ -114,11 +122,18 @@ struct App {
     start: Form,
     /// Whether an existing configuration could be read.
     readable: bool,
-    /// The existing configuration is being changed.
-    redo: bool,
+    /// The form from the existing configuration.
+    current: Form,
+    choice: Choice,
+    /// A removal also deletes settings and data.
+    delete_data: bool,
+    /// The folders a clean installation deletes were acknowledged.
+    confirmed: bool,
+    /// What a clean installation or a removal with data deletes.
+    folders: Vec<std::path::PathBuf>,
     /// The port last tried, and whether it was taken.
     port_busy: (String, bool),
-    result: Option<Receiver<Result<bool, String>>>,
+    result: Option<Receiver<Result<Outcome, String>>>,
     hero: egui::TextureHandle,
     face: egui::TextureHandle,
     #[cfg(debug_assertions)]
@@ -205,6 +220,22 @@ fn input(ui: &mut Ui, value: &mut String, width: f32) {
     );
 }
 
+/// A track as wide as the page, so the bar reads as one from the start.
+fn progress_bar(ui: &mut Ui, done: f32) {
+    ui.label(
+        RichText::new(format!("{:.0}%", done * 100.0))
+            .size(13.0)
+            .color(GREY),
+    );
+    let size = vec2(ui.available_width(), 8.0);
+    let (track, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let grey = Color32::from_rgb(232, 232, 236);
+    ui.painter().rect_filled(track, 4.0, grey);
+    let mut filled = track;
+    filled.set_width(track.width() * done.clamp(0.0, 1.0));
+    ui.painter().rect_filled(filled, 4.0, ACCENT);
+}
+
 fn primary(ui: &mut Ui, label: &str, enabled: bool) -> bool {
     let button = egui::Button::new(RichText::new(label).color(Color32::WHITE))
         .fill(ACCENT)
@@ -228,8 +259,7 @@ impl App {
         let form = Form::from(current.as_ref().unwrap_or(&Settings::default()));
         let page = match &found {
             Found::Nothing => Page::Welcome,
-            Found::Config | Found::Older => Page::Existing,
-            Found::Same => Page::Reinstall,
+            Found::Config | Found::Older | Found::Same => Page::Choose,
             Found::Newer(v) => Page::Newer(v.clone()),
         };
         let korean = ui_language() == 0x12; // LANG_KOREAN
@@ -241,7 +271,11 @@ impl App {
             start: form.clone(),
             form,
             readable: current.is_some(),
-            redo: false,
+            current: Form::from(current.as_ref().unwrap_or(&Settings::default())),
+            choice: Choice::Keep,
+            delete_data: false,
+            confirmed: false,
+            folders: install::data_folders(),
             port_busy: Default::default(),
             result: None,
             hero: texture(
@@ -262,11 +296,19 @@ impl App {
         app
     }
 
+    fn installed(&self) -> bool {
+        matches!(self.found, Found::Older | Found::Same)
+    }
+
+    /// The existing configuration is being changed.
+    fn redo(&self) -> bool {
+        self.choice == Choice::Change
+    }
+
     /// Whether the chosen port is taken. The installed service may hold its own.
     fn port_taken(&mut self) -> bool {
         if self.port_busy.0 != self.form.port {
-            let own = matches!(self.found, Found::Older | Found::Same)
-                && self.form.port == self.start.port;
+            let own = self.installed() && self.form.port == self.current.port;
             let taken = !own
                 && self
                     .form
@@ -286,11 +328,11 @@ impl App {
     fn properties(&self) -> Vec<(&'static str, String)> {
         let (f, s) = (&self.form, &self.start);
         let mut p = Vec::new();
-        if matches!(self.page, Page::Existing) || (self.page == Page::Reinstall && !self.redo) {
+        if self.found != Found::Nothing && matches!(self.choice, Choice::Keep | Choice::Remove) {
             return p;
         }
         // A new file takes every answer; a changed one only what was touched.
-        let new = !self.redo;
+        let new = !self.redo();
         let flag = |b: bool| String::from(if b { "1" } else { "0" });
         if new || f.port != s.port {
             p.push(("GOATGAN_LISTEN", f.listen()));
@@ -315,7 +357,7 @@ impl App {
         if f.firewall {
             p.push(("GOATGAN_FIREWALL", flag(true)));
         }
-        if self.redo {
+        if self.redo() {
             p.push(("GOATGAN_REPLACE", flag(true)));
         }
         p
@@ -323,14 +365,65 @@ impl App {
 
     fn start_install(&mut self, ctx: &egui::Context) {
         let properties = self.properties();
+        let action = match self.choice {
+            Choice::Remove => Action::Remove {
+                delete: self.delete_data,
+            },
+            choice => Action::Install {
+                clean: choice == Choice::Clean,
+            },
+        };
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(install::run(&properties));
+            let _ = tx.send(install::run(action, &properties));
             ctx.request_repaint();
         });
         self.result = Some(rx);
         self.page = Page::Installing;
+    }
+
+    fn deletions(&self, ui: &mut Ui) {
+        for folder in &self.folders {
+            note(ui, &folder.display().to_string(), BAD);
+        }
+    }
+
+    fn choose(&mut self, ui: &mut Ui) {
+        let t = self.t;
+        let installed = self.installed();
+        title(ui, if installed { t.again } else { t.existing });
+        let keep = match self.found {
+            Found::Older => t.keep_update,
+            Found::Same => t.keep,
+            _ => t.keep_install,
+        };
+        ui.radio_value(&mut self.choice, Choice::Keep, keep);
+        ui.add_enabled_ui(self.readable, |ui| {
+            ui.radio_value(&mut self.choice, Choice::Change, t.redo);
+        });
+        ui.radio_value(&mut self.choice, Choice::Clean, t.clean);
+        if installed {
+            ui.radio_value(&mut self.choice, Choice::Remove, t.remove);
+        }
+        ui.add_space(10.0);
+        match self.choice {
+            Choice::Keep => {}
+            Choice::Change => note(ui, t.redo_note, GREY),
+            Choice::Clean => {
+                self.deletions(ui);
+                ui.checkbox(&mut self.confirmed, t.confirm);
+            }
+            Choice::Remove => {
+                ui.checkbox(&mut self.delete_data, t.delete_data);
+                if self.delete_data {
+                    self.deletions(ui);
+                }
+            }
+        }
+        if !self.readable {
+            note(ui, t.unreadable, BAD);
+        }
     }
 
     fn console_url(&self) -> String {
@@ -424,29 +517,12 @@ impl App {
                 ui.add_space(90.0);
                 title(ui, t.welcome);
             }
-            Page::Existing => {
-                ui.add_space(70.0);
-                title(ui, t.existing);
-                let file = install::config_dir().join("goatgan.yaml");
-                note(ui, &file.display().to_string(), GREY);
-            }
             Page::Newer(version) => {
                 ui.add_space(70.0);
                 title(ui, t.newer);
                 note(ui, &format!("{version} > {VERSION}"), GREY);
             }
-            Page::Reinstall => {
-                title(ui, t.again);
-                ui.radio_value(&mut self.redo, false, t.keep);
-                ui.add_enabled_ui(self.readable, |ui| {
-                    ui.radio_value(&mut self.redo, true, t.redo);
-                });
-                if !self.readable {
-                    note(ui, t.unreadable, BAD);
-                } else if self.redo {
-                    note(ui, t.redo_note, GREY);
-                }
-            }
+            Page::Choose => self.choose(ui),
             Page::Server => {
                 title(ui, t.server);
                 field(ui, t.port);
@@ -484,7 +560,7 @@ impl App {
                     note(ui, t.data_bad, BAD);
                 } else if self.data_blocked() {
                     note(ui, t.data_taken, BAD);
-                } else if self.redo && self.form.data != self.start.data {
+                } else if self.redo() && self.form.data != self.start.data {
                     note(ui, t.data_moved, BAD);
                 }
                 ui.add_space(12.0);
@@ -506,11 +582,47 @@ impl App {
                     field(ui, name);
                     note(ui, value, GREY);
                 }
+                if self.choice == Choice::Clean {
+                    field(ui, t.deletes);
+                    self.deletions(ui);
+                }
             }
             Page::Installing => {
                 ui.add_space(90.0);
-                title(ui, t.installing);
-                ui.add(egui::Spinner::new().size(28.0).color(ACCENT));
+                let now = install::progress();
+                title(
+                    ui,
+                    match now.stage {
+                        Stage::Removing => t.removing,
+                        Stage::Deleting => t.deleting,
+                        Stage::Installing => t.installing,
+                        Stage::Starting => t.starting,
+                    },
+                );
+                // The whole run: removal, then installation, then the service.
+                let (from, to) = match (self.choice, now.stage) {
+                    (Choice::Remove, Stage::Removing) => (0.0, 0.9),
+                    (Choice::Remove, _) => (0.9, 1.0),
+                    (Choice::Clean, Stage::Removing) => (0.0, 0.3),
+                    (Choice::Clean, Stage::Deleting) => (0.3, 0.35),
+                    (Choice::Clean, Stage::Installing) => (0.35, 0.85),
+                    (_, Stage::Starting) => (0.85, 1.0),
+                    _ => (0.0, 0.85),
+                };
+                let done = from + (to - from) * now.done;
+                progress_bar(ui, done);
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            Page::Removed => {
+                ui.add_space(70.0);
+                title(ui, t.removed);
+                let what = if self.delete_data {
+                    t.removed_deleted
+                } else {
+                    t.removed_kept
+                };
+                note(ui, what, GREY);
             }
             Page::Done => {
                 ui.add_space(70.0);
@@ -534,7 +646,11 @@ impl App {
         ui.horizontal_centered(|ui| {
             let cancellable = !matches!(
                 self.page,
-                Page::Installing | Page::Done | Page::Failed(_) | Page::Newer(_)
+                Page::Installing
+                    | Page::Done
+                    | Page::Removed
+                    | Page::Failed(_)
+                    | Page::Newer(_)
             );
             let cancel = egui::Button::new(RichText::new(t.cancel).color(GREY)).frame(false);
             if cancellable && ui.add(cancel).clicked() {
@@ -548,25 +664,37 @@ impl App {
                             self.page = Page::Server;
                         }
                     }
-                    Page::Existing => {
-                        let label = if self.found == Found::Older {
-                            t.update
-                        } else {
-                            t.install
-                        };
-                        if primary(ui, label, true) {
-                            self.start_install(&ctx);
+                    Page::Choose => match self.choice {
+                        Choice::Keep => {
+                            let label = match self.found {
+                                Found::Older => t.update,
+                                Found::Same => t.reinstall,
+                                _ => t.install,
+                            };
+                            if primary(ui, label, true) {
+                                self.start_install(&ctx);
+                            }
                         }
-                    }
-                    Page::Reinstall => {
-                        if self.redo {
-                            if primary(ui, t.next, true) {
+                        Choice::Remove => {
+                            if primary(ui, t.remove, true) {
+                                self.start_install(&ctx);
+                            }
+                        }
+                        choice => {
+                            let ok = choice == Choice::Change || self.confirmed;
+                            if primary(ui, t.next, ok) {
+                                let form = if choice == Choice::Change {
+                                    self.current.clone()
+                                } else {
+                                    Form::from(&Settings::default())
+                                };
+                                self.start = form.clone();
+                                self.form = form;
+                                self.port_busy = Default::default();
                                 self.page = Page::Server;
                             }
-                        } else if primary(ui, t.reinstall, true) {
-                            self.start_install(&ctx);
                         }
-                    }
+                    },
                     Page::Server => {
                         let ok = self.form.port_number().is_some()
                             && !self.port_taken()
@@ -575,10 +703,10 @@ impl App {
                             self.page = Page::Storage;
                         }
                         if plain(ui, t.back) {
-                            self.page = if self.redo {
-                                Page::Reinstall
-                            } else {
+                            self.page = if self.found == Found::Nothing {
                                 Page::Welcome
+                            } else {
+                                Page::Choose
                             };
                         }
                     }
@@ -612,7 +740,7 @@ impl App {
                             close();
                         }
                     }
-                    Page::Failed(_) | Page::Newer(_) => {
+                    Page::Removed | Page::Failed(_) | Page::Newer(_) => {
                         if plain(ui, t.close) {
                             close();
                         }
@@ -647,12 +775,13 @@ impl eframe::App for App {
         if let Some(result) = self.result.as_ref().and_then(|r| r.try_recv().ok()) {
             self.result = None;
             self.page = match result {
-                Ok(true) => Page::Done,
-                Ok(false) => Page::Failed(self.t.not_started.into()),
+                Ok(Outcome::Installed) => Page::Done,
+                Ok(Outcome::NotStarted) => Page::Failed(self.t.not_started.into()),
+                Ok(Outcome::Removed) => Page::Removed,
                 Err(why) => Page::Failed(why),
             };
         }
-        // msiexec goes on without this window, so it stays until the end.
+        // Closing would stop the installation halfway: the window stays until the end.
         if self.page == Page::Installing && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -697,8 +826,22 @@ impl App {
             Ok("server") => Page::Server,
             Ok("storage") => Page::Storage,
             Ok("review") => Page::Review,
-            Ok("existing") => Page::Existing,
-            Ok("reinstall") => Page::Reinstall,
+            Ok("choose") => {
+                self.found = Found::Same;
+                Page::Choose
+            }
+            Ok("clean") => {
+                self.found = Found::Same;
+                self.choice = Choice::Clean;
+                Page::Choose
+            }
+            Ok("remove") => {
+                self.found = Found::Same;
+                self.choice = Choice::Remove;
+                self.delete_data = true;
+                Page::Choose
+            }
+            Ok("installing") => Page::Installing,
             Ok("done") => Page::Done,
             _ => return,
         };

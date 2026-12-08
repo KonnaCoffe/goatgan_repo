@@ -1645,6 +1645,8 @@ GOATGAN_BLESS=1 cargo test -p goatgan-server --test packaging
   `GOATGAN_REMOTE`, `GOATGAN_FIREWALL`, `GOATGAN_REPLACE`예요. 속성이 비면 기본값이거나 파일의 값 그대로예요.
 * `GOATGAN_REPLACE=1`이면 준 값의 줄만 바꾸고 이전 파일을 `goatgan.yaml.bak`으로 남겨요.
 * 파일에 서버가 모르는 키가 있으면 `GOATGAN_REPLACE`와 상관없이 그 키만 빼고 원본을 `goatgan.yaml.old`로 남겨요.
+* `setup.exe`는 Windows Installer API로 설치·제거하며 진행률을 보여 줘요. 클린 설치와 데이터를 포함한 제거는
+  `%ProgramData%\Goatgan Repo`와, 밖에 둔 데이터 폴더(`goatgan.db`가 있을 때)를 지워요. 외부 DB와 S3는 그대로예요.
 * `GOATGAN_DATA`는 로컬 드라이브의 전체 경로여야 해요. 새 폴더와 빈 폴더는 SYSTEM·Administrators에만 권한을 줘요. 파일이 있는 폴더는
   `goatgan.db`가 있고 다른 사용자가 바꿀 수 없을 때만 쓰고, 아니면 설치를 실패시켜요.
 
