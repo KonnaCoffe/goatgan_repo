@@ -2,7 +2,7 @@
 //! (`<data>/bundles`): list, download, upload, delete.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -97,6 +97,34 @@ fn url(svc: &Service, file: &str) -> String {
     format!("{}{}", svc.endpoint.base_url(), download_path(file))
 }
 
+/// Marks a part as uploaded: an import removes such a part once it is used.
+/// The name does not end in `.tar`, so it is never listed or served.
+fn upload_mark(part: &Path) -> PathBuf {
+    let mut p = part.as_os_str().to_owned();
+    p.push(".uploaded");
+    p.into()
+}
+
+/// Removes the uploaded parts among `parts` and returns their names.
+async fn remove_uploaded(svc: &Service, who: &str, parts: &[PathBuf]) -> Vec<String> {
+    let mut removed = Vec::new();
+    for part in parts {
+        let mark = upload_mark(part);
+        if !mark.is_file() {
+            continue;
+        }
+        if let Err(e) = tokio::fs::remove_file(part).await {
+            tracing::warn!(part = %part.display(), err = %e, "removing an uploaded bundle part");
+            continue;
+        }
+        let _ = tokio::fs::remove_file(mark).await;
+        let name = part.file_name().unwrap_or_default().to_string_lossy();
+        svc.audit(who, "bundle.delete", &name).await;
+        removed.push(name.into_owned());
+    }
+    removed
+}
+
 /// Starts writing a bundle into the bundle folder. The job's result lists
 /// the part files with their download URLs.
 pub async fn export(svc: &Arc<Service>, who: &str, args: ExportArgs) -> OpResult<u64> {
@@ -105,6 +133,10 @@ pub async fn export(svc: &Arc<Service>, who: &str, args: ExportArgs) -> OpResult
     let out = bundle_dir(svc)?;
     let source = svc.endpoint.base_url();
     let plan = export::plan(svc, opts, &source, &out, now).await?;
+    for file in plan.part_files() {
+        // A mark left by a file removed by hand must not claim this export.
+        let _ = tokio::fs::remove_file(upload_mark(&out.join(file))).await;
+    }
     let detail = plan.part_files().join(", ");
     svc.audit(
         who,
@@ -198,6 +230,7 @@ pub async fn import(svc: &Arc<Service>, who: &str, args: ImportArgs) -> OpResult
     let id = h.id;
     let svc = svc.clone();
     let rt = tokio::runtime::Handle::current();
+    let who = who.to_string();
     tokio::spawn(async move {
         let run = tokio::task::spawn_blocking(move || {
             import::run(&rt, &svc, &mut prep, &h);
@@ -208,6 +241,9 @@ pub async fn import(svc: &Arc<Service>, who: &str, args: ImportArgs) -> OpResult
             return;
         };
         import::finish(&svc, &mut prep).await;
+        if let Some(parts) = prep.used_up().filter(|_| !h.cancelled()) {
+            prep.summary.removed = remove_uploaded(&svc, &who, parts).await;
+        }
         let done = prep.summary.processed();
         h.finish(
             done,
@@ -254,6 +290,7 @@ pub async fn delete(svc: &Service, who: &str, file: &str) -> OpResult<()> {
     let path = bundle_file(svc, file)?;
     match tokio::fs::remove_file(&path).await {
         Ok(()) => {
+            let _ = tokio::fs::remove_file(upload_mark(&path)).await;
             svc.audit(who, "bundle.delete", file).await;
             Ok(())
         }
@@ -301,6 +338,9 @@ where
     }
     tmp.persist(&path)
         .map_err(|e| anyhow::Error::from(e.error))?;
+    tokio::fs::write(upload_mark(&path), b"")
+        .await
+        .map_err(anyhow::Error::from)?;
     svc.audit(who, "bundle.upload", file).await;
     Ok(size)
 }

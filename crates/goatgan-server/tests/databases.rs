@@ -361,8 +361,8 @@ async fn exercise(svc: &Service) {
     assert_eq!(db.project_counts().await.unwrap()[&files], 1);
 
     // Deleting repositories releases their blobs.
-    ops::repos::delete(svc, "admin", "all").await.unwrap();
-    ops::repos::delete(svc, "admin", "Other").await.unwrap();
+    ops::repos::delete(svc, "admin", "all", false).await.unwrap();
+    ops::repos::delete(svc, "admin", "Other", false).await.unwrap();
     assert!(db.blob_ref_mismatches("default").await.unwrap().is_empty());
 
     // Writes at the same time: one blob under many paths and one path written

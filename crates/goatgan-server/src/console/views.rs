@@ -71,6 +71,7 @@ pub(crate) async fn repo_view(svc: &Service, r: &Repo) -> anyhow::Result<Value> 
         "kind": r.kind,
         "createdAt": r.created_at,
         "active": r.active,
+        "configured": svc.site().is_some_and(|s| s.config_repos.contains(&r.name)),
         "settings": settings(r),
         "stats": svc.events.stats(&r.name),
         "cache": cache(svc, r).await?,

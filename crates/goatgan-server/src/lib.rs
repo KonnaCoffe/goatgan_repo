@@ -21,6 +21,7 @@ pub mod host;
 pub mod http;
 pub mod i18n;
 pub mod importer;
+pub mod inspect;
 pub mod jobs;
 pub mod maintenance;
 pub mod mcp;
@@ -230,6 +231,7 @@ pub async fn build(cfg: &Config) -> anyhow::Result<Arc<Service>> {
         formats_dir: cfg.formats.extra_dir.clone(),
         update: cfg.update.clone(),
         config_path: cfg.path.clone(),
+        config_repos: cfg.repositories.iter().map(|r| r.name.clone()).collect(),
     });
     // The configuration file's repositories, made once: the seed code
     // skips the names that exist.

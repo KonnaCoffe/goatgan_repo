@@ -16,6 +16,9 @@ pub struct Site {
     pub update: crate::config::UpdateConfig,
     /// The configuration file the server was started with.
     pub config_path: Option<PathBuf>,
+    /// Repositories the configuration file lists. Startup creates the
+    /// missing ones, so one deleted here comes back.
+    pub config_repos: Vec<String>,
 }
 
 impl Service {

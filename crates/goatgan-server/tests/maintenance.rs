@@ -1089,7 +1089,7 @@ async fn deleting_a_repository_never_takes_content_another_upload_uses() {
     };
     // Let the uploads start, so they interleave with the delete.
     tokio::task::yield_now().await;
-    goatgan_server::ops::repos::delete(&svc, "admin", "old")
+    goatgan_server::ops::repos::delete(&svc, "admin", "old", false)
         .await
         .unwrap();
     uploads.await.unwrap();

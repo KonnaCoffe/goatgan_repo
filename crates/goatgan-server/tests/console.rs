@@ -1590,6 +1590,20 @@ async fn uploading_and_importing_archives() {
     )
     .await;
 
+    // An upload that will not be used is deleted, file and all.
+    let up = resp_json(s.upload(b"unused".to_vec(), "u.txt").await).await;
+    let one = format!("/api/admin/uploads/{}", up["uploadId"].as_str().unwrap());
+    let r = s.http(reqwest::Method::DELETE, &one).send().await.unwrap();
+    assert_eq!(r.status(), 204);
+    let r = s
+        .http(reqwest::Method::POST, &format!("{one}/register"))
+        .header("content-type", "application/json")
+        .body(json!({ "repo": "files", "as": "path", "path": "u.txt" }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404);
+
     // tar.gz through REST, waiting for the end.
     let up = resp_json(
         s.upload(
@@ -1621,8 +1635,78 @@ async fn uploading_and_importing_archives() {
     assert_eq!(r.text().await.unwrap(), "from tar");
 
     // Not an archive at all, and an archive that is broken inside.
-    let r = s.upload(b"plain text".to_vec(), "x.zip").await;
-    assert_eq!(r.status(), 400);
+    let plain = resp_json(s.upload(b"plain text".to_vec(), "x.zip").await).await;
+    assert_eq!(
+        (&plain["kind"], &plain["detected"]["type"]),
+        (&json!("file"), &json!("file"))
+    );
+    fails(
+        &mut ws,
+        "plain-import",
+        "import.archive",
+        json!({ "repo": "files", "uploadId": plain["uploadId"] }),
+        "bad_request",
+    )
+    .await;
+    // The refused upload is still there, to be registered as a file.
+    let register = format!(
+        "/api/admin/uploads/{}/register",
+        plain["uploadId"].as_str().unwrap()
+    );
+    let body = json!({ "repo": "files", "as": "path", "path": "notes/x.txt" }).to_string();
+    let r = s
+        .http(reqwest::Method::POST, &register)
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let r = s
+        .http(reqwest::Method::POST, &register)
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404, "an upload is used once");
+
+    // A package tarball publishes like `npm publish`, once per version.
+    ok(&mut ws, "n1", "repo.create", json!({ "name": "pk", "format": "npm", "kind": "hosted" })).await;
+    let tgz = {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        let mut b = tar::Builder::new(gz);
+        let manifest = br#"{"name":"@acme/ui","version":"1.0.0"}"#;
+        let mut h = tar::Header::new_gnu();
+        h.set_size(manifest.len() as u64);
+        h.set_mode(0o644);
+        b.append_data(&mut h, "package/package.json", &manifest[..])
+            .unwrap();
+        b.into_inner().unwrap().finish().unwrap()
+    };
+    for expected in [201, 400] {
+        let up = resp_json(s.upload(tgz.clone(), "acme-ui-1.0.0.tgz").await).await;
+        assert_eq!(up["detected"]["name"], "@acme/ui", "{up}");
+        let r = s
+            .http(
+                reqwest::Method::POST,
+                &format!(
+                    "/api/admin/uploads/{}/register",
+                    up["uploadId"].as_str().unwrap()
+                ),
+            )
+            .body(json!({ "repo": "pk", "as": "npm" }).to_string())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), expected);
+    }
+    let doc = resp_json(
+        s.http(reqwest::Method::GET, "/repository/pk/@acme%2fui")
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(doc["dist-tags"]["latest"], "1.0.0");
     let up = resp_json(s.upload(b"PK\x03\x04broken".to_vec(), "bad.zip").await).await;
     let (data, _) = ok(
         &mut ws,
@@ -2431,4 +2515,34 @@ async fn kept_token_values_show_again_after_the_password() {
         "not_found",
     )
     .await;
+}
+
+#[tokio::test]
+async fn deleting_a_group_member_takes_it_out_of_its_groups() {
+    let s = start().await;
+    let mut ws = s.admin().await;
+    let repo = |name: &str, kind: &str, settings: Value| {
+        json!({ "name": name, "format": "raw", "kind": kind, "settings": settings })
+    };
+    let group = |members: &[&str]| json!({ "group": { "members": members } });
+    for (id, args) in [
+        ("c1", repo("m1", "hosted", json!({}))),
+        ("c2", repo("m2", "hosted", json!({}))),
+        ("c3", repo("single", "group", group(&["m1"]))),
+        ("c4", repo("pair", "group", group(&["m1", "m2"]))),
+    ] {
+        ok(&mut ws, id, "repo.create", args).await;
+    }
+    let detach = json!({ "name": "m1", "detach": true });
+    // A group is never left without members.
+    fails(&mut ws, "d1", "repo.delete", detach.clone(), "conflict").await;
+    ok(&mut ws, "d2", "repo.delete", json!({ "name": "single" })).await;
+    ok(&mut ws, "d3", "repo.delete", detach).await;
+    let r = s
+        .http(reqwest::Method::GET, "/api/admin/repos/pair")
+        .send()
+        .await
+        .unwrap();
+    let pair = resp_json(r).await;
+    assert_eq!(pair["settings"]["group"]["members"], json!(["m2"]));
 }

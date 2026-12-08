@@ -41,6 +41,14 @@ pub fn routes() -> Router<AppState> {
             axum::routing::post(upload_maven),
         )
         .route("/api/admin/uploads", axum::routing::post(upload))
+        .route(
+            "/api/admin/uploads/{id}",
+            axum::routing::delete(discard_upload),
+        )
+        .route(
+            "/api/admin/uploads/{id}/register",
+            axum::routing::post(register_upload),
+        )
         .route("/api/admin/seed", axum::routing::post(seed))
         .route("/api/admin/bundles", get(list_bundles))
         .route(
@@ -182,6 +190,14 @@ struct UpdateQuery {
     clear_secret: bool,
 }
 
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+struct DeleteQuery {
+    /// Take the repository out of the groups that list it, then delete it.
+    #[serde(default)]
+    detach: bool,
+}
+
 /// The body is the new `settings` object.
 #[utoipa::path(
     put, path = "/api/admin/repos/{name}", tag = "repositories",
@@ -214,20 +230,25 @@ async fn update_repo(
 
 #[utoipa::path(
     delete, path = "/api/admin/repos/{name}", tag = "repositories",
-    params(("name" = String, Path, description = "Repository name")),
+    params(("name" = String, Path, description = "Repository name"), DeleteQuery),
     responses(
         (status = 204, description = "Deleted with its files, negative cache and grants"),
         (status = 404, response = crate::openapi::NotFound),
-        (status = 409, description = "A group lists it as a member", body = crate::openapi::ApiError),
+        (status = 409, description = "A group lists it as a member (without `detach`), or it is a group's only member", body = crate::openapi::ApiError),
     ),
 )]
 async fn delete_repo(
     State(st): State<AppState>,
     headers: HeaderMap,
     Path(name): Path<String>,
+    Query(q): Query<DeleteQuery>,
 ) -> ApiResult {
     let who = authz::permitted(&st.svc, &headers, Permission::RepoDelete).await?;
-    ops::repos::delete(&st.svc, &who.username, &name).await?;
+    if q.detach {
+        // It also edits the groups.
+        authz::permitted(&st.svc, &headers, Permission::RepoEdit).await?;
+    }
+    ops::repos::delete(&st.svc, &who.username, &name, q.detach).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -727,19 +748,20 @@ async fn cancel_job(
 #[derive(Deserialize, Default, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 struct UploadQuery {
-    /// The archive's file name, shown in the import job.
+    /// The file name, used to tell what the file is.
     #[serde(default)]
     name: String,
 }
 
-/// Receives a zip or tar.gz body into a temporary file for `import.archive`.
+/// Receives a file into temporary storage, for `.../register` or
+/// `import.archive`, and says what it looks like.
 #[utoipa::path(
     post, path = "/api/admin/uploads", tag = "imports",
     params(UploadQuery),
-    request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "A zip or tar.gz archive"),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The file"),
     responses(
         (status = 201, body = crate::openapi::UploadedArchive),
-        (status = 400, description = "Neither zip nor tar.gz", body = crate::openapi::ApiError),
+        (status = 400, response = crate::openapi::BadRequest),
     ),
 )]
 async fn upload(
@@ -755,22 +777,70 @@ async fn upload(
         .take(200)
         .collect();
     let body = req.into_body().into_data_stream();
-    match st.svc.uploads.receive(body, &name).await {
-        Ok((id, kind, size)) => Ok((
-            StatusCode::CREATED,
-            Json(json!({
-                "uploadId": id, "kind": kind.as_str(), "size": size,
-                "expiresIn": crate::uploads::KEEP.as_secs(),
-            })),
-        )
-            .into_response()),
-        Err(crate::uploads::UploadError::NotAnArchive) => {
-            Err(ops::bad("the body is neither a zip nor a tar.gz archive").into())
-        }
-        Err(crate::uploads::UploadError::Io(e)) => {
-            Err(ops::bad(format!("reading body: {e}")).into())
-        }
-    }
+    let (id, path, kind, size) = st
+        .svc
+        .uploads
+        .receive(body, &name)
+        .await
+        .map_err(|e| ops::bad(format!("reading body: {e}")))?;
+    let detected = tokio::task::spawn_blocking(move || crate::inspect::inspect(&path, &name, kind))
+        .await
+        .map_err(|e| ops::bad(format!("reading the upload: {e}")))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "uploadId": id, "kind": kind.map_or("file", |k| k.as_str()), "size": size,
+            "expiresIn": crate::uploads::KEEP.as_secs(), "detected": detected,
+        })),
+    )
+        .into_response())
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+struct RegisterUpload {
+    repo: String,
+    #[serde(flatten)]
+    placement: ops::imports::Placement,
+}
+
+/// Registers an uploaded file into a hosted repository.
+/// Deletes an upload that will not be used.
+#[utoipa::path(
+    delete, path = "/api/admin/uploads/{id}", tag = "imports",
+    params(("id" = String, Path, description = "Upload id")),
+    responses((status = 204, description = "Gone, also when it was already used or expired")),
+)]
+async fn discard_upload(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    authz::some_editor(&st.svc, &headers).await?;
+    drop(st.svc.uploads.take(&id));
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[utoipa::path(
+    post, path = "/api/admin/uploads/{id}/register", tag = "imports",
+    params(("id" = String, Path, description = "Upload id")),
+    request_body = RegisterUpload,
+    responses(
+        (status = 201, body = crate::openapi::MavenUploaded),
+        (status = 400, response = crate::openapi::BadRequest),
+        (status = 404, response = crate::openapi::NotFound),
+        (status = 409, description = "The rules do not allow redeploying it", body = crate::openapi::ApiError),
+    ),
+)]
+async fn register_upload(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    b: axum::body::Bytes,
+) -> ApiResult {
+    let r: RegisterUpload = body(&b)?;
+    let who = authz::content_editor(&st.svc, &headers, &r.repo).await?;
+    let paths = ops::imports::register(&st.svc, &who, &r.repo, &id, r.placement).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "paths": paths }))).into_response())
 }
 
 /// `?groupId=&artifactId=&version=[&packaging=jar][&classifier=][&generatePom=true]`

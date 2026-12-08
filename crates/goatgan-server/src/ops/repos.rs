@@ -159,11 +159,12 @@ pub async fn update(
 }
 
 /// Deletes a repository and everything stored in it. A repository that a
-/// group lists as a member cannot be deleted until it is taken out.
-pub async fn delete(svc: &Service, who: &str, name: &str) -> OpResult<()> {
+/// group lists as a member is refused unless `detach` takes it out of those
+/// groups first. A group is never left without members.
+pub async fn delete(svc: &Service, who: &str, name: &str, detach: bool) -> OpResult<()> {
     let _g = svc.admin_lock.lock().await;
     let r = get(svc, name)?;
-    let users: Vec<String> = svc
+    let groups: Vec<Arc<Repo>> = svc
         .repos()
         .iter()
         .filter(|g| {
@@ -172,12 +173,31 @@ pub async fn delete(svc: &Service, who: &str, name: &str) -> OpResult<()> {
                 .as_ref()
                 .is_some_and(|s| s.members.iter().any(|m| m == name))
         })
-        .map(|g| g.name.clone())
+        .cloned()
         .collect();
-    if !users.is_empty() {
+    let names = |groups: &[&Arc<Repo>]| {
+        let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+        names.join(", ")
+    };
+    if !detach && !groups.is_empty() {
         return Err(conflict(format!(
             "repository {name:?} is a member of {}",
-            users.join(", ")
+            names(&groups.iter().collect::<Vec<_>>())
+        )));
+    }
+    let only: Vec<&Arc<Repo>> = groups
+        .iter()
+        .filter(|g| {
+            g.settings
+                .group
+                .as_ref()
+                .is_some_and(|s| s.members.iter().all(|m| m == name))
+        })
+        .collect();
+    if !only.is_empty() {
+        return Err(conflict(format!(
+            "repository {name:?} is the only member of {}",
+            names(&only)
         )));
     }
     let granted = svc.db.users_with_grant(r.id).await?;
@@ -195,6 +215,27 @@ pub async fn delete(svc: &Service, who: &str, name: &str) -> OpResult<()> {
             r.active,
         )?);
         return Err(e.into());
+    }
+    for g in &groups {
+        let mut settings = g.settings.clone();
+        if let Some(s) = settings.group.as_mut() {
+            s.members.retain(|m| m != name);
+        }
+        let next = Repo::new(
+            g.id,
+            g.name.clone(),
+            g.kind,
+            g.storage.clone(),
+            g.format.clone(),
+            settings,
+            g.created_at,
+            g.active,
+        )?;
+        let json = serde_json::to_string(&next.settings).map_err(anyhow::Error::from)?;
+        svc.db.update_repo_config(g.id, &json).await?;
+        let next = svc.put_repo(next);
+        svc.audit(who, "repo.update", &next.name).await;
+        publish_upsert(svc, &next).await;
     }
     svc.audit(who, "repo.delete", name).await;
     svc.events
