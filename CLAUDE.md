@@ -10,17 +10,19 @@ GitHub 저장소는 `KonnaCoffe/goatgan_repo`, 제품 이름은 Goatgan Repo, �
 - `crates/goatgan-rules`: YAML 룰셋 엔진 (first-match, TTL, redeploy, merge)
 - `crates/goatgan-storage`: `BlobStore` trait + 로컬·S3 구현 (sha256 주소). 서버는 `Arc<dyn BlobStore>`만 쓰고, 스풀 파일은 `Service::spool_dir()`(`data.dir/tmp`)에 둔다.
 - `crates/goatgan-formats`: `Format` trait + maven2, npm, raw, nuget. HTTP와 DB를 모른다.
+- `crates/goatgan-settings`: 설치에서 묻는 설정의 검증, 기본 `goatgan.yaml`, 값 쓰기.
+- `crates/goatgan-setup`: Windows 설치 프로그램(egui). MSI를 담아 `msiexec /qn`으로 설치한다.
 - `crates/goatgan-server`: 설정, DB(SQLite·PostgreSQL·MySQL·MariaDB는 SQLx, SQL Server는 tiberius), 저장소 서비스, 인증, Axum, `goatgan` 바이너리
   - `src/host/`: OS 서비스 실행·등록 (systemd, Windows SCM). OS별 코드는 `#[cfg]`로 이 폴더 안에만 둔다.
   - `src/events.rs`, `src/console/`: 관리 콘솔 WebSocket (`/api/console/ws`). 프로토콜은 [docs/control-ui.md](docs/control-ui.md)
   - `src/ops/`: 콘솔 명령과 REST(`src/admin_api.rs`)가 함께 쓰는 관리 동작. 검증, 감사 기록, 이벤트를 여기서 해요.
-  - `src/jobs.rs`, `src/importer.rs`, `src/uploads.rs`: 작업 실행기, 폴더·zip·tar.gz 반입, 업로드 보관
+  - `src/jobs.rs`, `src/importer.rs`, `src/uploads.rs`, `src/inspect.rs`: 작업 실행기, 폴더·zip·tar.gz 반입, 업로드 보관과 종류 판별
   - `src/mcp.rs`: MCP 엔드포인트 `/mcp`(Bearer 토큰만). 도구는 `crate::ops`를 불러요
   - `src/update/`, `src/ops/update.rs`, `src/host/update.rs`: 서명된 업데이트 패키지 검증, 원격 업데이트, 바이너리 교체·되돌리기
   - `src/oci.rs`: Docker/OCI 레지스트리 API (`/v2/<저장소>/<이미지>/...`). 저장 경로와 매니페스트 규칙은 `goatgan-formats`의 `docker.rs`
 - `formats/*.yaml`: 내장 룰셋 (`include_str!`로 포함)
 
-의존 방향은 `server → formats → rules`, `server → storage`로만 유지한다.
+의존 방향은 `server → formats → rules`, `server → storage`, `server → settings ← setup`으로만 유지한다.
 
 ## 명령
 

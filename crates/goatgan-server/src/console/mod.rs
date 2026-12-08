@@ -406,7 +406,11 @@ mod tests {
             false
         ));
         assert!(!same_host("null", &host("localhost:8081"), false));
-        assert!(!same_host("http://localhost:8081", &HeaderMap::new(), false));
+        assert!(!same_host(
+            "http://localhost:8081",
+            &HeaderMap::new(),
+            false
+        ));
     }
 
     #[test]

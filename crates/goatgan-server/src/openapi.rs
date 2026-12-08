@@ -50,6 +50,8 @@ use crate::visibility::Visibility;
         crate::admin_api::import,
         crate::admin_api::upload_maven,
         crate::admin_api::upload,
+        crate::admin_api::register_upload,
+        crate::admin_api::discard_upload,
         crate::admin_api::list_jobs,
         crate::admin_api::get_job,
         crate::admin_api::cancel_job,
@@ -319,6 +321,8 @@ pub struct RepoView {
     pub created_at: i64,
     /// `false`: the repository is disabled and refuses every request.
     pub active: bool,
+    /// The configuration file lists it, so startup creates it again if deleted.
+    pub configured: bool,
     pub settings: RepoSettingsView,
     pub stats: RequestStats,
     pub cache: CacheStats,
@@ -466,11 +470,13 @@ pub struct Removed {
 #[serde(rename_all = "camelCase")]
 pub struct UploadedArchive {
     pub upload_id: String,
-    /// `zip` or `tar.gz`, from the first bytes of the body.
+    /// `zip`, `tar.gz` or `file`, from the first bytes of the body.
     pub kind: String,
     pub size: u64,
     /// Seconds until an unused upload is deleted.
     pub expires_in: u64,
+    /// What the file looks like.
+    pub detected: crate::inspect::Detected,
 }
 
 #[derive(Serialize, ToSchema)]

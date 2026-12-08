@@ -28,9 +28,10 @@ flate2 = "1.1.11"
 futures = "0.3.34"
 getrandom = "0.4.3"
 hex = "0.4.3"
-goatgan-formats = { version = "0.3.1", path = "../goatgan-formats" }
-goatgan-rules = { version = "0.3.1", path = "../goatgan-rules" }
-goatgan-storage = { version = "0.3.1", path = "../goatgan-storage" }
+goatgan-formats = { version = "0.4.0", path = "../goatgan-formats" }
+goatgan-rules = { version = "0.4.0", path = "../goatgan-rules" }
+goatgan-settings = { version = "0.4.0", path = "../goatgan-settings" }
+goatgan-storage = { version = "0.4.0", path = "../goatgan-storage" }
 lettre = { version = "0.11.24", default-features = false, features = ["aws-lc-rs", "builder", "hostname", "rustls-platform-verifier", "smtp-transport", "tokio1-rustls"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 rpassword = "7.5.4"
@@ -85,7 +86,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 embed-resource = "3.0.12"
 
 # Installation packages. Build commands: docs/architecture.md 8.5.
-# packaging/linux/goatgan.{service,yaml}, goatgan-update.{path,service} and wix/goatgan.yaml are checked by tests/packaging.rs.
+# packaging/linux/goatgan.{service,yaml}, goatgan-update.{path,service} are checked by tests/packaging.rs.
 
 [package.metadata.deb]
 name = "goatgan"

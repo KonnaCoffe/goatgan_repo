@@ -287,7 +287,9 @@ pub fn new_migrations(
         })
         .filter(|m| {
             let name = m.rsplit('/').next().unwrap_or(m);
-            !applied.iter().any(|a| name.starts_with(&format!("{a:04}_")))
+            !applied
+                .iter()
+                .any(|a| name.starts_with(&format!("{a:04}_")))
         })
         .cloned()
         .collect()

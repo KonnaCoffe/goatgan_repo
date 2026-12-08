@@ -324,7 +324,11 @@ async fn folder_listing_is_bounded() {
     }
     let reader = e.token("dev", &["repo:b:read"]).await;
     let out = e
-        .call(&reader, "assets.list", json!({ "repo": "b", "prefix": "many" }))
+        .call(
+            &reader,
+            "assets.list",
+            json!({ "repo": "b", "prefix": "many" }),
+        )
         .await
         .unwrap();
     let entries = out["entries"].as_array().unwrap();

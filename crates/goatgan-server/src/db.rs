@@ -11,9 +11,9 @@ mod copy;
 pub use copy::copy;
 mod lease;
 pub mod sql;
+pub use account::Profile;
 use backend::{Pool, Tx};
 use sql::{from_row, q, Dialect};
-pub use account::Profile;
 mod cargo;
 mod migrate;
 pub use cargo::CrateOwner;
@@ -54,7 +54,16 @@ pub struct RepoRow {
     pub created_at: i64,
     pub active: bool,
 }
-from_row!(RepoRow { id, name, format, kind, storage, config_json, created_at, active });
+from_row!(RepoRow {
+    id,
+    name,
+    format,
+    kind,
+    storage,
+    config_json,
+    created_at,
+    active
+});
 
 #[derive(Debug, Clone)]
 pub struct Asset {
@@ -71,7 +80,20 @@ pub struct Asset {
     pub upstream_etag: String,
     pub upstream_last_modified: String,
 }
-from_row!(Asset { id, repo_id, path, blob_sha256, kind, content_type, size, origin, cached_at, expires_at, upstream_etag, upstream_last_modified });
+from_row!(Asset {
+    id,
+    repo_id,
+    path,
+    blob_sha256,
+    kind,
+    content_type,
+    size,
+    origin,
+    cached_at,
+    expires_at,
+    upstream_etag,
+    upstream_last_modified
+});
 
 impl Asset {
     pub fn expired(&self, now: i64) -> bool {
@@ -100,7 +122,12 @@ pub struct User {
     pub password_hash: String,
     pub role: String,
 }
-from_row!(User { id, username, password_hash, role });
+from_row!(User {
+    id,
+    username,
+    password_hash,
+    role
+});
 
 #[derive(Debug, Clone)]
 pub struct TokenOwner {
@@ -112,7 +139,15 @@ pub struct TokenOwner {
     pub expires_at: Option<i64>,
     pub last_used_at: Option<i64>,
 }
-from_row!(TokenOwner { id, token_id, username, role, scopes, expires_at, last_used_at });
+from_row!(TokenOwner {
+    id,
+    token_id,
+    username,
+    role,
+    scopes,
+    expires_at,
+    last_used_at
+});
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AuditEntry {
@@ -122,7 +157,13 @@ pub struct AuditEntry {
     pub action: String,
     pub target: String,
 }
-from_row!(AuditEntry { id, at, username, action, target });
+from_row!(AuditEntry {
+    id,
+    at,
+    username,
+    action,
+    target
+});
 
 /// Which audit entries to list. Every part left empty matches everything.
 #[derive(Debug, Clone, Default)]
@@ -148,7 +189,14 @@ pub struct UserRow {
     pub display_name: String,
     pub email: String,
 }
-from_row!(UserRow { id, username, role, created_at, display_name, email });
+from_row!(UserRow {
+    id,
+    username,
+    role,
+    created_at,
+    display_name,
+    email
+});
 
 #[derive(Debug, Clone)]
 pub struct PermRow {
@@ -156,7 +204,11 @@ pub struct PermRow {
     pub repo: String,
     pub perm: String,
 }
-from_row!(PermRow { user_id, repo, perm });
+from_row!(PermRow {
+    user_id,
+    repo,
+    perm
+});
 
 #[derive(Debug, Clone)]
 pub struct TokenRow {
@@ -171,7 +223,17 @@ pub struct TokenRow {
     /// The value is kept sealed and can be read again (`tokens.reveal`).
     pub kept: bool,
 }
-from_row!(TokenRow { id, user_id, username, name, scopes, created_at, expires_at, last_used_at, kept });
+from_row!(TokenRow {
+    id,
+    user_id,
+    username,
+    name,
+    scopes,
+    created_at,
+    expires_at,
+    last_used_at,
+    kept
+});
 
 macro_rules! token_row {
     () => {
@@ -286,12 +348,11 @@ impl Db {
             .bind(id)
             .fetch_one(&mut tx)
             .await?;
-        let refs: Vec<(String, i64)> = q(
-            "SELECT blob_sha256, COUNT(*) FROM assets WHERE repo_id=? GROUP BY blob_sha256",
-        )
-        .bind(id)
-        .fetch_all(&mut tx)
-        .await?;
+        let refs: Vec<(String, i64)> =
+            q("SELECT blob_sha256, COUNT(*) FROM assets WHERE repo_id=? GROUP BY blob_sha256")
+                .bind(id)
+                .fetch_all(&mut tx)
+                .await?;
         // Not left to the cascades: SQL Server takes project_assets along one
         // path only (from assets).
         q("DELETE FROM project_assets WHERE project_id IN (SELECT id FROM projects WHERE repo_id=?)")
@@ -793,8 +854,10 @@ impl Db {
     }
 
     pub async fn list_permissions(&self) -> anyhow::Result<Vec<PermRow>> {
-        q("SELECT p.user_id, r.name AS repo, p.perm FROM repo_permissions p
-           JOIN repositories r ON r.id = p.repo_id ORDER BY r.name")
+        q(
+            "SELECT p.user_id, r.name AS repo, p.perm FROM repo_permissions p
+           JOIN repositories r ON r.id = p.repo_id ORDER BY r.name",
+        )
         .fetch_all(&self.pool)
         .await
     }
@@ -837,7 +900,8 @@ impl Db {
         filter: &AuditFilter,
     ) -> anyhow::Result<Vec<AuditEntry>> {
         let d = self.dialect();
-        let mut sql = String::from("SELECT id, at, username, action, target FROM audit_log WHERE id < ?");
+        let mut sql =
+            String::from("SELECT id, at, username, action, target FROM audit_log WHERE id < ?");
         let mut args = vec![sql::Arg::I64(before.unwrap_or(i64::MAX))];
         if let Some(user) = &filter.user {
             sql.push_str(" AND username = ?");
@@ -927,7 +991,12 @@ pub struct SessionUser {
     pub username: String,
     pub role: String,
 }
-from_row!(SessionUser { session_id, user_id, username, role });
+from_row!(SessionUser {
+    session_id,
+    user_id,
+    username,
+    role
+});
 
 // ---- console sessions ----
 impl Db {
@@ -992,7 +1061,13 @@ pub struct CleanupRow {
     pub size: i64,
     pub last_accessed_at: i64,
 }
-from_row!(CleanupRow { id, path, blob_sha256, size, last_accessed_at });
+from_row!(CleanupRow {
+    id,
+    path,
+    blob_sha256,
+    size,
+    last_accessed_at
+});
 
 macro_rules! cleanup_cols {
     () => {
@@ -1008,7 +1083,12 @@ pub struct RefMismatch {
     pub ref_count: i64,
     pub actual: i64,
 }
-from_row!(RefMismatch { sha256, size, ref_count, actual });
+from_row!(RefMismatch {
+    sha256,
+    size,
+    ref_count,
+    actual
+});
 
 /// Files and bytes per repository (`assets`), for metrics.
 #[derive(Debug, Clone)]
@@ -1017,7 +1097,11 @@ pub struct RepoUsage {
     pub assets: i64,
     pub bytes: i64,
 }
-from_row!(RepoUsage { repo_id, assets, bytes });
+from_row!(RepoUsage {
+    repo_id,
+    assets,
+    bytes
+});
 
 // ---- cleanup, GC and metrics ----
 impl Db {
@@ -1132,13 +1216,12 @@ impl Db {
         used_before: Option<i64>,
     ) -> anyhow::Result<Option<Option<String>>> {
         let mut tx = self.write_tx().await?;
-        let row: Option<(String, i64)> = q(
-            "SELECT blob_sha256, last_accessed_at FROM assets WHERE repo_id=? AND path=?",
-        )
-        .bind(repo_id)
-        .bind(path)
-        .fetch_optional(&mut tx)
-        .await?;
+        let row: Option<(String, i64)> =
+            q("SELECT blob_sha256, last_accessed_at FROM assets WHERE repo_id=? AND path=?")
+                .bind(repo_id)
+                .bind(path)
+                .fetch_optional(&mut tx)
+                .await?;
         let Some((sha, used)) = row else {
             return Ok(None);
         };
@@ -1182,12 +1265,11 @@ impl Db {
     }
 
     pub async fn blob_known(&self, storage: &str, sha256: &str) -> anyhow::Result<bool> {
-        let row: Option<(i64,)> =
-            q("SELECT 1 FROM blobs WHERE storage=? AND sha256=?")
-                .bind(storage)
-                .bind(sha256)
-                .fetch_optional(&self.pool)
-                .await?;
+        let row: Option<(i64,)> = q("SELECT 1 FROM blobs WHERE storage=? AND sha256=?")
+            .bind(storage)
+            .bind(sha256)
+            .fetch_optional(&self.pool)
+            .await?;
         Ok(row.is_some())
     }
 
@@ -1218,12 +1300,11 @@ impl Db {
         .bind(storage)
         .fetch_one(&mut tx)
         .await?;
-        let size: Option<(i64,)> =
-            q("SELECT size FROM blobs WHERE storage=? AND sha256=?")
-                .bind(storage)
-                .bind(sha256)
-                .fetch_optional(&mut tx)
-                .await?;
+        let size: Option<(i64,)> = q("SELECT size FROM blobs WHERE storage=? AND sha256=?")
+            .bind(storage)
+            .bind(sha256)
+            .fetch_optional(&mut tx)
+            .await?;
         let gone = if n == 0 {
             q("DELETE FROM blobs WHERE storage=? AND sha256=?")
                 .bind(storage)

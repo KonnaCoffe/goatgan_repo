@@ -732,7 +732,9 @@ async fn failed_publish_leaves_nothing_behind() {
     let mut huge: Value =
         serde_json::from_str(&publish_doc("huge", "1.0.0", b"t", latest("1.0.0"))).unwrap();
     huge["readme"] = "x".repeat(16 << 20).into();
-    let got = e.want("PUT", &h("huge"), e.admin(), &huge.to_string(), 413).await;
+    let got = e
+        .want("PUT", &h("huge"), e.admin(), &huge.to_string(), 413)
+        .await;
     assert!(String::from_utf8_lossy(&got).contains("larger than"));
     e.want("GET", &h("huge"), e.admin(), "", 404).await;
     e.want("GET", &h("huge/-/huge-1.0.0.tgz"), e.admin(), "", 404)
@@ -767,10 +769,22 @@ async fn publish_follows_the_tarball_rule() {
         .await;
     e.want("GET", "/repository/npm-token/ruled", e.admin(), "", 404)
         .await;
-    e.want("PUT", "/repository/npm-token/ruled", Some(&token), &doc, 201)
-        .await;
-    e.want("PUT", "/repository/npm-closed/ruled", Some(&token), &doc, 400)
-        .await;
+    e.want(
+        "PUT",
+        "/repository/npm-token/ruled",
+        Some(&token),
+        &doc,
+        201,
+    )
+    .await;
+    e.want(
+        "PUT",
+        "/repository/npm-closed/ruled",
+        Some(&token),
+        &doc,
+        400,
+    )
+    .await;
     let tgz = "/repository/npm-closed/ruled/-/ruled-1.0.0.tgz";
     e.want("GET", tgz, e.admin(), "", 404).await;
 }
@@ -892,10 +906,7 @@ async fn rewritten_urls_follow_the_request_address() {
         );
     }
     // Anyone else's forwarded address is not believed.
-    assert_eq!(
-        tarball_for("192.0.2.9", Some("evil.example")).await,
-        direct
-    );
+    assert_eq!(tarball_for("192.0.2.9", Some("evil.example")).await, direct);
 }
 
 /// What the console was told about each request so far: (repo, via, outcome).
@@ -1350,7 +1361,10 @@ async fn search_hosted_proxy_and_group() {
     }
     let admin = e.admin();
 
-    let long = format!("/repository/npm-hosted/-/v1/search?text={}", "a+".repeat(513));
+    let long = format!(
+        "/repository/npm-hosted/-/v1/search?text={}",
+        "a+".repeat(513)
+    );
     let got = e.want("GET", &long, admin, "", 400).await;
     assert!(String::from_utf8_lossy(&got).contains("longer than"));
 

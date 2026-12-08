@@ -1053,7 +1053,9 @@ async fn proxy_and_group() {
         local
     );
     assert_eq!(
-        anon("/v2/docker/team/app/manifests/1.0".into()).await.status,
+        anon("/v2/docker/team/app/manifests/1.0".into())
+            .await
+            .status,
         404
     );
 

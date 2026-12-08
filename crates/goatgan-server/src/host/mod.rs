@@ -76,38 +76,8 @@ pub fn resolve_config(cli: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 /// The configuration `goatgan service install` writes when none exists.
-/// Paths are single-quoted YAML so Windows backslashes stay literal.
 pub fn default_config_yaml(data_dir: &Path, listen: &str) -> String {
-    let data = data_dir.display().to_string().replace('\'', "''");
-    format!(
-        r#"# Goatgan Repo configuration. Relative paths are relative to this file.
-server:
-  listen: "{listen}"
-  # baseUrl: "https://repo.example.com"   # external URL when behind a reverse proxy
-  # trustedProxies: ["10.0.0.5"]          # proxies whose X-Forwarded-For names the client
-  shutdownTimeout: 30s
-data:
-  dir: '{data}'
-# database:             # SQLite in data.dir when not set
-#   url: "postgres://goatgan@db.example.com/goatgan"   # or mysql://, mariadb://, sqlserver://
-#   password: {{ env: GOATGAN_DB_PASSWORD }}
-storages:
-  default:
-    fsync: batch        # batch | always | never
-network:
-  mode: auto            # online | offline | auto
-  probeUrl: "https://repo1.maven.org/maven2/"
-  probeInterval: 60s
-repositories:           # created on first start only if absent
-  - {{ name: maven-central,  format: maven2, kind: proxy, proxy: {{ url: "https://repo1.maven.org/maven2/" }} }}
-  - {{ name: maven-releases, format: maven2, kind: hosted }}
-  - {{ name: maven-snapshots, format: maven2, kind: hosted }}
-  - name: maven-public
-    format: maven2
-    kind: group
-    group: {{ members: [maven-releases, maven-snapshots, maven-central] }}
-"#
-    )
+    goatgan_settings::default_yaml(&data_dir.display().to_string(), listen)
 }
 
 /// Port of a listen address such as `:8081`, `0.0.0.0:80` or `[::]:443`.
@@ -165,7 +135,12 @@ pub fn open_with_real_path(path: &Path) -> std::io::Result<(std::fs::File, PathB
         let mut buf = vec![0u16; 512];
         loop {
             let n = unsafe {
-                GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, 0)
+                GetFinalPathNameByHandleW(
+                    file.as_raw_handle(),
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                    0,
+                )
             } as usize;
             if n == 0 {
                 return Err(std::io::Error::last_os_error());

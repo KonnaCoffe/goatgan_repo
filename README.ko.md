@@ -85,7 +85,8 @@ cargo run --release -p goatgan-server -- --config configs/goatgan.example.yaml
 | 파일 | 대상 |
 |---|---|
 | `goatgan_<버전>-1_amd64.deb`, `goatgan-<버전>-1.x86_64.rpm` | glibc 2.28 이상인 Linux x86_64(Debian 10, Ubuntu 20.04, RHEL/Rocky 8 이후). systemd 서비스로 설치해요 |
-| `goatgan-<버전>-windows-x86_64.msi` | Windows x64. Windows 서비스로 설치해요 |
+| `goatgan-<버전>-windows-x86_64-setup.exe` | Windows x64 설치 프로그램(한국어, 영어). 설정을 묻고 Windows 서비스로 설치해요 |
+| `goatgan-<버전>-windows-x86_64.msi` | 화면 없이 같은 설치를 해요. 무인 설치용이에요 |
 | `goatgan-<버전>-linux-x86_64.tar.gz`, `goatgan-<버전>-windows-x86_64.zip` | 설치 프로그램 없이 같은 바이너리만 |
 | `goatgan-<버전>-macos-universal.tar.gz` | Apple silicon과 Intel macOS |
 | `goatgan-<버전>-linux-x86_64-image.tar.gz` | 레지스트리가 없는 망에서 `docker load`로 넣는 컨테이너 이미지 |
@@ -117,7 +118,20 @@ sudo goatgan service uninstall         # 설정과 데이터는 남겨요 (--pur
 ```
 
 패키지로 설치하면 위 과정을 패키지가 대신해요: `sudo apt install ./goatgan_*.deb`, `sudo dnf install ./goatgan-*.rpm`.
-Windows에서는 MSI로 설치하거나 관리자 터미널에서 `goatgan.exe service install --start --open-firewall`을 실행해요.
+Windows의 `setup.exe`는 포트, 외부 URL, 네트워크 모드, 데이터 폴더, 방화벽 규칙, 업데이트 옵션을 묻고 `goatgan.yaml`에 써요.
+이미 있는 `goatgan.yaml`은 그대로 둬요. **설정을 다시 하고 설치**를 고를 때만 고치고, 이전 파일은 `goatgan.yaml.bak`으로 남겨요.
+서버가 모르는 키가 있으면 설치할 때 빼고, 원본은 `goatgan.yaml.old`로 남겨요.
+`setup.exe`를 다시 실행하면 클린 설치(설정과 데이터를 지우고 설치)와 제거(설정과 데이터 삭제 선택)도 할 수 있어요.
+MSI에는 같은 값을 속성으로 줘요.
+
+```powershell
+msiexec /i goatgan-<버전>-windows-x86_64.msi /qn GOATGAN_LISTEN=9090 GOATGAN_MODE=offline
+```
+
+속성은 `GOATGAN_LISTEN`, `GOATGAN_URL`, `GOATGAN_DATA`, `GOATGAN_MODE`, `GOATGAN_CHECK`, `GOATGAN_REMOTE`,
+`GOATGAN_FIREWALL`(`1` 또는 `0`)이고, 이미 있는 파일을 바꾸려면 `GOATGAN_REPLACE=1`을 더해요.
+
+Windows에서는 관리자 터미널에서 `goatgan.exe service install --start --open-firewall`을 실행해요.
 서비스가 LocalSystem으로 돌기 때문에 `goatgan.exe`는 `C:\Program Files\goatgan`처럼 관리자만 바꿀 수 있는 폴더에 둬요.
 다른 사용자가 바꿀 수 있는 바이너리는 `service install`이 거절해요.
 기본 설정은 `/etc/goatgan/goatgan.yaml`(Linux) 또는 `%ProgramData%\Goatgan Repo\goatgan.yaml`(Windows)에 있어요.
@@ -172,6 +186,7 @@ cargo build --release -p goatgan-server --bin goatgan
 cargo deb -p goatgan-server --no-build          # .deb  (cargo install cargo-deb)
 cargo generate-rpm -p crates/goatgan-server     # .rpm  (cargo install cargo-generate-rpm)
 cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo install cargo-wix)
+$env:GOATGAN_MSI="<.msi>"; cargo build --release -p goatgan-setup   # setup.exe (PowerShell)
 ```
 
 패키지가 하는 일과 주의할 점(glibc 버전 등)은 [docs/architecture.md](docs/architecture.md) 8.5절에 있어요.
@@ -185,7 +200,7 @@ cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo
 | [`crates/goatgan-formats`](crates/goatgan-formats) | 포맷 구현. HTTP와 DB를 몰라요 |
 | [`crates/goatgan-server`](crates/goatgan-server) | 설정, DB, 인증, HTTP API, 콘솔, `goatgan` 바이너리 |
 | [`formats/`](formats) | 내장 룰셋 |
-| [`docs/`](docs) | [설계와 계획](docs/architecture.md), [콘솔 프로토콜](docs/control-ui.md) |
+| [`docs/`](docs) | [설계와 계획](docs/architecture.md), [콘솔 프로토콜](docs/control-ui.md), [의존성을 모아 망분리 환경으로 옮기기](docs/offline-dependencies.md) |
 
 ## 로드맵
 

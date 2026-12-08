@@ -1,5 +1,7 @@
 """Cut the brand assets out of the approved sheets: source.webp (logos and
-marks) and illustrations-source.webp (spot illustrations).
+marks), illustrations-source.webp (spot illustrations) and face-source.webp
+(the head used by the Windows setup program
+and the console).
 
 Usage: python docs/brand/make_assets.py   (needs Pillow and NumPy)
 Writes the README logos and banner next to this file and the console icons and
@@ -24,7 +26,6 @@ LOGO_LIGHT = (60, 40, 960, 340)
 LOGO_DARK = (60, 420, 960, 730)
 MASCOT_DARK = (80, 430, 310, 712)
 MARK_GOAT = (1010, 60, 1360, 330)
-MARK_G = (1010, 450, 1360, 700)
 SPOTS = {
     "docs": (40, 100, 446, 585),
     "not-found": (470, 100, 918, 585),
@@ -67,6 +68,23 @@ def unmatte(im: Image.Image, bg) -> Image.Image:
     out = np.dstack([rgb, alpha * 255]).astype(np.uint8)
     art = Image.fromarray(out)
     return art.crop(art.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox())
+
+
+def face(sheet: Image.Image, size: int) -> Image.Image:
+    """The head sticker lifted off its flat ground, centred on a square."""
+    flat = sheet.convert("RGB")
+    ImageDraw.floodfill(flat, (0, 0), (255, 0, 255), thresh=40)
+    ground = ImageChops.difference(flat, Image.new("RGB", flat.size, (255, 0, 255)))
+    solid = ground.convert("L").point(lambda v: 255 if v else 0)
+    # Keep the piece in the middle; anything else on the sheet is left out.
+    ImageDraw.floodfill(solid, (solid.width // 2, solid.height // 2), 128)
+    head = sheet.convert("RGBA")
+    head.putalpha(solid.point(lambda v: 255 if v == 128 else 0))
+    head = head.crop(head.getbbox())
+    side = max(head.size)
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.paste(head, ((side - head.width) // 2, (side - head.height) // 2))
+    return square.resize((size, size), Image.LANCZOS)
 
 
 def font(size: int, weight: int) -> ImageFont.FreeTypeFont:
@@ -129,9 +147,11 @@ def main() -> None:
 
     hero = unmatte(sheet.crop(MASCOT_DARK), SHEET_NAVY)
     hero.save(CONSOLE / "login-hero.webp", lossless=True, method=6)
+    head = face(Image.open(HERE / "face-source.webp"), 256)
+    head.save(HERE / "face.png", optimize=True)
+    head.save(HERE / "face.ico", sizes=[(n, n) for n in (16, 24, 32, 48, 64, 256)])
 
-    mark(sheet, MARK_GOAT, WHITE, 64).save(CONSOLE / "mark-white.png", optimize=True)
-    mark(sheet, MARK_G, NAVY, 64).save(CONSOLE / "favicon.png", optimize=True)
+    face(Image.open(HERE / "face-source.webp"), 64).save(CONSOLE / "favicon.png", optimize=True)
 
     spots = Image.open(HERE / "illustrations-source.webp").convert("RGB")
     for name, region in SPOTS.items():

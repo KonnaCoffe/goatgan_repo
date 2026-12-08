@@ -733,9 +733,51 @@ fn clean_join(base: &Path, rel: &Path) -> PathBuf {
     out
 }
 
+/// `yaml` without the keys the server does not know, and their names. `None`
+/// when there is none, or when something else is wrong with the file.
+pub fn without_unknown_keys(yaml: &str) -> Option<(String, Vec<String>)> {
+    let mut doc: serde_yaml::Value = serde_yaml::from_str(yaml).ok()?;
+    let mut text = yaml.to_string();
+    let mut dropped = Vec::new();
+    while let Err(e) = serde_yaml::from_str::<Config>(&text) {
+        let message = e.to_string();
+        let (at, rest) = message.split_once("unknown field `")?;
+        let (key, _) = rest.split_once('`')?;
+        let at = at.trim_end_matches([':', ' ']);
+        let mut node = &mut doc;
+        for part in at.split(['.', '[', ']']).filter(|p| !p.is_empty()) {
+            node = match part.parse::<usize>() {
+                Ok(i) => node.get_mut(i)?,
+                Err(_) => node.get_mut(part)?,
+            };
+        }
+        node.as_mapping_mut()?.remove(key)?;
+        dropped.push(if at.is_empty() {
+            key.to_string()
+        } else {
+            format!("{at}.{key}")
+        });
+        text = serde_yaml::to_string(&doc).ok()?;
+    }
+    (!dropped.is_empty()).then_some((text, dropped))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_keys_are_dropped_and_the_rest_stays() {
+        let old = "server:\n  listen: ':9000'\n  odd: 1\nstorage:\n  type: local\n\
+                   repositories:\n  - { name: a, format: raw, kind: hosted }\n";
+        let (new, dropped) = without_unknown_keys(old).unwrap();
+        assert_eq!(dropped.len(), 2, "{dropped:?}");
+        let cfg: Config = serde_yaml::from_str(&new).unwrap();
+        assert_eq!(cfg.server.listen, ":9000");
+        assert_eq!(cfg.repositories[0].name, "a");
+        assert!(without_unknown_keys("server:\n  listen: ':1'\n").is_none());
+        assert!(without_unknown_keys("network:\n  mode: nope\n").is_none());
+    }
 
     #[test]
     fn parses_the_example_config() {
@@ -765,7 +807,9 @@ mod tests {
             "server:\n  listn: \":8081\"\n",
             "storages:\n  default:\n    s3:\n      bukket: x\n",
         ] {
-            let err = serde_yaml::from_str::<Config>(yaml).unwrap_err().to_string();
+            let err = serde_yaml::from_str::<Config>(yaml)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("unknown field"), "{yaml}: {err}");
         }
     }

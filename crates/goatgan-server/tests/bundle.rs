@@ -403,17 +403,36 @@ async fn rest_round_trip_with_parts_proxy_cache_and_increments() {
         .await;
     assert_eq!((st, tgz), (StatusCode::OK, blob("left-pad.tgz", 2500)));
 
-    // Importing again changes nothing.
+    // The uploaded parts are gone once used; the history stays.
+    assert_eq!(
+        job["result"]["removed"].as_array().unwrap().len(),
+        parts.len(),
+        "{job}"
+    );
+    let (_, left) = inside
+        .json(Method::GET, "/api/admin/bundles", Value::Null)
+        .await;
+    assert_eq!(left, json!([]));
+    assert_eq!(
+        std::fs::read_dir(inside_dir.path().join("data/bundles"))
+            .unwrap()
+            .count(),
+        0
+    );
+
+    // Importing again changes nothing. A file named by its own path stays.
+    let first = usb.path().join("weekly.part001.tar");
     let (_, started) = inside
         .json(
             Method::POST,
             "/api/admin/bundles/import",
-            json!({ "file": "weekly.part001.tar", "map": { "npmjs": "npm-local" } }),
+            json!({ "path": first, "map": { "npmjs": "npm-local" } }),
         )
         .await;
     let sum = wait_job(&inside, &started).await["result"].clone();
     assert_eq!(sum["imported"], 0, "{sum}");
     assert_eq!(sum["denied"], 1, "{sum}");
+    assert!(sum.get("removed").is_none() && first.is_file(), "{sum}");
     assert!(
         sum["regenerated"].as_u64().unwrap() >= 1,
         "releases' maven-metadata.xml: {sum}"

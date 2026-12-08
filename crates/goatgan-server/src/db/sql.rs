@@ -121,7 +121,10 @@ impl Dialect {
                         Some(e) => format!("{c}={}", e.replace("{old}", &format!("{table}."))),
                     })
                     .collect();
-                format!("{insert} AS new ON DUPLICATE KEY UPDATE {}", sets.join(", "))
+                format!(
+                    "{insert} AS new ON DUPLICATE KEY UPDATE {}",
+                    sets.join(", ")
+                )
             }
             Dialect::MariaDb => {
                 let sets: Vec<String> = set

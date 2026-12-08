@@ -338,20 +338,7 @@ pub fn install(opts: InstallOptions) -> anyhow::Result<()> {
     // icacls would also give each file a protected DACL without the (OI)(CI)
     // entries, which is an empty DACL that even the service cannot read.
     for dir in created {
-        let d = dir.display().to_string();
-        let status = Command::new("icacls")
-            .args([
-                &d,
-                "/inheritance:r",
-                "/grant:r",
-                "*S-1-5-18:(OI)(CI)F",
-                "*S-1-5-32-544:(OI)(CI)F",
-                "/Q",
-            ])
-            .status()?;
-        if !status.success() {
-            bail!("icacls failed on {d}; the service was installed but its folder permissions were not restricted");
-        }
+        restrict(&dir).context("the service was installed but its folder permissions were not restricted")?;
     }
 
     super::firewall_on_install(&cfg, opts.open_firewall);
@@ -362,6 +349,114 @@ pub fn install(opts: InstallOptions) -> anyhow::Result<()> {
         println!("start it with: goatgan service start   (or: sc start {WINDOWS_SERVICE_NAME})");
     }
     println!("{}", crate::account::setup::first_admin_hint(&cfg));
+    Ok(())
+}
+
+/// `goatgan write-config`, the MSI's step between copying files and starting
+/// the service. Writes `config` when it is missing, and changes an existing one
+/// only with `replace`.
+pub fn write_config(
+    config: &Path,
+    settings: &goatgan_settings::Settings,
+    replace: bool,
+    open_firewall: bool,
+) -> anyhow::Result<()> {
+    if config.exists() {
+        drop_unknown_keys(config)?;
+    }
+    if config.exists() && !replace {
+        println!("kept {}", config.display());
+        return Ok(());
+    }
+    settings.check().map_err(anyhow::Error::msg)?;
+    if let Some(dir) = &settings.data_dir {
+        let old = std::fs::read_to_string(config)
+            .ok()
+            .and_then(|t| goatgan_settings::Settings::read(&t).ok())
+            .and_then(|s| s.data_dir);
+        if old.as_ref() != Some(dir) {
+            private_dir(Path::new(dir))?;
+        }
+    }
+    let outcome = settings.apply(config, replace)?;
+    let cfg = Config::load(Some(config)).or_else(|e| {
+        match outcome {
+            goatgan_settings::Outcome::Changed => {
+                let mut backup = config.as_os_str().to_owned();
+                backup.push(".bak");
+                std::fs::copy(backup, config)?;
+            }
+            _ => std::fs::remove_file(config)?,
+        }
+        Err(e.context(format!("check {}", config.display())))
+    })?;
+    println!("wrote {}", config.display());
+    super::firewall_on_install(&cfg, open_firewall);
+    Ok(())
+}
+
+/// A file the server would refuse for keys it does not know is rewritten
+/// without them, so the service can start; the file as it was stays beside it.
+fn drop_unknown_keys(config: &Path) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(config)?;
+    let Some((new, dropped)) = crate::config::without_unknown_keys(&text) else {
+        return Ok(());
+    };
+    let mut old = config.as_os_str().to_owned();
+    old.push(".old");
+    std::fs::copy(config, old)?;
+    std::fs::write(config, new)?;
+    println!("removed unknown keys: {}", dropped.join(", "));
+    Ok(())
+}
+
+/// A data folder the operator chose: `setup.code` and `session.key` go there.
+/// A new or empty folder is set to SYSTEM and Administrators; one with files
+/// must be Goatgan Repo data that others cannot change.
+fn private_dir(dir: &Path) -> anyhow::Result<()> {
+    let mut parts = dir.components();
+    let on_drive = matches!(
+        parts.next(),
+        Some(std::path::Component::Prefix(p))
+            if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
+    );
+    if !on_drive || !dir.is_absolute() {
+        bail!(
+            "{} is not a full path on a local drive, such as D:\\goatgan",
+            dir.display()
+        );
+    }
+    std::fs::create_dir_all(dir)?;
+    let empty = std::fs::read_dir(dir)?.next().is_none();
+    if !empty && !dir.join("goatgan.db").is_file() {
+        bail!(
+            "{} holds other files; choose an empty or a new folder",
+            dir.display()
+        );
+    }
+    // Restrict first: a folder just made still has what its parent hands down,
+    // which at a drive root lets every user write.
+    if empty {
+        restrict(dir)?;
+    }
+    trusted_default(dir)
+}
+
+/// SYSTEM and Administrators only, inherited by what is inside.
+fn restrict(dir: &Path) -> anyhow::Result<()> {
+    let status = Command::new("icacls")
+        .arg(dir)
+        .args([
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "*S-1-5-32-544:(OI)(CI)F",
+            "/Q",
+        ])
+        .status()?;
+    if !status.success() {
+        bail!("icacls failed on {}", dir.display());
+    }
     Ok(())
 }
 
@@ -616,6 +711,9 @@ mod tests {
         assert!(granted.success());
         assert!(changeable_by_others(open.path()).unwrap().is_some());
         let windir = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
-        assert_eq!(changeable_by_others(&windir.join("System32")).unwrap(), None);
+        assert_eq!(
+            changeable_by_others(&windir.join("System32")).unwrap(),
+            None
+        );
     }
 }

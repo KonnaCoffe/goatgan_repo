@@ -90,7 +90,8 @@ Each [release](https://github.com/KonnaCoffe/goatgan_repo/releases) has these fi
 | File | For |
 |---|---|
 | `goatgan_<version>-1_amd64.deb`, `goatgan-<version>-1.x86_64.rpm` | Linux x86_64 with glibc 2.28 or later (Debian 10, Ubuntu 20.04, RHEL/Rocky 8 and newer), installed as a systemd service |
-| `goatgan-<version>-windows-x86_64.msi` | Windows x64, installed as a Windows service |
+| `goatgan-<version>-windows-x86_64-setup.exe` | Windows x64 setup program (Korean, English). It asks for the settings and installs the service |
+| `goatgan-<version>-windows-x86_64.msi` | The same installation without screens, for unattended installs |
 | `goatgan-<version>-linux-x86_64.tar.gz`, `goatgan-<version>-windows-x86_64.zip` | The same binaries without an installer |
 | `goatgan-<version>-macos-universal.tar.gz` | macOS on Apple silicon and Intel |
 | `goatgan-<version>-linux-x86_64-image.tar.gz` | The container image for `docker load` on networks without a registry |
@@ -123,7 +124,21 @@ sudo goatgan service uninstall         # keeps config and data (--purge removes 
 ```
 
 Packages do the same for you: `sudo apt install ./goatgan_*.deb` or `sudo dnf install ./goatgan-*.rpm`.
-On Windows, use the MSI or run `goatgan.exe service install --start --open-firewall` from an elevated terminal.
+On Windows, `setup.exe` asks for the port, external URL, network mode, data folder, firewall rule and update
+options, and writes them to `goatgan.yaml`. An existing `goatgan.yaml` is kept; only **Change settings and reinstall**
+edits it, leaving the old file as `goatgan.yaml.bak`.
+Keys the server does not know are removed on installation, with the original kept as `goatgan.yaml.old`. The MSI takes the same answers as properties:
+Running `setup.exe` again also offers a clean installation, which deletes settings and data first, and removal,
+which can delete them too.
+
+```powershell
+msiexec /i goatgan-<version>-windows-x86_64.msi /qn GOATGAN_LISTEN=9090 GOATGAN_MODE=offline
+```
+
+The properties are `GOATGAN_LISTEN`, `GOATGAN_URL`, `GOATGAN_DATA`, `GOATGAN_MODE`, `GOATGAN_CHECK`, `GOATGAN_REMOTE`,
+`GOATGAN_FIREWALL` (`1` or `0`) and `GOATGAN_REPLACE=1` to change an existing file.
+
+On Windows you can also run `goatgan.exe service install --start --open-firewall` from an elevated terminal.
 The service runs as LocalSystem, so put `goatgan.exe` in a folder only administrators can change, such as
 `C:\Program Files\goatgan`; `service install` refuses a binary that other users could replace.
 The default config lives in `/etc/goatgan/goatgan.yaml` (Linux) or `%ProgramData%\Goatgan Repo\goatgan.yaml` (Windows).
@@ -178,6 +193,7 @@ cargo build --release -p goatgan-server --bin goatgan
 cargo deb -p goatgan-server --no-build          # .deb  (cargo install cargo-deb)
 cargo generate-rpm -p crates/goatgan-server     # .rpm  (cargo install cargo-generate-rpm)
 cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo install cargo-wix)
+$env:GOATGAN_MSI="<.msi>"; cargo build --release -p goatgan-setup   # setup.exe (PowerShell)
 ```
 
 ## Project layout
@@ -189,7 +205,7 @@ cargo wix -p goatgan-server                     # .msi  (Windows + WiX v3, cargo
 | [`crates/goatgan-formats`](crates/goatgan-formats) | Format implementations; no HTTP, no database |
 | [`crates/goatgan-server`](crates/goatgan-server) | Config, database, auth, HTTP API, console and the `goatgan` binary |
 | [`formats/`](formats) | Built-in rulesets |
-| [`docs/`](docs) | [Architecture](docs/architecture.md) (Korean), [console protocol](docs/control-ui.md) |
+| [`docs/`](docs) | [Architecture](docs/architecture.md) (Korean), [console protocol](docs/control-ui.md), [collecting dependencies for air-gapped sites](docs/offline-dependencies.md) (Korean) |
 
 ## Roadmap
 

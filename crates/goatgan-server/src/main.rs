@@ -21,6 +21,12 @@ struct Cli {
 enum Command {
     /// Run in the foreground (the default).
     Run,
+    /// The Windows installer's step: write the configuration from NAME=VALUE pairs.
+    #[command(hide = true)]
+    WriteConfig {
+        path: PathBuf,
+        values: Vec<String>,
+    },
     /// Install and control Goatgan Repo as a system service (systemd or Windows service).
     #[command(subcommand)]
     Service(ServiceCommand),
@@ -244,6 +250,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             anyhow::bail!("a container runs goatgan itself; there is no OS service to install")
         }
         Command::Service(cmd) => service(cmd, cli.config),
+        Command::WriteConfig { path, values } => write_config(path, values),
         Command::Bundle(cmd) => {
             let _log = host::init_logging(None, None)?;
             let cfg = load(cli.config)?;
@@ -287,6 +294,49 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             let cfg = load(cli.config)?;
             runtime()?.block_on(host::healthcheck(&cfg, url))
         }
+    }
+}
+
+/// `listen`, `url` (`-` removes it), `data`, `mode`, `check`, `remote`,
+/// `firewall` and `replace`. An empty value is not asked. A trailing `|` ends
+/// values that may end with a backslash, which would otherwise escape the
+/// closing quote of the MSI's command line.
+fn write_config(path: PathBuf, values: Vec<String>) -> anyhow::Result<()> {
+    let mut s = goatgan_settings::Settings::default();
+    let (mut firewall, mut replace) = (false, false);
+    for pair in values {
+        let (name, value) = pair
+            .split_once('=')
+            .with_context(|| format!("{pair:?} is not NAME=VALUE"))?;
+        let value = value.strip_suffix('|').unwrap_or(value).trim();
+        if value.is_empty() {
+            continue;
+        }
+        let flag = || match value {
+            "1" | "true" => Ok(true),
+            "0" | "false" => Ok(false),
+            _ => Err(anyhow::anyhow!("{name} is 1 or 0, not {value:?}")),
+        };
+        match name {
+            "listen" if value.contains(':') => s.listen = Some(value.into()),
+            "listen" => s.listen = Some(format!(":{value}")),
+            "url" if value == "-" => s.base_url = Some(String::new()),
+            "url" => s.base_url = Some(value.trim_end_matches('/').into()),
+            "data" => s.data_dir = Some(value.into()),
+            "mode" => s.network_mode = Some(value.into()),
+            "check" => s.update_check = Some(flag()?),
+            "remote" => s.update_remote = Some(flag()?),
+            "firewall" => firewall = flag()?,
+            "replace" => replace = flag()?,
+            _ => anyhow::bail!("unknown setting {name}"),
+        }
+    }
+    #[cfg(windows)]
+    return host::windows::write_config(&path, &s, replace, firewall);
+    #[cfg(not(windows))]
+    {
+        let _ = (path, s, firewall, replace);
+        anyhow::bail!("write-config is for the Windows installer")
     }
 }
 

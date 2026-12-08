@@ -235,7 +235,10 @@ impl LimiterState {
             .entry(key.clone())
             .or_insert_with(|| Attempts::new(now));
         if now.duration_since(u.last) > FORGET_AFTER {
-            *u = Attempts { pending: u.pending, ..Attempts::new(now) };
+            *u = Attempts {
+                pending: u.pending,
+                ..Attempts::new(now)
+            };
         }
         u.fails += 1;
         u.last = now;
@@ -249,7 +252,10 @@ impl LimiterState {
             .entry(key.0.clone())
             .or_insert_with(|| Attempts::new(now));
         if ip.fails > 0 && now.duration_since(ip.last) > IP_WINDOW {
-            *ip = Attempts { pending: ip.pending, ..Attempts::new(now) };
+            *ip = Attempts {
+                pending: ip.pending,
+                ..Attempts::new(now)
+            };
         }
         if ip.fails == 0 {
             ip.last = now; // start of the window

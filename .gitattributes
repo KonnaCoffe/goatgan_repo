@@ -2,7 +2,6 @@
 # (crates/goatgan-server/tests/packaging.rs): keep LF even in a Windows
 # checkout with core.autocrlf.
 packaging/** text eol=lf
-crates/goatgan-server/wix/goatgan.yaml text eol=lf
 # sqlx takes migration checksums over the bytes: keep them the same in every checkout.
 crates/goatgan-server/migrations/**/*.sql text eol=lf
 # Compiled event log message table (crates/goatgan-server/windows/eventlog.mc).
