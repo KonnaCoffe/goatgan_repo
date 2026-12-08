@@ -361,6 +361,9 @@ pub fn write_config(
     replace: bool,
     open_firewall: bool,
 ) -> anyhow::Result<()> {
+    if config.exists() {
+        drop_unknown_keys(config)?;
+    }
     if config.exists() && !replace {
         println!("kept {}", config.display());
         return Ok(());
@@ -389,6 +392,21 @@ pub fn write_config(
     })?;
     println!("wrote {}", config.display());
     super::firewall_on_install(&cfg, open_firewall);
+    Ok(())
+}
+
+/// A file the server would refuse for keys it does not know is rewritten
+/// without them, so the service can start; the file as it was stays beside it.
+fn drop_unknown_keys(config: &Path) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(config)?;
+    let Some((new, dropped)) = crate::config::without_unknown_keys(&text) else {
+        return Ok(());
+    };
+    let mut old = config.as_os_str().to_owned();
+    old.push(".old");
+    std::fs::copy(config, old)?;
+    std::fs::write(config, new)?;
+    println!("removed unknown keys: {}", dropped.join(", "));
     Ok(())
 }
 

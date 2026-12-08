@@ -113,11 +113,32 @@ The .msi from the same release installs without these screens."
 }
 
 /// Runs the carried MSI with `properties` and waits. The error names the log.
-pub fn run(properties: &[(&str, String)]) -> Result<(), String> {
+/// Installs, then says whether the service stayed up.
+pub fn run(properties: &[(&str, String)]) -> Result<bool, String> {
     if MSI.is_empty() {
         return Err("this build carries no MSI (set GOATGAN_MSI when building)".into());
     }
-    install(properties).map_err(|e| e.to_string())
+    install(properties).map_err(|e| e.to_string())?;
+    Ok(service_stays_up())
+}
+
+/// The MSI does not wait for the service, and one that cannot read its
+/// configuration stops a moment after it starts.
+fn service_stays_up() -> bool {
+    let sc = env_dir("SystemRoot", r"C:\Windows").join(r"System32\sc.exe");
+    let mut running = false;
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let Ok(out) = Command::new(&sc).args(["query", "Goatgan"]).output() else {
+            return false;
+        };
+        let state = String::from_utf8_lossy(&out.stdout);
+        if state.contains("STOPPED") {
+            return false;
+        }
+        running = state.contains("RUNNING");
+    }
+    running
 }
 
 fn install(properties: &[(&str, String)]) -> io::Result<()> {

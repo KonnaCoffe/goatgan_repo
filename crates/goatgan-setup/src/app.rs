@@ -118,7 +118,7 @@ struct App {
     redo: bool,
     /// The port last tried, and whether it was taken.
     port_busy: (String, bool),
-    result: Option<Receiver<Result<(), String>>>,
+    result: Option<Receiver<Result<bool, String>>>,
     hero: egui::TextureHandle,
     face: egui::TextureHandle,
     #[cfg(debug_assertions)]
@@ -647,7 +647,8 @@ impl eframe::App for App {
         if let Some(result) = self.result.as_ref().and_then(|r| r.try_recv().ok()) {
             self.result = None;
             self.page = match result {
-                Ok(()) => Page::Done,
+                Ok(true) => Page::Done,
+                Ok(false) => Page::Failed(self.t.not_started.into()),
                 Err(why) => Page::Failed(why),
             };
         }

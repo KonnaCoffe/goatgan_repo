@@ -40,6 +40,7 @@ texts! {
     done: "설치를 마쳤어요", "Goatgan Repo is installed";
     done_next: "웹 콘솔에서 관리자 계정을 만들어 주세요.", "Create the administrator in the web console.";
     failed: "설치하지 못했어요", "Setup failed";
+    not_started: "설치했지만 서비스가 시작하지 않았어요. 이벤트 뷰어의 Windows 로그 > 응용 프로그램에서 Goatgan 오류를 확인해 주세요.", "Installed, but the service did not start. See the Goatgan errors in Event Viewer under Windows Logs > Application.";
     existing: "기존 설정을 그대로 써요", "Your configuration is kept";
     again: "이미 설치되어 있어요", "Goatgan Repo is already installed";
     keep: "설정을 유지하고 다시 설치", "Reinstall and keep settings";
