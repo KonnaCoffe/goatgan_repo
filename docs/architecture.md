@@ -1334,6 +1334,9 @@ goatgan-server/src/host/
   (`tests/lifecycle.rs`의 `stop_right_after_start_is_a_clean_exit`).
 * **준비 완료 시점**: 마이그레이션 → 관리자 생성 → 리스너 바인드까지 끝난 뒤에 OS에 "실행 중"을 알려요.
   포트를 잡지 못하면 실패로 보고하고 0이 아닌 코드로 종료해서 OS의 재시작 정책이 동작하게 해요.
+* **응답 압축**(`src/compression.rs`): 리버스 프록시 없이도 텍스트 응답(`text/*`, JSON, XML, JavaScript, SVG)은 1 KiB를 넘으면
+  `Accept-Encoding`에 따라 zstd나 gzip으로 보내요. jar, tgz, nupkg처럼 `Content-Type`이 텍스트가 아닌 파일, `HEAD`, `/v2/`,
+  이벤트 스트림은 저장한 그대로예요. 압축한 응답의 `ETag`는 weak(`W/`)이고, `If-None-Match`는 weak 비교라 `304`가 그대로 동작해요.
 * **주소 바꾸기**: 듣는 주소(`server.listen`)와 서버 주소(`server.baseUrl`)는 콘솔 설정 화면(명령 `server.setEndpoint`)이나
   `PUT /api/admin/server/endpoint`로 실행 중에 바꿔요(`src/endpoint.rs`, `src/ops/server.rs`).
   * `admin`만 바꿔요. 재설정 메일 링크, Docker 토큰 realm, npm 웹 로그인이 사람과 자격 증명을 `baseUrl`로 보내기 때문이에요.
@@ -1743,7 +1746,7 @@ POST /api/admin/seed[?dryRun=true]        (admin 역할만, 본문은 같은 YAM
 ### 9.1 형식 (버전 1)
 
 번들은 하나 이상의 **파트**예요. 파트는 압축하지 않은 tar 파일이에요. jar, tgz, nupkg는 이미 압축돼 있어서
-다시 압축해도 크기는 거의 그대로이고 CPU만 써요. 새 의존성(zstd)도 늘지 않아요.
+다시 압축해도 크기는 거의 그대로이고 CPU만 써요.
 
 ```
 weekly.part001.tar            파트가 하나면 weekly.tar

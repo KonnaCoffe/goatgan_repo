@@ -132,11 +132,7 @@ fn serve(path: &str, headers: &HeaderMap) -> Response {
             HeaderValue::from_static("same-origin"),
         );
     }
-    let fresh = headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag));
-    if fresh {
+    if crate::compression::not_modified(headers, etag) {
         return (StatusCode::NOT_MODIFIED, h).into_response();
     }
     h.insert(
