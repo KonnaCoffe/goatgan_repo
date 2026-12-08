@@ -231,12 +231,23 @@ network:
   probeInterval: 60s
 repositories:           # created at startup when absent (a deleted one comes back)
   - {{ name: maven-central,  format: maven2, kind: proxy, proxy: {{ url: "https://repo1.maven.org/maven2/" }} }}
+  - {{ name: gradle-plugins, format: maven2, kind: proxy, proxy: {{ url: "https://plugins.gradle.org/m2/" }} }}
+  - {{ name: maven-egovframe, format: maven2, kind: proxy, proxy: {{ url: "https://maven.egovframe.go.kr/maven/" }} }}
   - {{ name: maven-releases, format: maven2, kind: hosted }}
   - {{ name: maven-snapshots, format: maven2, kind: hosted }}
   - name: maven-public
     format: maven2
     kind: group
-    group: {{ members: [maven-releases, maven-snapshots, maven-central] }}
+    group: {{ members: [maven-releases, maven-snapshots, maven-central, gradle-plugins, maven-egovframe] }}
+  - {{ name: npmjs, format: npm, kind: proxy, proxy: {{ url: "https://registry.npmjs.org/" }} }}
+  - {{ name: npm-hosted, format: npm, kind: hosted }}
+  - name: npm-public
+    format: npm
+    kind: group
+    group: {{ members: [npm-hosted, npmjs] }}
+  - {{ name: docker-hub, format: docker, kind: proxy, proxy: {{ url: "https://registry-1.docker.io" }} }}
+  - {{ name: crates-io, format: cargo, kind: proxy, proxy: {{ url: "https://index.crates.io/" }} }}
+  - {{ name: gradle-dist, format: raw, kind: proxy, proxy: {{ url: "https://services.gradle.org/distributions/" }} }}
 "#
     )
 }
