@@ -15,9 +15,13 @@
   - Event log source Goatgan (Application log), message file goatgan.exe.
   - %ProgramData%\Goatgan Repo: SYSTEM and Administrators full control, nothing for
     Users (setup.code and session.key live there).
-    The folder and goatgan.yaml are permanent: uninstall removes the program and
-    the service but keeps configuration, data (data\) and logs (logs\).
-  - Upgrades never overwrite goatgan.yaml (NeverOverwrite + Permanent).
+    Uninstall removes the program and the service but keeps configuration, data
+    (data\) and logs (logs\).
+  - `goatgan write-config` writes goatgan.yaml when it is missing, from the public
+    properties GOATGAN_LISTEN (port or host:port), GOATGAN_URL, GOATGAN_DATA,
+    GOATGAN_MODE, GOATGAN_CHECK, GOATGAN_REMOTE and GOATGAN_FIREWALL. An existing
+    file changes only with GOATGAN_REPLACE=1, so upgrades (`msiexec /i /qn`,
+    which `goatgan update` runs) keep it. The setup.exe passes these properties.
   - The firewall rule Goatgan (added by `goatgan service install` with its open-firewall option, or by the
     console) is removed on uninstall, kept on upgrade.
 -->
@@ -52,11 +56,20 @@
 
         <MajorUpgrade
             Schedule='afterInstallInitialize'
+            AllowSameVersionUpgrades='yes'
             DowngradeErrorMessage='A newer version of [ProductName] is already installed. Setup will now exit.' />
 
         <Media Id='1' Cabinet='media1.cab' EmbedCab='yes' />
 
         <Property Id='ARPNOMODIFY' Value='1' />
+        <Property Id='GOATGAN_LISTEN' Secure='yes' />
+        <Property Id='GOATGAN_URL' Secure='yes' />
+        <Property Id='GOATGAN_DATA' Secure='yes' />
+        <Property Id='GOATGAN_MODE' Secure='yes' />
+        <Property Id='GOATGAN_CHECK' Secure='yes' />
+        <Property Id='GOATGAN_REMOTE' Secure='yes' />
+        <Property Id='GOATGAN_FIREWALL' Secure='yes' />
+        <Property Id='GOATGAN_REPLACE' Secure='yes' />
 
         <Directory Id='TARGETDIR' Name='SourceDir'>
             <Directory Id='$(var.PlatformProgramFilesFolder)' Name='PFiles'>
@@ -116,9 +129,6 @@
                                 Sddl='D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' />
                         </CreateFolder>
                     </Component>
-                    <Component Id='Config' Guid='9189F686-348F-4944-BBD5-3D7B0162675D' Permanent='yes' NeverOverwrite='yes'>
-                        <File Id='GoatganYaml' Name='goatgan.yaml' DiskId='1' Source='$(sys.SOURCEFILEDIR)goatgan.yaml' KeyPath='yes' />
-                    </Component>
                 </Directory>
             </Directory>
         </Directory>
@@ -139,7 +149,12 @@
              CustomAction.Target. Runs before CreateFolders sets the folder's DACL. -->
         <CustomAction Id='GoatganTrustedFolder' Directory='CommonAppDataFolder' Execute='deferred' Impersonate='no' Return='check'
             ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoP -NonI -C &quot;trap[\{]exit 1[\}]'','goatgan.yaml','data'|%[\{]$p='[GOATGANDATADIR]'+$_;if((Test-Path -PSPath $p)-and(Get-Acl -PSPath $p).Sddl -notmatch '^O:(SY|BA)')[\{]exit 1[\}][\}]&quot;" />
+        <!-- host::windows::write_config. A trailing | keeps a value's last backslash from
+             escaping the quote. -->
+        <CustomAction Id='GoatganConfig' FileKey='GoatganExe' Execute='deferred' Impersonate='no' Return='check'
+            ExeCommand='write-config "[GOATGANDATADIR]goatgan.yaml" "listen=[GOATGAN_LISTEN]" "url=[GOATGAN_URL]|" "data=[GOATGAN_DATA]|" "mode=[GOATGAN_MODE]" "check=[GOATGAN_CHECK]" "remote=[GOATGAN_REMOTE]" "firewall=[GOATGAN_FIREWALL]" "replace=[GOATGAN_REPLACE]"' />
         <InstallExecuteSequence>
+            <Custom Action='GoatganConfig' After='InstallFiles'>NOT REMOVE~="ALL"</Custom>
             <Custom Action='GoatganTrustedFolder' Before='CreateFolders'>NOT REMOVE~="ALL"</Custom>
             <Custom Action='GoatganRecovery' After='InstallServices'>NOT REMOVE~="ALL"</Custom>
             <Custom Action='GoatganFirewallRemove' Before='RemoveFiles'>REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
@@ -148,7 +163,6 @@
         <Feature Id='Complete' Title='Goatgan Repo' Level='1' Absent='disallow'>
             <ComponentRef Id='Binary' />
             <ComponentRef Id='DataFolder' />
-            <ComponentRef Id='Config' />
         </Feature>
 
     </Product>

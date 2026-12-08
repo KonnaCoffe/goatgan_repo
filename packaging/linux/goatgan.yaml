@@ -16,7 +16,7 @@ network:
   mode: auto            # online | offline | auto
   probeUrl: "https://repo1.maven.org/maven2/"
   probeInterval: 60s
-repositories:           # created on first start only if absent
+repositories:           # created at startup when absent (a deleted one comes back)
   - { name: maven-central,  format: maven2, kind: proxy, proxy: { url: "https://repo1.maven.org/maven2/" } }
   - { name: maven-releases, format: maven2, kind: hosted }
   - { name: maven-snapshots, format: maven2, kind: hosted }

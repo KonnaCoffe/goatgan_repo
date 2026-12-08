@@ -12,7 +12,8 @@
   Steps: install old -> service Running, /health, PATH, ACL, event source ->
   change goatgan.yaml (listen :8082) -> install new (upgrade) -> goatgan.yaml kept,
   service Running on :8082, one product entry -> uninstall -> program, service
-  and event source removed, goatgan.yaml, data\ and logs\ kept -> cleanup.
+  and event source removed, goatgan.yaml, data\ and logs\ kept -> install with
+  GOATGAN_* properties -> reinstall with GOATGAN_REPLACE=1 -> cleanup.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Old,
@@ -60,8 +61,8 @@ function Health([int]$port) {
     } catch { return "error: $($_.Exception.Message)" }
 }
 
-function Msiexec([string]$verb, [string]$msi, [string]$log) {
-    $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @($verb, "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"")
+function Msiexec([string]$verb, [string]$msi, [string]$log, [string[]]$props = @()) {
+    $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList (@($verb, "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"") + $props)
     return $p.ExitCode
 }
 
@@ -151,6 +152,26 @@ Check 'no product entry' ((Products).Count -eq 0)
 Check 'goatgan.yaml kept' ((Test-Path $yaml) -and ([IO.File]::ReadAllText($yaml) -match 'changed by msi-check'))
 Check 'data\ kept' (Test-Path (Join-Path $base 'data\goatgan.db'))
 Check 'logs\ kept' (@(Get-ChildItem (Join-Path $base 'logs') -ErrorAction SilentlyContinue).Count -ge 1)
+
+# ---- install with chosen settings (needs an empty folder) ----
+Remove-Item -Recurse -Force $base
+# A non-ASCII folder name, written without non-ASCII in this script.
+$data = Join-Path $env:SystemDrive ('goatgan-msi-check ' + [char]0xB370 + [char]0xC774 + [char]0xD130 + '\')
+$code = Msiexec '/i' $New (Join-Path $logDir 'msi-settings.log') @('GOATGAN_LISTEN=8090', 'GOATGAN_MODE=offline', 'GOATGAN_REMOTE=1', "GOATGAN_DATA=`"$data`"")
+Check 'install with settings exit code' ($code -eq 0) "exit=$code"
+$chosen = [IO.File]::ReadAllText($yaml)
+Check 'settings written' (($chosen -match "listen: ':8090'") -and ($chosen -match 'mode: offline') -and ($chosen -match 'remote: true') -and $chosen.Contains($data)) $chosen
+Check '/health on :8090' (Wait-Until { (Health 8090) -eq 'ok' } 60) (Health 8090)
+Check 'chosen data folder in use' (Test-Path (Join-Path $data 'setup.code')) $data
+Check 'chosen data folder is private' (Get-Acl $data).AreAccessRulesProtected
+$code = Msiexec '/i' $New (Join-Path $logDir 'msi-replace.log') @('REINSTALL=ALL', 'REINSTALLMODE=vomus', 'GOATGAN_LISTEN=8091', 'GOATGAN_REPLACE=1')
+Check 'reinstall exit code' ($code -eq 0) "exit=$code"
+$changed = [IO.File]::ReadAllText($yaml)
+Check 'replace changes only what was given' (($changed -match "listen: ':8091'") -and ($changed -match 'mode: offline'))
+Check 'backup kept' ([IO.File]::ReadAllText("$yaml.bak") -eq $chosen)
+$code = Msiexec '/x' $New (Join-Path $logDir 'msi-uninstall2.log')
+Check 'second uninstall exit code' ($code -eq 0) "exit=$code"
+Remove-Item -Recurse -Force $data
 
 if (-not $KeepData) { Remove-Item -Recurse -Force $base; Log "removed $base" }
 Log "failures: $script:failures"

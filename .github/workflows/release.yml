@@ -175,6 +175,10 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           .\target\release\goatgan.exe --version
           cargo wix -p goatgan-server --no-build --nocapture -o "dist\goatgan-$env:V-windows-x86_64.msi"
+          $env:GOATGAN_MSI = (Resolve-Path "dist\goatgan-$env:V-windows-x86_64.msi").Path
+          cargo build --release -p goatgan-setup
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target\release\goatgan-setup.exe "dist\goatgan-$env:V-windows-x86_64-setup.exe"
           $dir = "goatgan-$env:V-windows-x86_64"
           New-Item -ItemType Directory $dir | Out-Null
           Copy-Item target\release\goatgan.exe, README.md, LICENSE $dir

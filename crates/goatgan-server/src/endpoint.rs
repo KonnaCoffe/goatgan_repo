@@ -7,6 +7,7 @@
 //! console's allowed origin, secure cookies, npm web login, the OCI token
 //! realm, reset mail links and bundle sources.
 
+use goatgan_settings::{check_base_url, check_listen};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -239,39 +240,6 @@ fn port_of(listen: &str) -> &str {
 }
 
 /// `:8081`, `0.0.0.0:8081`, `127.0.0.1:8081`, `[::]:8081`.
-fn check_listen(l: &str) -> Result<(), String> {
-    let Some((host, port)) = l.rsplit_once(':') else {
-        return Err("listen: write host:port or :port, like :8081".into());
-    };
-    match port.parse::<u16>() {
-        Ok(p) if p > 0 => {}
-        _ => return Err(format!("listen: {port:?} is not a port (1-65535)")),
-    }
-    let host = host
-        .strip_prefix('[')
-        .and_then(|h| h.strip_suffix(']'))
-        .unwrap_or(host);
-    if !host.is_empty() && host.parse::<std::net::IpAddr>().is_err() && host != "localhost" {
-        return Err(format!("listen: {host:?} is not an IP address"));
-    }
-    Ok(())
-}
-
-/// An `http` or `https` URL with a host and nothing after the path.
-fn check_base_url(b: &str) -> Result<(), String> {
-    let u = reqwest::Url::parse(b).map_err(|e| format!("baseUrl: {e}"))?;
-    if !matches!(u.scheme(), "http" | "https") {
-        return Err("baseUrl: use http:// or https://".into());
-    }
-    if u.host_str().is_none_or(str::is_empty) {
-        return Err("baseUrl: a host name is required".into());
-    }
-    if u.query().is_some() || u.fragment().is_some() || !u.username().is_empty() {
-        return Err("baseUrl: no query, fragment or user name".into());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
