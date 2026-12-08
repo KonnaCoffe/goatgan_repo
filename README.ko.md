@@ -198,7 +198,7 @@ $env:GOATGAN_MSI="<.msi>"; cargo build --release -p goatgan-setup   # setup.exe 
 | [`crates/goatgan-formats`](crates/goatgan-formats) | 포맷 구현. HTTP와 DB를 몰라요 |
 | [`crates/goatgan-server`](crates/goatgan-server) | 설정, DB, 인증, HTTP API, 콘솔, `goatgan` 바이너리 |
 | [`formats/`](formats) | 내장 룰셋 |
-| [`docs/`](docs) | [설계와 계획](docs/architecture.md), [콘솔 프로토콜](docs/control-ui.md) |
+| [`docs/`](docs) | [설계와 계획](docs/architecture.md), [콘솔 프로토콜](docs/control-ui.md), [의존성을 모아 망분리 환경으로 옮기기](docs/offline-dependencies.md) |
 
 ## 로드맵
 

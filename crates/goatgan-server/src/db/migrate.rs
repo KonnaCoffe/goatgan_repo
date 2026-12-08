@@ -31,10 +31,12 @@ const SQLSERVER: &[(i64, &str, &str)] = &[(
 )];
 
 async fn sqlserver(pool: &Pool) -> anyhow::Result<()> {
-    q("IF OBJECT_ID('_sqlx_migrations') IS NULL CREATE TABLE _sqlx_migrations (
+    q(
+        "IF OBJECT_ID('_sqlx_migrations') IS NULL CREATE TABLE _sqlx_migrations (
          version BIGINT PRIMARY KEY, description NVARCHAR(400) NOT NULL,
          installed_on BIGINT NOT NULL, success BIT NOT NULL,
-         checksum VARBINARY(64) NOT NULL, execution_time BIGINT NOT NULL)")
+         checksum VARBINARY(64) NOT NULL, execution_time BIGINT NOT NULL)",
+    )
     .execute(pool)
     .await?;
     let applied: Vec<(i64, Vec<u8>)> = q("SELECT version, checksum FROM _sqlx_migrations")

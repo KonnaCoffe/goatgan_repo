@@ -84,7 +84,7 @@ i18n:
 #   source: https://github.com/KonnaCoffe/goatgan_repo/releases   # or an internal raw repository
 #   check: false                # look for a new release once a day (not when offline)
 #   remote: false               # let admins upload and apply update packages
-repositories:           # created on first start only if absent
+repositories:           # created at startup when absent (a deleted one comes back)
   - { name: maven-central,   format: maven2, kind: proxy, anonymousRead: true, proxy: { url: "https://repo1.maven.org/maven2/" } }
     # cleanup: { unusedDays: 180, maxSize: 200G, every: 24h }   # proxies; hosted take keepSnapshots
   - { name: maven-releases,  format: maven2, kind: hosted }

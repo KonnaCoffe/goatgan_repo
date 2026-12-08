@@ -441,7 +441,10 @@ fn pruning_backups_stays_in_the_backups_folder() {
     let cfg = data_config(&data);
     let b = goatgan_server::host::update::backup_db(&cfg, "0.0.1", "99.0.0", None, vec![]).unwrap();
     assert!(b.dir.starts_with(data.join("backups")));
-    assert!(victim.exists(), "a backup.json named a folder outside backups/");
+    assert!(
+        victim.exists(),
+        "a backup.json named a folder outside backups/"
+    );
     let mut left: Vec<String> = std::fs::read_dir(data.join("backups"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

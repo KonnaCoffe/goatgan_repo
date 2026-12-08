@@ -56,6 +56,9 @@ pub struct ImportSummary {
     pub created: Vec<String>,
     /// Counts per local repository.
     pub repos: BTreeMap<String, RepoCounts>,
+    /// Uploaded part files deleted from the bundle folder afterwards.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
     /// The first few failures.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<String>,
@@ -126,6 +129,17 @@ pub struct Prepared {
 }
 
 impl Prepared {
+    /// The part files, when nothing in them is left to import: every
+    /// repository of the bundle was taken and nothing failed.
+    pub fn used_up(&self) -> Option<&[PathBuf]> {
+        let all = self
+            .manifest
+            .repositories
+            .iter()
+            .all(|r| self.targets.contains_key(&r.name));
+        let clean = self.summary.failed == 0 && self.summary.errors.is_empty();
+        (all && clean).then_some(&self.parts)
+    }
     pub fn total(&self) -> u64 {
         self.total
     }

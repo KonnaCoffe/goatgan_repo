@@ -358,3 +358,12 @@ a.kpi:hover { background: var(--row-hover); }
   .ov-rank .track { display: none; }
 }
 .login[hidden] { display: none; }
+/* 파일 등록 */
+.drop { border: 1px dashed var(--line); border-radius: 10px; padding: 22px 16px; display: grid; gap: 6px; justify-items: center; text-align: center; }
+.drop small { color: var(--ink-4); }
+.drop.over { border-color: var(--accent); }
+.reg-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,2fr) auto; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line-2); align-items: start; font-size: 13px; }
+.reg-name b { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.reg-name small { color: var(--ink-4); }
+.reg-body { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 720px) { .reg-row { grid-template-columns: minmax(0,1fr) auto; } .reg-body { grid-column: 1 / -1; grid-row: 2; } }

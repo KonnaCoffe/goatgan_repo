@@ -847,7 +847,11 @@ mod tests {
             tar.append_data(&mut h, name, data).unwrap();
         };
         let big = MAX_UNPACKED + 1;
-        add("a-1.0.0/big", big, &mut std::io::Read::take(std::io::repeat(0), big));
+        add(
+            "a-1.0.0/big",
+            big,
+            &mut std::io::Read::take(std::io::repeat(0), big),
+        );
         let toml = b"[package]\nname = \"a\"\n";
         add("a-1.0.0/Cargo.toml", toml.len() as u64, &mut &toml[..]);
         let data = tar.into_inner().unwrap().finish().unwrap();

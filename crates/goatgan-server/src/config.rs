@@ -765,7 +765,9 @@ mod tests {
             "server:\n  listn: \":8081\"\n",
             "storages:\n  default:\n    s3:\n      bukket: x\n",
         ] {
-            let err = serde_yaml::from_str::<Config>(yaml).unwrap_err().to_string();
+            let err = serde_yaml::from_str::<Config>(yaml)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("unknown field"), "{yaml}: {err}");
         }
     }

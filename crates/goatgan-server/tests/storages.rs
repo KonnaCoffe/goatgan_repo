@@ -114,8 +114,8 @@ async fn repositories_keep_their_files_in_their_storage() {
     assert_eq!(read(&svc, "both", "x.txt").await, "same");
 
     // Deleting b drops its content from archive only.
-    ops::repos::delete(&svc, "admin", "both").await.unwrap();
-    ops::repos::delete(&svc, "admin", "b").await.unwrap();
+    ops::repos::delete(&svc, "admin", "both", false).await.unwrap();
+    ops::repos::delete(&svc, "admin", "b", false).await.unwrap();
     assert_eq!(files_in(&dir.path().join("archive")), 0);
     assert_eq!(files_in(&dir.path().join("blobs")), 1);
     assert_eq!(read(&svc, "a", "x.txt").await, "same");

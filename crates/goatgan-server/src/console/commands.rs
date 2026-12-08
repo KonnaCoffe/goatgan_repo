@@ -67,9 +67,11 @@ pub(super) async fn run(console: &Console, who: &Principal, name: &str, a: Value
             #[derive(Deserialize)]
             struct A {
                 name: String,
+                #[serde(default)]
+                detach: bool,
             }
-            let A { name } = args(a)?;
-            ops::repos::delete(svc, me, &name).await?;
+            let A { name, detach } = args(a)?;
+            ops::repos::delete(svc, me, &name, detach).await?;
             Ok(json!({}))
         }
         "assets.delete" => {

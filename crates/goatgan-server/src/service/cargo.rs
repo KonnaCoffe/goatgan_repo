@@ -227,9 +227,7 @@ impl Service {
             .crate_owners(r.id, &name.to_ascii_lowercase())
             .await?;
         let allowed = owners.is_empty()
-            || user.is_some_and(|u| {
-                u.is_admin() || owners.iter().any(|o| o.user_id == u.user_id)
-            });
+            || user.is_some_and(|u| u.is_admin() || owners.iter().any(|o| o.user_id == u.user_id));
         Ok((!allowed).then(|| err(403, format!("you are not an owner of crate `{name}`"))))
     }
 

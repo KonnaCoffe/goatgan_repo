@@ -45,8 +45,8 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 |---|---|---|
 | 개요 | 로그인하면 처음 보는 화면. 한 칸이고 오른쪽 패널이 없어요. 아래 표 | |
 | 실시간 요청 | 최근 요청 200개. 원격, 오류, 업로드로 거를 수 있고 멈춰 둘 수 있어요 | 외부망 모드 스위치와 지금 확인, 최근 5분 결과 비율, 서버 상태 |
-| 저장소 | 형식별로 묶은 저장소. 5분 요청 수와 30초 단위 추이. 위쪽 칸에서 찾고, 형식 머리글을 눌러 묶음을 접어요 | 탭: 속성, 파일(proxy는 캐시 파일), 올리기(maven2·raw hosted), 캐시 관리(proxy), 정리(proxy, maven2 hosted), 권한, 설정, 클라이언트 설정 |
-| 반입 | 반입, 캐시 만료, 정리, 블롭 GC, 번들 작업과 진행률. 정리는 그 저장소의 정리 탭, GC는 네트워크와 설정, 번들은 번들 메뉴로 가요 | 새 반입: 저장소 고르기, zip 파일이나 서버 폴더, 앞에서 뺄 폴더 수 |
+| 저장소 | 형식별로 묶은 저장소. 5분 요청 수와 30초 단위 추이. 위쪽 칸에서 찾고, 형식 머리글을 눌러 묶음을 접어요 | 탭: 속성, 파일(proxy는 캐시 파일), 올리기(파일 등록으로 가는 버튼, maven2·raw hosted), 캐시 관리(proxy), 정리(proxy, maven2 hosted), 권한, 설정, 클라이언트 설정 |
+| 파일 등록 | 파일을 놓으면 종류(npm 패키지, Maven 파일, 저장소 묶음, 일반 파일)를 알아보고 넣을 hosted 저장소와 이름을 정해 한 번에 등록해요. 아래에 반입, 캐시 만료, 정리, 블롭 GC, 번들 작업과 진행률. 정리는 그 저장소의 정리 탭, GC는 네트워크와 설정, 번들은 번들 메뉴로 가요 | 서버 폴더 반입: 저장소 고르기, 폴더 경로, 앞에서 뺄 폴더 수 |
 | 망분리 번들 | 번들 작업(내보내기, 가져오기)과 서버의 번들 폴더 파일 | 탭: 내보내기(저장소, 경로 접두사, 기간, 나누기, 이름), 가져오기(파일 올리기, 번들 폴더, 서버 경로와 저장소 대응). 작업을 고르면 진행률과 결과, 파일을 고르면 내려받기·가져오기·삭제 |
 | 사용자 | 사용자, 역할, 따로 준 권한 수, 토큰 수 | 역할, 저장소 권한, 토큰, 비밀번호 바꾸기, 삭제 |
 | 토큰 | 모든 토큰, 범위, 만료, 마지막 사용. 값을 보관한 토큰은 "보관" 표시 | 새 토큰 만들기(값 보관 선택), 또는 고른 토큰의 실제 권한, 보관한 값 보기(비밀번호 다시 확인), 폐기 |
@@ -286,16 +286,16 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 | `repo.create` | `{ name, format, kind, storage?, settings }` | `{ name }` | 이름 규칙, 중복(`conflict`), storage(설정에 있는 이름, group은 받지 않음, 없으면 `default`), proxy 주소, group 멤버 형식, 룰 덮어쓰기를 확인해요 |
 | `repo.update` | `{ name, settings, clearSecret? }` | `{}` | 이름, 형식, 종류는 바꿀 수 없어요. 원격 비밀번호를 비워 보내면 같은 출처의 원격 주소에서는 기존 값을 유지해요. 공개 범위는 `settings.visibility`(`public`, `hidden`, `private`)나 `anonymousRead`로 보내요. 둘이 어긋나면 `bad_request`. 비활성 상태는 바꾸지 않아요 |
 | `repo.setActive` | `{ name, active }` | `{}` | 저장소를 비활성화하거나 다시 켜요. 비활성 저장소는 모든 요청을 거절하고 group에서도 읽지 않아요. 이미 그 상태면 아무 일도 안 해요. 없으면 `not_found` |
-| `repo.delete` | `{ name }` | `{}` | group이 멤버로 쓰고 있으면 `conflict`예요 |
+| `repo.delete` | `{ name, detach? }` | `{}` | group이 멤버로 쓰고 있으면 `conflict`예요. `detach`면 그 group들에서 빼고 지워요. group의 유일한 멤버면 `detach`여도 `conflict` |
 | `assets.list` | `{ repo, prefix }` | `{ prefix, entries: [{ name, dir, path, size, count?, origin?, by?, at? }], truncated }` | 폴더 한 단계씩 받아요. 폴더 먼저, 이름 순으로 1000개까지이고 더 있으면 `truncated`가 참이에요. group은 `bad_request` |
 | `assets.delete` | `{ repo, path }` | `{ removed }` | proxy에서는 캐시에서 빼기예요(감사 `cache.evict`). `path`가 `/`로 끝나면 폴더째. 지울 게 없으면 `not_found` |
 | `cache.count` | `{ repo, prefix? }` | `{ assets }` | 만료시키기 전에 대상 개수를 보여주려고 써요 |
 | `cache.invalidate` | `{ repo, prefix? }` | `{ jobId }` | proxy만. 만료 시각을 지금으로 바꿔요(블롭은 지우지 않음). 500개씩 나눠 작업으로 실행. 대상이 없으면 `not_found` |
 | `negativeCache.clear` | `{ repo }` | `{ removed }` | proxy·group |
 | `import.dir` | `{ repo, dir, strip }` | `{ jobId }` | hosted만. 서버의 절대 경로 폴더를 작업으로 반입해요. 폴더가 없으면 `not_found` |
-| `import.archive` | `{ repo, uploadId, strip }` | `{ jobId }` | zip이나 tar.gz 본문은 먼저 HTTP로 올리고(아래), 받은 `uploadId`로 반입을 시작해요. `uploadId`는 한 번만 써요 |
+| `import.archive` | `{ repo, uploadId, strip }` | `{ jobId }` | zip이나 tar.gz 본문은 먼저 HTTP로 올리고(아래), 받은 `uploadId`로 반입을 시작해요. `uploadId`는 한 번만 써요. 올린 파일이 zip·tar.gz가 아니면 `bad_request` |
 | `bundle.export` | `{ repos?, prefix?, since?, splitSize?, name? }` | `{ jobId }` | 망분리 이송 번들을 서버의 번들 폴더에 써요([architecture.md](architecture.md) 9장). `since`는 Unix 초, `"2026-11-01"`, `"7d"` 등. `splitSize`는 바이트 수나 `"4000M"`. 작업 결과의 `parts[].url`로 내려받아요. 범위에 파일이 없으면 `not_found`, 같은 이름이 있으면 `conflict` |
-| `bundle.import` | `{ file \| path, repos?, map?, create? }` | `{ jobId }` | `file`은 번들 폴더의 파일 이름, `path`는 서버의 절대 경로. 어느 파트든 되고 나머지 파트는 같은 폴더에 있어야 해요. 대상 저장소가 hosted면 업로드처럼(redeploy 룰, 메타데이터 다시 만들기), proxy면 캐시로 넣어요. 없는 저장소는 `create`일 때 hosted로 만들고 아니면 `bad_request` |
+| `bundle.import` | `{ file \| path, repos?, map?, create? }` | `{ jobId }` | `file`은 번들 폴더의 파일 이름, `path`는 서버의 절대 경로. 어느 파트든 되고 나머지 파트는 같은 폴더에 있어야 해요. 대상 저장소가 hosted면 업로드처럼(redeploy 룰, 메타데이터 다시 만들기), proxy면 캐시로 넣어요. 없는 저장소는 `create`일 때 hosted로 만들고 아니면 `bad_request`. `PUT`으로 올린 파트는 번들의 모든 저장소를 실패 없이 가져오면 지우고 결과 `removed`와 감사 기록(`bundle.delete`)에 남겨요. 실패·취소·일부 저장소만 가져온 때와 `path`, 내보낸 파트는 남겨요 |
 | `audit.query` | `{ before?, limit?, user?, actions?, target?, since?, until? }` | `{ entries: [{ id, at, username, action, target }], next }` | `audit` 주제의 300개보다 오래된 기록. 최신순, `limit` 기본 100·최대 500. 더 있으면 `next`에 마지막 `id`, 없으면 `null`. 거르기는 7.1. 감사 기록을 남기지 않아요 |
 | `bundle.list` | `{}` | `{ bundles: [{ file, size, modifiedAt, url }] }` | 번들 폴더의 파일, 최근 것부터 |
 | `bundle.delete` | `{ file }` | `{}` | 번들 폴더의 파일 하나를 지워요 |
@@ -325,6 +325,13 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
   `{ uploadId, kind, size, expiresIn }`을 돌려주고, 이어서 `import.archive` 명령으로 작업을 시작해요.
   형식은 확장자가 아니라 본문 앞 바이트로 알아봐요(zip, gzip). 아무도 반입하지 않은 업로드는 1시간 뒤 지워요.
 * Maven 좌표로 올릴 때 서버가 경로를 만들고 pom도 만들어 주는 `POST /api/admin/repos/{name}/upload/maven`도 있어요.
+* `POST /api/admin/uploads?name=<파일 이름>`은 어떤 파일이든 받아 한 시간 보관하고, `detected`로 종류를 알려 줘요
+  (`npm`, `maven`, `archive`, `file`).
+* 올린 파일은 반입·등록에 쓰면 바로 지워요. 쓰지 않을 업로드는 `DELETE /api/admin/uploads/{id}`로 지우고(콘솔에서 목록에서 뺄 때),
+  남은 것은 한 시간 뒤에 지워요.
+* `POST /api/admin/uploads/{id}/register` `{ repo, as, ... }`는 올린 파일을 hosted 저장소에 등록해요. `as`는
+  `npm`(`npm publish`와 같은 규칙), `maven`(`groupId`, `artifactId`, `version`, `packaging`, `classifier`, `generatePom`),
+  `path`(`path`) 중 하나예요. 성공해야 `uploadId`가 사라져요.
   좌표는 쿼리(`groupId`, `artifactId`, `version`, `packaging`, `classifier`, `generatePom`)로, 파일은 본문으로 보내요.
   `generatePom=true`이고 분류자가 없으며 그 버전에 pom이 아직 없을 때만 최소 pom을 함께 저장해요.
 * 결과는 다른 명령과 같아요. `repos`의 `upsert`, `jobs`, `audit` 이벤트가 모든 연결에 가요.
@@ -366,7 +373,7 @@ Linear처럼 세 칸이에요. 왼쪽 메뉴, 가운데 목록, 오른쪽 속성
 
 | REST | 명령 |
 |---|---|
-| `POST /api/admin/repos`, `GET·PUT·DELETE /api/admin/repos/{name}` | `repo.create`, `repo.update`(본문은 `settings`, `?clearSecret=true`), `repo.delete` |
+| `POST /api/admin/repos`, `GET·PUT·DELETE /api/admin/repos/{name}` | `repo.create`, `repo.update`(본문은 `settings`, `?clearSecret=true`), `repo.delete`(`?detach=true`) |
 | `PUT /api/admin/repos/{name}/active` | `repo.setActive` (본문 `{ "active": false }`, 응답은 저장소) |
 | `DELETE /api/admin/repos/{name}/assets?path=` | `assets.delete` |
 | `POST /api/admin/repos/{name}/invalidate?prefix=` | `cache.invalidate` (202 `{ jobId }`) |
@@ -441,7 +448,7 @@ goatgan-server/console/   index.html, console.css, console.js, 글꼴
 | 명령 `network.*`, `assets.list`, `cache.count`, `negativeCache.clear` | `src/console/commands.rs` |
 | 명령 `repo.*`, `assets.delete`, `users.*`, `perms.*`, `tokens.*` | `src/ops/` (`repos.rs`, `repo_active.rs`, `users.rs`) |
 | 명령 `cache.invalidate`, `import.dir`, `import.archive`, `jobs.cancel` | `src/ops/imports.rs`, `src/importer.rs`, `src/jobs.rs` |
-| `POST /api/admin/uploads`, `POST /api/admin/repos/{name}/upload/maven` | `src/admin_api.rs`, `src/uploads.rs` |
+| `POST /api/admin/uploads`, `POST /api/admin/uploads/{id}/register`, `POST /api/admin/repos/{name}/upload/maven` | `src/admin_api.rs`, `src/uploads.rs`, `src/inspect.rs`, `src/ops/imports.rs` |
 | 명령 `bundle.*`, `/api/admin/bundles…` | `src/bundle/`, `src/ops/bundles.rs`. 서버가 꺼져 있을 때는 `goatgan bundle export\|import` |
 | 명령 `cleanup.preview`, `cleanup.run`, `gc.run`, `blobs.verify`, `/api/admin/repos/{name}/cleanup`, `/api/admin/gc` | `src/ops/cleanup.rs`, `src/cleanup_api.rs` |
 | 명령 `server.*`, `/api/admin/server/endpoint`, `/api/admin/server/firewall` | `src/ops/server.rs`, `src/server_api.rs`, `src/endpoint.rs`, `src/host/firewall.rs` |

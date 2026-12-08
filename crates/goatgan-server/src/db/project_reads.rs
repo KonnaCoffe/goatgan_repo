@@ -22,7 +22,19 @@ pub struct ProjectRow {
     /// Versions with files.
     pub versions: i64,
 }
-from_row!(ProjectRow { id, repo_id, project_key, scope, name, description, license, homepage, created_at, updated_at, versions });
+from_row!(ProjectRow {
+    id,
+    repo_id,
+    project_key,
+    scope,
+    name,
+    description,
+    license,
+    homepage,
+    created_at,
+    updated_at,
+    versions
+});
 
 #[derive(Debug, Clone)]
 pub struct VersionRow {
@@ -35,7 +47,16 @@ pub struct VersionRow {
     pub files: i64,
     pub size: i64,
 }
-from_row!(VersionRow { id, project_id, version, release_type, created_at, updated_at, files, size });
+from_row!(VersionRow {
+    id,
+    project_id,
+    version,
+    release_type,
+    created_at,
+    updated_at,
+    files,
+    size
+});
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -72,7 +93,12 @@ pub struct TreeEntry {
     pub size: i64,
     pub stored_at: i64,
 }
-from_row!(TreeEntry { name, files, size, stored_at });
+from_row!(TreeEntry {
+    name,
+    files,
+    size,
+    stored_at
+});
 
 /// A search hit: one version.
 #[derive(Debug, Clone)]
@@ -89,7 +115,19 @@ pub struct HitRow {
     pub created_at: i64,
     pub updated_at: i64,
 }
-from_row!(HitRow { repo, format, project_key, scope, name, description, license, version, release_type, created_at, updated_at });
+from_row!(HitRow {
+    repo,
+    format,
+    project_key,
+    scope,
+    name,
+    description,
+    license,
+    version,
+    release_type,
+    created_at,
+    updated_at
+});
 
 const PROJECT_COLS: &str = "p.id, p.repo_id, p.project_key, p.scope, p.name, p.description, \
     p.license, p.homepage, p.created_at, p.updated_at, \

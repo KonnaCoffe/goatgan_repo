@@ -1,5 +1,10 @@
 //! Work that runs as a job: cache invalidation and imports.
 
+use goatgan_formats::npm::{semver, tarball};
+use tokio_util::io::ReaderStream;
+
+use crate::auth::Principal;
+use crate::service::Incoming;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -205,14 +210,18 @@ pub async fn import_archive(
         .uploads
         .take(upload_id.trim())
         .ok_or_else(|| not_found("no such upload (it may have expired or been imported)"))?;
+    let Some(kind) = up.kind else {
+        svc.uploads.restore(upload_id.trim(), up);
+        return Err(bad("the upload is neither a zip nor a tar.gz archive"));
+    };
     let detail = if up.name.is_empty() {
-        format!("{} upload", up.kind.as_str())
+        format!("{} upload", kind.as_str())
     } else {
         up.name.clone()
     };
     svc.audit(who, "import.archive", &format!("{repo}: {detail}"))
         .await;
-    let src = Source::Archive(up.path.to_path_buf(), up.kind);
+    let src = Source::Archive(up.path.to_path_buf(), kind);
     Ok(start_import(
         svc,
         who,
@@ -223,6 +232,152 @@ pub async fn import_archive(
         strip,
         Some(up.path),
     ))
+}
+
+/// How [`register`] places an uploaded file.
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+#[serde(tag = "as", rename_all = "lowercase")]
+pub enum Placement {
+    /// Publish an npm package tarball.
+    Npm,
+    /// Place by Maven coordinates.
+    Maven {
+        #[serde(flatten)]
+        coords: MavenCoords,
+    },
+    /// Store at a path in the repository.
+    Path { path: String },
+}
+
+/// Registers one uploaded file into a hosted repository and returns what was
+/// stored. The upload is used up only when this succeeds.
+pub async fn register(
+    svc: &Arc<Service>,
+    user: &Principal,
+    repo: &str,
+    upload_id: &str,
+    placement: Placement,
+) -> OpResult<Vec<String>> {
+    let r = hosted(svc, repo)?;
+    let id = upload_id.trim();
+    let up = svc
+        .uploads
+        .take(id)
+        .ok_or_else(|| not_found("no such upload (it may have expired or been used)"))?;
+    let done = place(svc, user, &r, &up.path, placement).await;
+    if done.is_err() {
+        svc.uploads.restore(id, up);
+    }
+    done
+}
+
+async fn place(
+    svc: &Arc<Service>,
+    user: &Principal,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+    placement: Placement,
+) -> OpResult<Vec<String>> {
+    let who = user.username.as_str();
+    let open = || async {
+        let f = tokio::fs::File::open(file)
+            .await
+            .map_err(anyhow::Error::from)?;
+        Ok::<_, Error>(ReaderStream::new(f))
+    };
+    match placement {
+        Placement::Npm => publish_npm(svc, user, r, file).await,
+        Placement::Maven { coords } => upload_maven(svc, who, &r.name, coords, open().await?).await,
+        Placement::Path { path } => {
+            let path = path.trim().trim_start_matches('/').to_string();
+            if path.is_empty() || path.split('/').any(|p| matches!(p, "" | "." | "..")) {
+                return Err(bad("invalid path"));
+            }
+            svc.put(r, &path, open().await?, "upload").await?;
+            svc.audit(who, "asset.put", &format!("{}/{path}", r.name))
+                .await;
+            publish_upsert(svc, r).await;
+            Ok(vec![path])
+        }
+    }
+}
+
+/// Publishes a package tarball the way `npm publish` does.
+async fn publish_npm(
+    svc: &Arc<Service>,
+    user: &Principal,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+) -> OpResult<Vec<String>> {
+    if r.format.name() != "npm" {
+        return Err(bad("not an npm repository"));
+    }
+    let source = file.to_path_buf();
+    let manifest = tokio::task::spawn_blocking(move || tarball::manifest(&source))
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or_else(|| bad("not an npm package tarball"))?;
+    // `latest` moves only forward, and never to a prerelease.
+    let current = match svc
+        .get(r, &format!("{}/packument.json", manifest.name))
+        .await
+    {
+        Ok(found) => serde_json::from_slice::<serde_json::Value>(&found.into_bytes().await?)
+            .ok()
+            .and_then(|d| d["dist-tags"]["latest"].as_str().map(String::from)),
+        Err(Error::NotFound) => None,
+        Err(e) => return Err(e.into()),
+    };
+    let latest = !semver::is_prerelease(&manifest.version)
+        && current.is_none_or(|c| semver::compare(&manifest.version, &c).is_gt());
+
+    let doc = tempfile::NamedTempFile::new_in(svc.spool_dir()).map_err(anyhow::Error::from)?;
+    let (name, version) = (manifest.name.clone(), manifest.version.clone());
+    let (source, mut out) = (
+        file.to_path_buf(),
+        doc.reopen().map_err(anyhow::Error::from)?,
+    );
+    tokio::task::spawn_blocking(move || {
+        tarball::publish_document(&manifest, &source, latest, &mut out)
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+    .map_err(anyhow::Error::from)?;
+    let body = tokio::fs::File::open(doc.path())
+        .await
+        .map_err(anyhow::Error::from)?;
+    let incoming = Incoming {
+        method: "PUT",
+        path: &name,
+        query: "",
+        headers: Vec::new(),
+        base_url: "",
+        username: &user.username,
+        user: Some(user),
+    };
+    let answer = svc
+        .intercept(r, &incoming, ReaderStream::new(body))
+        .await?
+        .map(|(resp, _)| resp);
+    match answer {
+        Some(resp) if resp.status < 300 => {}
+        Some(resp) => {
+            let why = serde_json::from_slice::<serde_json::Value>(&resp.body)
+                .ok()
+                .and_then(|v| v["error"].as_str().map(String::from))
+                .unwrap_or_else(|| format!("publish failed ({})", resp.status));
+            return Err(bad(why));
+        }
+        None => return Err(bad("not an npm repository")),
+    }
+    svc.audit(
+        &user.username,
+        "asset.put",
+        &format!("{}/{name}@{version}", r.name),
+    )
+    .await;
+    publish_upsert(svc, r).await;
+    Ok(vec![format!("{name}@{version}")])
 }
 
 /// Most paths one [`prefetch`] takes.
@@ -297,7 +452,7 @@ pub async fn prefetch(
 }
 
 /// Maven coordinates for [`upload_maven`].
-#[derive(Debug, Default, serde::Deserialize, utoipa::IntoParams)]
+#[derive(Debug, Default, serde::Deserialize, utoipa::IntoParams, utoipa::ToSchema)]
 #[into_params(parameter_in = Query)]
 #[serde(rename_all = "camelCase")]
 pub struct MavenCoords {

@@ -360,6 +360,22 @@ fn routes() -> Vec<Route> {
             SYSTEM
         ),
         route!(
+            "DELETE",
+            "/api/admin/uploads/{id}",
+            "/api/admin/uploads/none",
+            none,
+            [["repo:edit"]],
+            SYSTEM
+        ),
+        route!(
+            "POST",
+            "/api/admin/uploads/{id}/register",
+            "/api/admin/uploads/none/register",
+            || json!({ "repo": "a", "as": "path", "path": "f.txt" }),
+            [["repo:edit"], ["write"]],
+            SYSTEM
+        ),
+        route!(
             "GET",
             "/api/admin/bundles",
             "/api/admin/bundles",
@@ -1225,11 +1241,18 @@ async fn repository_scopes_stay_in_their_repository() {
         json!({ "name": "c", "format": "raw", "kind": "hosted" }),
     )
     .await;
-    // The upload store is shared; the import into a repository is what is checked.
+    // The upload store is shared; what goes into a repository is what is checked.
     let s = e
         .status("POST", "/api/admin/uploads", &edit_a, json!("not a zip"))
         .await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(s, StatusCode::CREATED);
+    e.forbidden(
+        "POST",
+        "/api/admin/uploads/none/register",
+        &edit_a,
+        json!({ "repo": "b", "as": "path", "path": "f.txt" }),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -1315,6 +1338,14 @@ async fn scheduling_a_cleanup_takes_the_write_scope() {
     kept["anonymousRead"] = json!(true);
     e.ok("PUT", uri, &edit, kept).await;
     e.ok("PUT", uri, &edit, json!({ "proxy": proxy })).await;
+}
+
+#[tokio::test]
+async fn detaching_a_deleted_repository_needs_edit_rights_too() {
+    let e = world().await;
+    let delete = e.token("system_manager", &["repo:delete"]).await;
+    e.forbidden("DELETE", "/api/admin/repos/a?detach=true", &delete, Value::Null)
+        .await;
 }
 
 #[tokio::test]

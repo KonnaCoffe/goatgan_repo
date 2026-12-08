@@ -34,7 +34,11 @@ const TABLES: &[Table] = &[
     t("repo_permissions", &["user_id", "repo_id"], false),
     t("audit_log", &["id"], true),
     t("password_resets", &["token_hash"], false),
-    t("cargo_crate_owners", &["repo_id", "crate", "user_id"], false),
+    t(
+        "cargo_crate_owners",
+        &["repo_id", "crate", "user_id"],
+        false,
+    ),
     t("cargo_crates", &["repo_id", "crate"], false),
     t("oci_referrers", &["asset_id"], false),
     t("projects", &["id"], true),
@@ -91,7 +95,10 @@ pub async fn copy(from: &Db, to: &Db) -> anyhow::Result<Vec<(&'static str, i64)>
         let (n,): (i64,) = q(format!("SELECT COUNT(*) FROM {table}"))
             .fetch_one(&to.pool)
             .await?;
-        anyhow::ensure!(n == 0, "the target database is not empty ({table} has {n} rows)");
+        anyhow::ensure!(
+            n == 0,
+            "the target database is not empty ({table} has {n} rows)"
+        );
     }
     let d = to.dialect();
     let mut tx = to.pool.begin(true).await?;
@@ -117,7 +124,11 @@ pub async fn copy(from: &Db, to: &Db) -> anyhow::Result<Vec<(&'static str, i64)>
                 for i in 0..table.key.len() {
                     for k in &table.key[..=i] {
                         let col = k.trim_matches('"');
-                        let pos = r.columns().iter().position(|c| c.eq_ignore_ascii_case(col)).context("key column")?;
+                        let pos = r
+                            .columns()
+                            .iter()
+                            .position(|c| c.eq_ignore_ascii_case(col))
+                            .context("key column")?;
                         args.push(arg(col, &r.values()[pos]));
                     }
                 }

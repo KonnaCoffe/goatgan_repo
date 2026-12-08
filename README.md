@@ -202,7 +202,7 @@ $env:GOATGAN_MSI="<.msi>"; cargo build --release -p goatgan-setup   # setup.exe 
 | [`crates/goatgan-formats`](crates/goatgan-formats) | Format implementations; no HTTP, no database |
 | [`crates/goatgan-server`](crates/goatgan-server) | Config, database, auth, HTTP API, console and the `goatgan` binary |
 | [`formats/`](formats) | Built-in rulesets |
-| [`docs/`](docs) | [Architecture](docs/architecture.md) (Korean), [console protocol](docs/control-ui.md) |
+| [`docs/`](docs) | [Architecture](docs/architecture.md) (Korean), [console protocol](docs/control-ui.md), [collecting dependencies for air-gapped sites](docs/offline-dependencies.md) (Korean) |
 
 ## Roadmap
 

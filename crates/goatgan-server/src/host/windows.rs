@@ -692,6 +692,9 @@ mod tests {
         assert!(granted.success());
         assert!(changeable_by_others(open.path()).unwrap().is_some());
         let windir = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
-        assert_eq!(changeable_by_others(&windir.join("System32")).unwrap(), None);
+        assert_eq!(
+            changeable_by_others(&windir.join("System32")).unwrap(),
+            None
+        );
     }
 }

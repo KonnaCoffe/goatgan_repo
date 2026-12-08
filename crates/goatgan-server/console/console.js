@@ -683,7 +683,7 @@ function repoFiles(r) {
       el("button", { type: "button", class: "btn danger solid", "data-mut": "", onclick: (e) => act(e.currentTarget, () => send("assets.delete", { repo: r.name, path: S.ui.del.path }), isProxy ? tr("캐시에서 뺐어요.") : S.ui.del.tag ? tr("태그를 지웠어요.") : tr("파일을 지웠어요.")).then(() => { S.ui.del = null; renderSide(); }) }, isProxy ? tr("캐시에서 빼기") : tr("지우기")),
       el("button", { type: "button", class: "btn", onclick: () => { S.ui.del = null; renderSide(); } }, tr("취소")))) : null;
   const empty = el("div", { class: "empty" }, el("img", { class: "art", src: "brand/empty.webp", alt: "" }), el("b", {}, isProxy ? tr("아직 캐시한 파일이 없어요") : tr("아직 파일이 없어요")),
-    isProxy ? tr("클라이언트가 이 저장소로 받으면 여기에 쌓여요.") : UPLOADABLE.includes(r.format) ? tr("올리기 탭이나 반입 메뉴에서 파일을 넣을 수 있어요.") : tr("클라이언트 설정 탭의 명령으로 배포하면 여기에 나와요."));
+    isProxy ? tr("클라이언트가 이 저장소로 받으면 여기에 쌓여요.") : UPLOADABLE.includes(r.format) ? tr("올리기 탭이나 파일 등록 메뉴에서 파일을 넣을 수 있어요.") : tr("클라이언트 설정 탭의 명령으로 배포하면 여기에 나와요."));
   if (!data.entries.length) return sec(null, crumb, empty);
   // 이미지 폴더(_tags가 있는 곳)에서는 태그를 먼저 보여주고, 다이제스트로 저장한 내용은 아래에 둬요.
   const image = r.format === "docker" && data.entries.some((x) => x.dir && x.name === "_tags") ? prefix.replace(/\/$/, "") : null;
@@ -707,70 +707,9 @@ const originText = (x) => x.origin === "proxy" ? tr("원격에서 받음") : x.o
 function askDelete(r, x, label) { S.ui.del = { repo: r.name, path: x.path, name: label || x.name, tag: !!x.tag }; renderSide(); }
 
 function repoUpload(r) {
-  const k = `up.${r.name}.`;
-  const maven = r.format === "maven2";
-  const mode = maven ? draft(k + "mode", "coords") : "path";
-  const fileInput = el("input", { type: "file", class: "in", id: "upFile", onchange: (e) => { S.ui.file = e.target.files[0] || null; const f = S.ui.file; if (f && mode === "coords") guessCoords(k, f.name); if (f && mode === "path" && !S.draft[k + "path"]) S.draft[k + "path"] = f.name; renderSide(); } });
-  const fname = S.ui.file ? `${S.ui.file.name}, ${fmtBytes(S.ui.file.size)}` : null;
-  const target = uploadPath(k, mode);
-  const fields = mode === "coords" ? [
-    el("div", { class: "inline" }, field(tr("그룹 ID"), input(k + "g", { placeholder: "com.goatgan.billing" })), field(tr("아티팩트 ID"), input(k + "a", { placeholder: "billing-api" }))),
-    el("div", { class: "inline" }, field(tr("버전"), input(k + "v", { placeholder: "1.4.1" })), field(tr("패키징"), input(k + "p", {}, "jar")), field(tr("분류자"), input(k + "c", { placeholder: "sources" }))),
-    checkbox(k + "pom", tr("pom 파일이 없으면 만들어 넣기"), true),
-  ] : [field(tr("저장소 안 경로"), input(k + "path", { placeholder: maven ? "com/goatgan/x/1.0/x-1.0.jar" : "tools/agent/agent-1.2.1.msi", spellcheck: "false" }))];
-  return [
-    sec(null,
-      maven ? el("div", { class: "seg", role: "radiogroup", "aria-label": tr("올리는 방식"), style: "margin-bottom:14px" },
-        [["coords", tr("Maven 좌표로")], ["path", tr("경로를 직접")]].map(([v, l]) => el("button", { type: "button", role: "radio", "aria-checked": String(mode === v), onclick: () => { S.draft[k + "mode"] = v; renderSide(); } }, l))) : null,
-      field(trx("파일|한 개"), fileInput, fname),
-      ...fields,
-      target ? el("p", { class: "note mono", style: "overflow-wrap:anywhere" }, `/repository/${r.name}/${target}`) : null,
-      S.ui.upProg != null ? el("div", { class: "progress" }, el("i", { style: `width:${(S.ui.upProg * 100).toFixed(0)}%` })) : null,
-      el("div", { class: "inline", style: "margin-top:12px" },
-        el("button", { type: "button", class: "btn primary", "data-mut": "", disabled: !S.ui.file || !target || S.ui.upProg != null, onclick: () => doUpload(r, k, target) }, tr("올리기")))),
-    sec(tr("묶음으로 넣기"), el("p", { class: "note", style: "margin:0" }, tr("zip이나 서버 폴더에 든 파일을 한 번에 넣으려면") + " ", el("a", { href: `#/imports`, style: "color:var(--accent)" }, tr("반입 메뉴")), tr("를 써요."))),
-  ];
-}
-function guessCoords(k, name) {
-  const m = name.match(/^(.+?)-(\d[\w.\-]*?)(?:-(sources|javadoc|tests))?\.(jar|war|pom|zip|aar)$/);
-  if (!m) return;
-  if (!S.draft[k + "a"]) S.draft[k + "a"] = m[1];
-  if (!S.draft[k + "v"]) S.draft[k + "v"] = m[2];
-  S.draft[k + "c"] = m[3] || ""; S.draft[k + "p"] = m[4];
-}
-function uploadPath(k, mode) {
-  if (mode === "path") return (S.draft[k + "path"] || "").trim().replace(/^\/+/, "");
-  const g = (S.draft[k + "g"] || "").trim(), a = (S.draft[k + "a"] || "").trim(), v = (S.draft[k + "v"] || "").trim();
-  if (!g || !a || !v) return "";
-  const c = (S.draft[k + "c"] || "").trim(), p = (S.draft[k + "p"] || "jar").trim();
-  return `${g.replace(/\./g, "/")}/${a}/${v}/${a}-${v}${c ? "-" + c : ""}.${p}`;
-}
-/* 파일 본문은 HTTP로 보내요(문서 4.4). 진행률은 XHR 업로드 이벤트로 그려요.
- * 경로를 직접 적으면 PUT /repository/{repo}/{path}, Maven 좌표면 서버가 경로와 pom을 만들어 주는
- * POST /api/admin/repos/{name}/upload/maven이에요. */
-async function doUpload(r, k, path) {
-  const f = S.ui.file;
-  const coords = r.format === "maven2" && S.draft[k + "mode"] !== "path";
-  const onProgress = (p) => { S.ui.upProg = p; const bar = document.querySelector("#side .progress i"); if (bar) bar.style.width = `${(p * 100).toFixed(0)}%`; };
-  S.ui.upProg = 0; renderSide();
-  try {
-    let pom = false;
-    if (coords) {
-      const q = new URLSearchParams({
-        groupId: (S.draft[k + "g"] || "").trim(), artifactId: (S.draft[k + "a"] || "").trim(), version: (S.draft[k + "v"] || "").trim(),
-        packaging: (S.draft[k + "p"] || "jar").trim() || "jar", generatePom: String(!!draft(k + "pom", true)),
-      });
-      const c = (S.draft[k + "c"] || "").trim(); if (c) q.set("classifier", c);
-      const res = await xhrSend("POST", `/api/admin/repos/${encodeURIComponent(r.name)}/upload/maven?${q}`, f, onProgress);
-      pom = (res?.paths || []).some((p) => p.endsWith(".pom") && p !== path);
-    } else {
-      await xhrSend("PUT", `/repository/${encodeURIComponent(r.name)}/${path.split("/").map(encodeURIComponent).join("/")}`, f, onProgress);
-    }
-    toast(tr("{file} 파일을 올렸어요.", { file: path.split("/").pop() }) + (pom ? " " + tr("pom도 같이 넣었어요.") : ""));
-    S.ui.file = null; clearDraft(k + "path"); clearDraft(k + "v"); clearDraft(k + "c");
-    invalidateListing(r.name);
-  } catch (e) { if (e) toast(e.message || tr("올리지 못했어요."), true); }
-  S.ui.upProg = null; renderSide();
+  return sec(null,
+    el("p", { class: "note", style: "margin:0 0 12px" }, tr("파일 등록 화면에 파일을 놓으면 종류를 알아보고 넣을 곳을 정해 줘요.")),
+    el("button", { type: "button", class: "btn primary", "data-mut": "", onclick: () => { S.ui.regRepo = r.name; go("#/imports"); } }, tr("{repo}에 파일 등록", { repo: r.name })));
 }
 /* 업로드 응답의 상태 코드를 한국어로 바꿔요. 401이면 로그인이 끝난 거라 로그인 화면으로 가요. */
 const UPLOAD_ERR = {
@@ -998,7 +937,7 @@ async function previewCleanup(btn, r, policy, dirty) {
   if (d) { S.ui.clPlan = { repo: r.name, policy, dirty, data: d }; renderSide(); }
 }
 async function runCleanup(btn, r, plan) {
-  const ok = await act(btn, () => send("cleanup.run", { repo: r.name, policy: plan.policy }), tr("정리를 시작했어요. 반입 메뉴의 작업 목록에서도 진행을 볼 수 있어요."));
+  const ok = await act(btn, () => send("cleanup.run", { repo: r.name, policy: plan.policy }), tr("정리를 시작했어요. 파일 등록 메뉴의 작업 목록에서도 진행을 볼 수 있어요."));
   if (ok) { S.ui.clPlan = null; renderSide(); }
 }
 
@@ -1066,10 +1005,16 @@ function repoSettings(r) {
 
   const delK = `del.${r.name}`;
   const typed = draft(delK, "");
+  const groups = [...S.repos.values()].filter((g) => g.settings.group?.members.includes(r.name));
+  const lone = groups.filter((g) => g.settings.group.members.length === 1).map((g) => g.name);
+  const detach = !!draft(delK + ".detach", false);
   const danger = sec(tr("저장소 삭제"),
     el("p", { class: "note", style: "margin:0 0 10px" }, r.kind === "group" ? tr("group만 지워요. 멤버 저장소와 파일은 그대로예요.") : tr("파일 {count}개, {size}가 함께 지워져요. 되돌릴 수 없어요.", { ...cnt(r.cache.assets), size: fmtBytes(r.cache.bytes) })),
+    r.configured ? el("p", { class: "err" }, tr("설정 파일의 repositories에 있는 저장소예요. 설정 파일에서도 빼지 않으면 서버를 다시 시작할 때 빈 저장소로 다시 만들어져요.")) : null,
+    lone.length ? el("p", { class: "err" }, tr("{groups} group의 유일한 멤버라서 지울 수 없어요. 그 group에 다른 멤버를 넣거나 group을 먼저 지워 주세요.", { groups: lone.join(", ") }))
+      : groups.length ? checkbox(delK + ".detach", tr("{groups} group에서 빼고 지우기", { groups: groups.map((g) => g.name).join(", ") }), false) : null,
     field(tr("지우려면 {name}을 그대로 적어 주세요", { name: r.name }), input(delK, { autocomplete: "off", spellcheck: "false" })),
-    el("button", { type: "button", class: "btn danger solid", "data-mut": "", disabled: typed !== r.name, onclick: (e) => act(e.currentTarget, () => send("repo.delete", { name: r.name }), tr("{name} 저장소를 지웠어요.", { name: r.name })) }, tr("저장소 삭제")));
+    el("button", { type: "button", class: "btn danger solid", "data-mut": "", disabled: typed !== r.name || lone.length > 0 || (groups.length > 0 && !detach), onclick: (e) => act(e.currentTarget, () => send("repo.delete", { name: r.name, detach }), tr("{name} 저장소를 지웠어요.", { name: r.name })) }, tr("저장소 삭제")));
   return [sec(null, parts), repoState(r), danger];
 }
 /* 비활성화는 되돌릴 수 있지만 바로 클라이언트가 실패하니 한 번 더 눌러요. 설정 저장과 따로 repo.setActive를 보내요. */
@@ -1479,50 +1424,168 @@ function jobRow(j, link) {
       : el("span", { class: "st m", style: `--c:${j.state === "done" ? "var(--ok)" : j.state === "failed" ? "var(--bad)" : "var(--idle)"}`, title: j.error || null }, j.state === "done" ? jobDone(j) : j.state === "failed" ? tr("실패") : tr("멈춤, {count}개 처리", cnt(j.done))),
     el("span", { class: "m num" }, j.state === "running" ? el("button", { type: "button", class: "btn", "data-mut": "", onclick: (e) => { e.stopPropagation(); act(e.currentTarget, () => send("jobs.cancel", { jobId: j.id })); } }, tr("멈추기")) : fmtAgo(j.finishedAt || j.startedAt)));
 }
+/* ---------- 파일 등록 ----------
+ * 놓은 파일은 먼저 POST /api/admin/uploads로 올리고, 서버가 알려 준 종류에 맞춰 넣을 곳과 이름을 정해요.
+ * 압축 묶음은 import.archive 작업으로, 나머지는 POST /api/admin/uploads/{id}/register로 등록해요. */
+let regSeq = 0;
+const regItems = () => (S.ui.reg ||= []);
+const REG_KIND = { npm: "npm 패키지", maven: "Maven 파일", archive: "저장소 묶음", file: "일반 파일" };
+function regRepos(it) {
+  const formats = [...S.repos.values()].filter((r) => r.kind === "hosted" && r.format !== "docker");
+  const type = it.det?.type;
+  if (type === "npm") return formats.filter((r) => r.format === "npm");
+  if (type === "archive") return formats;
+  if (type === "maven") return formats.filter((r) => r.format === "maven2" || r.format === "raw");
+  return formats.filter((r) => r.format !== "npm");
+}
+const regKey = (it, name) => `reg.${it.id}.${name}`;
+const regVal = (it, name) => (S.draft[regKey(it, name)] || "").trim();
+function regRepo(it) {
+  const list = regRepos(it);
+  const chosen = list.find((r) => r.name === S.draft[regKey(it, "repo")]);
+  /* Maven 파일과 Maven 배치 묶음은 maven2 저장소를 먼저 골라요. SNAPSHOT은 이름에 snapshot이 든 저장소예요. */
+  const hint = it.det?.type === "archive" ? it.det.sample.join(" ") : `${it.file.name} ${it.det?.version || ""}`;
+  const maven = it.det?.type === "maven" || /\.(pom|jar)(\s|$)/.test(hint);
+  const preferred = maven ? list.filter((r) => r.format === "maven2") : [];
+  const snapshot = /SNAPSHOT/.test(hint);
+  return chosen || list.find((r) => r.name === S.ui.regRepo) || preferred.find((r) => /snapshot/i.test(r.name) === snapshot) || preferred[0] || list[0] || null;
+}
+function regSetCoords(it) {
+  const m = it.file.name.match(/^(.+?)-(\d[\w.\-]*?)(?:-(sources|javadoc|tests))?\.(jar|war|pom|aar)$/);
+  const d = it.det;
+  S.draft[regKey(it, "g")] = d.groupId || "";
+  S.draft[regKey(it, "a")] = d.artifactId || (m ? m[1] : "");
+  S.draft[regKey(it, "v")] = d.version || (m ? m[2] : "");
+  /* 파일 이름에서 좌표 뒤에 남는 부분이 분류자예요. */
+  const base = `${S.draft[regKey(it, "a")]}-${S.draft[regKey(it, "v")]}`;
+  const stem = it.file.name.replace(/\.[^.]+$/, "");
+  S.draft[regKey(it, "c")] = stem.startsWith(base + "-") ? stem.slice(base.length + 1) : "";
+  S.draft[regKey(it, "p")] = (it.file.name.match(/\.([^.]+)$/) || [])[1] || "jar";
+}
+/* 쓰지 않을 업로드는 바로 지워요. 못 지워도 한 시간 뒤에 서버가 지워요. */
+function regDiscard(it) {
+  if (it.uploadId && it.state !== "done") api("DELETE", `/api/admin/uploads/${encodeURIComponent(it.uploadId)}`).catch(() => {});
+  it.removed = true;
+}
+async function regUpload(it) {
+  it.state = "uploading"; it.error = null; renderMain();
+  try {
+    const up = await xhrSend("POST", `/api/admin/uploads?name=${encodeURIComponent(it.file.name)}`, it.file, (p) => { const bar = document.querySelector(`#reg-${it.id} i`); if (bar) bar.style.width = `${(p * 100).toFixed(0)}%`; });
+    it.uploadId = up.uploadId; it.det = up.detected; it.state = "ready";
+    /* 올리는 동안 목록에서 뺐으면 도착한 파일도 지워요. */
+    if (it.removed) { regDiscard(it); return; }
+    if (it.det.type === "maven") regSetCoords(it);
+    if (it.det.type === "file" || it.det.type === "maven") S.draft[regKey(it, "path")] ||= it.file.name;
+  } catch (e) { it.state = "failed"; it.error = e?.message || tr("올리지 못했어요."); }
+  renderMain();
+}
+function regAdd(files) {
+  for (const file of files) { const it = { id: ++regSeq, file }; regItems().push(it); regUpload(it); }
+}
+function regPlacement(it, repo) {
+  if (it.det.type === "npm") return { as: "npm" };
+  if (repo.format === "maven2") {
+    const [groupId, artifactId, version] = ["g", "a", "v"].map((n) => regVal(it, n));
+    if (!groupId || !artifactId || !version) return null;
+    return { as: "maven", groupId, artifactId, version, packaging: regVal(it, "p") || "jar", classifier: regVal(it, "c"), generatePom: !!draft(regKey(it, "pom"), true) };
+  }
+  const path = regVal(it, "path") || it.file.name;
+  return { as: "path", path };
+}
+async function regOne(it, retry = true) {
+  const repo = regRepo(it);
+  if (!repo) { it.error = tr("이 파일을 넣을 hosted 저장소가 없어요."); return; }
+  try {
+    if (it.det.type === "archive") {
+      await send("import.archive", { repo: repo.name, uploadId: it.uploadId, strip: Number(regVal(it, "strip")) || 0 });
+      it.result = tr("{repo}에 반입을 시작했어요. 아래 작업에서 결과를 확인해요.", { repo: repo.name });
+    } else {
+      const placement = regPlacement(it, repo);
+      if (!placement) { it.error = tr("그룹 ID, 아티팩트 ID, 버전을 채워 주세요."); return; }
+      await xhrSend("POST", `/api/admin/uploads/${encodeURIComponent(it.uploadId)}/register`, JSON.stringify({ repo: repo.name, ...placement }));
+      it.result = tr("{repo}에 등록했어요.", { repo: repo.name });
+      invalidateListing(repo.name);
+    }
+    it.state = "done"; it.error = null;
+  } catch (e) {
+    /* 한 시간이 지나 지워진 업로드는 한 번 다시 올려요. */
+    if (retry && (e?.status === 404 || e?.code === "not_found")) { await regUpload(it); return it.state === "ready" ? regOne(it, false) : undefined; }
+    let why = null; try { why = JSON.parse(e.text).error; } catch {}
+    it.error = (e?.status !== 409 && why) || e?.message || tr("등록하지 못했어요.");
+  }
+}
+async function regRun() {
+  S.ui.regBusy = true; renderMain();
+  for (const it of regItems().filter((x) => x.state === "ready")) { await regOne(it); renderMain(); }
+  S.ui.regBusy = false; renderMain();
+}
+function regFields(it, repo) {
+  const k = (n) => regKey(it, n);
+  const small = (name, label, extra = {}) => field(label, input(k(name), { spellcheck: "false", ...extra }));
+  if (it.det.type === "npm") return el("span", { class: "mono" }, `${it.det.name} ${it.det.version}`);
+  if (it.det.type === "archive") return [el("small", { class: "mono", style: "display:block;white-space:normal" }, it.det.sample.slice(0, 2).join(", ")), small("strip", tr("앞에서 뺄 폴더 수"), { type: "number", min: "0", placeholder: "0" })];
+  if (repo?.format === "maven2") return [
+    el("div", { class: "inline" }, small("g", tr("그룹 ID")), small("a", tr("아티팩트 ID"))),
+    el("div", { class: "inline" }, small("v", tr("버전")), small("p", tr("패키징")), small("c", tr("분류자"))),
+    checkbox(k("pom"), tr("pom 파일이 없으면 만들어 넣기"), true)];
+  return small("path", tr("저장소 안 경로"));
+}
+function regRow(it) {
+  const remove = el("button", { type: "button", class: "btn ghost", "aria-label": tr("목록에서 빼기"), title: tr("목록에서 빼기"), onclick: () => { regDiscard(it); S.ui.reg = regItems().filter((x) => x !== it); clearDraft(`reg.${it.id}.`); renderMain(); } }, icon("x"));
+  const head = el("div", { class: "reg-name" }, el("b", {}, it.file.name), el("small", {}, fmtBytes(it.file.size), it.det ? `, ${tr(REG_KIND[it.det.type])}` : "", it.det?.type === "archive" ? `, ${tr("파일 {count}개", cnt(it.det.files))}` : ""));
+  let body;
+  if (it.state === "uploading") body = [el("div", { class: "progress", id: `reg-${it.id}` }, el("i", { style: "width:0%" }))];
+  else if (it.state === "done") body = [el("span", { class: "st", style: "--c:var(--ok)" }, it.result)];
+  else if (!it.det) body = [el("button", { type: "button", class: "btn", "data-mut": "", onclick: () => regUpload(it) }, tr("다시 올리기"))];
+  else {
+    const repo = regRepo(it);
+    body = [
+      repo ? field(tr("넣을 저장소"), select(regKey(it, "repo"), regRepos(it).map((r) => [r.name, `${r.name}, ${r.format}`]), repo.name, () => renderMain()))
+        : el("p", { class: "err" }, tr("이 파일을 넣을 hosted 저장소가 없어요.")),
+      el("div", { class: "reg-fields" }, regFields(it, repo))];
+  }
+  return el("div", { class: "reg-row" }, head, el("div", { class: "reg-body" }, body, it.error ? el("p", { class: "err" }, it.error) : null), remove);
+}
+function regBox() {
+  const items = regItems();
+  const ready = items.filter((x) => x.state === "ready").length;
+  const pick = el("input", { type: "file", multiple: true, hidden: "", id: "regFile", onchange: (e) => { regAdd([...e.target.files]); e.target.value = ""; } });
+  const over = (on) => (e) => { e.preventDefault(); e.currentTarget.classList.toggle("over", on); };
+  return el("div", { class: "sec" },
+    el("div", { class: "drop", ondragover: over(true), ondragleave: over(false), ondrop: (e) => { over(false)(e); regAdd([...e.dataTransfer.files]); } },
+      el("b", {}, tr("파일을 여기에 놓거나 선택해요")),
+      el("small", {}, tr("jar, pom, npm 패키지, 저장소 묶음(zip, tar.gz). 여러 개를 함께 넣을 수 있어요.")),
+      el("button", { type: "button", class: "btn", "data-mut": "", onclick: () => pick.click() }, tr("파일 선택")), pick),
+    items.map(regRow),
+    items.length ? el("div", { class: "inline", style: "justify-content:flex-end;margin-top:12px" },
+      el("button", { type: "button", class: "btn", onclick: () => { for (const it of items) { regDiscard(it); clearDraft(`reg.${it.id}.`); } S.ui.reg = []; renderMain(); } }, tr("비우기")),
+      el("button", { type: "button", class: "btn primary", "data-mut": "", disabled: !ready || S.ui.regBusy, onclick: regRun }, tr("{count}개 등록", cnt(ready)))) : null);
+}
 PAGES.imports = {
   main() {
     const jobs = [...S.jobs.values()].reverse();
     const rows = jobs.map((j) => jobRow(j, true));
-    return [bar(tr("반입과 작업")), scroll(rows.length ? rows : el("div", { class: "empty" }, el("b", {}, tr("아직 작업이 없어요")), tr("오른쪽에서 zip 파일이나 서버 폴더를 저장소에 넣을 수 있어요. 캐시 만료, 정리, 블롭 GC, 번들 작업도 여기에 함께 쌓여요.")))];
+    return [bar(tr("파일 등록")), scroll(regBox(),
+      el("div", { class: "sec" }, el("h3", {}, tr("작업"))),
+      rows.length ? rows : el("div", { class: "empty" }, el("b", {}, tr("아직 작업이 없어요")), tr("반입, 캐시 만료, 정리, 블롭 GC, 번들 작업이 여기에 쌓여요.")))];
   },
   side() {
     const hosted = [...S.repos.values()].filter((r) => r.kind === "hosted");
-    if (!hosted.length) return [pageTop(tr("반입"), tr("새 반입")), sec(null, el("p", { class: "note" }, tr("반입할 hosted 저장소가 없어요. 저장소 메뉴에서 먼저 만들어 주세요.")))];
-    const mode = draft("imp.mode", "archive");
+    if (!hosted.length) return [pageTop(tr("파일 등록"), tr("서버 폴더 반입")), sec(null, el("p", { class: "note" }, tr("반입할 hosted 저장소가 없어요. 저장소 메뉴에서 먼저 만들어 주세요.")))];
     return [
-      pageTop(tr("반입"), tr("새 반입"), el("p", { class: "note", style: "margin:2px 0 0" }, tr("망 밖에서 받아 온 파일 묶음을 저장소에 넣어요. 다른 Goatgan 서버에서 내보낸 번들은") + " ", el("a", { href: "#/bundles/import", style: "color:var(--accent)" }, tr("망분리 번들")), tr("에서 가져와요."))),
+      pageTop(tr("파일 등록"), tr("서버 폴더 반입"), el("p", { class: "note", style: "margin:2px 0 0" }, tr("서버에 있는 폴더를 저장소에 넣어요. 다른 Goatgan 서버에서 내보낸 번들은") + " ", el("a", { href: "#/bundles/import", style: "color:var(--accent)" }, tr("망분리 번들")), tr("에서 가져와요."))),
       sec(null,
         field(tr("넣을 저장소"), select("imp.repo", hosted.map((r) => [r.name, `${r.name}, ${r.format}`]), hosted[0].name)),
-        el("div", { class: "seg", role: "radiogroup", "aria-label": tr("가져올 곳"), style: "margin-bottom:14px" },
-          [["archive", tr("zip 파일")], ["dir", tr("서버 폴더")]].map(([v, l]) => el("button", { type: "button", role: "radio", "aria-checked": String(mode === v), onclick: () => { S.draft["imp.mode"] = v; renderSide(); } }, l))),
-        mode === "archive"
-          ? field(trx("파일|한 개"), el("input", { type: "file", class: "in", id: "impFile", accept: ".zip,.tar.gz,.tgz", onchange: (e) => { S.ui.impFile = e.target.files[0] || null; renderSide(); } }), S.ui.impFile ? `${S.ui.impFile.name}, ${fmtBytes(S.ui.impFile.size)}` : ".zip, .tar.gz, .tgz")
-          : field(tr("서버의 폴더 경로"), input("imp.dir", { placeholder: "/mnt/usb/m2/repository", spellcheck: "false" }), tr("USB나 공유 폴더를 서버에 붙인 경로예요.")),
+        field(tr("서버의 폴더 경로"), input("imp.dir", { placeholder: "/mnt/usb/m2/repository", spellcheck: "false", onchange2: () => { const b = $("impStart"); if (b) b.disabled = !(S.draft["imp.dir"] || "").trim(); } }), tr("USB나 공유 폴더를 서버에 붙인 경로예요.")),
         field(tr("앞에서 뺄 폴더 수"), input("imp.strip", { type: "number", min: "0" }, "0"), tr("묶음 안 경로가 repository/com/... 처럼 시작하면 1이에요.")),
-        S.ui.impProg != null ? el("div", { class: "progress", style: "margin-bottom:12px" }, el("i", { style: `width:${(S.ui.impProg * 100).toFixed(0)}%` })) : null,
-        el("button", { type: "button", class: "btn primary", "data-mut": "", disabled: S.ui.impProg != null || (mode === "archive" ? !S.ui.impFile : !(S.draft["imp.dir"] || "").trim()), onclick: (e) => startImport(e.currentTarget, mode) }, tr("반입 시작"))),
+        el("button", { type: "button", class: "btn primary", id: "impStart", "data-mut": "", disabled: !(S.draft["imp.dir"] || "").trim(), onclick: (e) => startImport(e.currentTarget) }, tr("반입 시작"))),
     ];
   },
 };
-/* zip이나 tar.gz는 먼저 POST /api/admin/uploads로 올리고, 받은 uploadId로 import.archive를 보내요. */
-async function startImport(btn, mode) {
+async function startImport(btn) {
   const repo = draft("imp.repo"), strip = Number(draft("imp.strip", "0")) || 0;
-  let r;
-  if (mode === "archive") {
-    const f = S.ui.impFile;
-    btn.disabled = true; S.ui.impProg = 0; renderSide();
-    try {
-      const up = await xhrSend("POST", `/api/admin/uploads?name=${encodeURIComponent(f.name)}`, f, (p) => { S.ui.impProg = p; const bar = document.querySelector("#side .progress i"); if (bar) bar.style.width = `${(p * 100).toFixed(0)}%`; });
-      r = await send("import.archive", { repo, uploadId: up.uploadId, strip });
-      toast(tr("반입을 시작했어요. 왼쪽 목록에서 진행을 볼 수 있어요."));
-    } catch (e) {
-      if (e) toast(e.status === 400 && e.message === tr(UPLOAD_ERR[400]) ? tr("zip이나 tar.gz 파일이 아니에요.") : e.message || tr("반입하지 못했어요."), true);
-    }
-    S.ui.impProg = null;
-  } else {
-    r = await act(btn, () => send("import.dir", { repo, dir: S.draft["imp.dir"].trim(), strip }), tr("반입을 시작했어요. 왼쪽 목록에서 진행을 볼 수 있어요."));
-  }
-  if (r) { S.ui.impFile = null; delete S.draft["imp.dir"]; }
+  const r = await act(btn, () => send("import.dir", { repo, dir: S.draft["imp.dir"].trim(), strip }), tr("반입을 시작했어요. 작업 목록에서 진행을 볼 수 있어요."));
+  if (r) delete S.draft["imp.dir"];
   renderSide();
 }
 
@@ -1552,7 +1615,7 @@ PAGES.bundles = {
         return el("div", { class: "row" + (on ? " on" : ""), style: "grid-template-columns:18px minmax(0,1fr) 90px 90px auto", role: "link", tabindex: "0", onclick: open, onkeydown: (e) => { if (e.key === "Enter") open(); } },
           icon("file"), el("span", { class: "name mono", style: "font-weight:400;font-size:12.5px" }, b.file),
           el("span", { class: "m num" }, fmtBytes(b.size)), el("span", { class: "m num" }, fmtAgo(b.modifiedAt)), downloadBtn(b.file));
-      }) : [el("p", { class: "note", style: "padding:0 20px" }, tr("번들 폴더가 비어 있어요. 내보낸 번들과 올린 번들이 여기에 쌓여요."))]));
+      }) : [el("p", { class: "note", style: "padding:0 20px" }, tr("번들 폴더가 비어 있어요. 내보낸 번들이 여기에 쌓이고, 올린 번들은 가져오고 나면 지워져요."))]));
     return [bar(tr("망분리 번들"), el("span", { class: "m muted", style: "font-size:12.5px" }, tr("외부망 서버에서 내보내고, USB로 옮겨 내부망 서버에서 가져와요.")),
       el("span", { class: "end" }, el("a", { class: "btn", href: "#/bundles/import" }, tr("가져오기")), el("a", { class: "btn primary", href: "#/bundles/export", "data-mut": "" }, tr("내보내기")))), scroll(...body)];
   },
@@ -1620,7 +1683,7 @@ function bundleImportForm() {
   const mode = draft(k + "mode", "upload");
   const up = S.ui.biFiles || [];
   const source = mode === "upload" ? field(tr("번들 파일"), el("input", { type: "file", class: "in", id: "biFile", multiple: true, accept: ".tar", onchange: (e) => { S.ui.biFiles = [...e.target.files]; renderSide(); } }),
-      up.length ? up.map((f) => `${f.name}, ${fmtBytes(f.size)}`).join(" · ") : tr("파트가 여러 개면 모두 골라 주세요. 번들 폴더에 올린 뒤 가져와요."))
+      up.length ? up.map((f) => `${f.name}, ${fmtBytes(f.size)}`).join(" · ") : tr("파트가 여러 개면 모두 골라 주세요. 올린 파일은 다 가져오면 지우고 기록만 남겨요."))
     : mode === "folder" ? (files.length ? field(tr("번들 폴더의 파일"), select(k + "file", files.map((b) => [b.file, `${b.file}, ${fmtBytes(b.size)}`]), files[0].file), tr("파트가 여러 개면 어느 파트를 골라도 돼요."))
       : el("p", { class: "note" }, tr("번들 폴더가 비어 있어요. 파일을 올리거나 서버 경로를 적어 주세요.")))
     : field(tr("서버의 파일 경로"), input(k + "path", { placeholder: "/media/usb/goatgan-bundle-20261125-093000.part001.tar", spellcheck: "false" }), tr("USB를 서버에 붙인 경로예요. 어느 파트를 적어도 되고, 나머지 파트는 같은 폴더에 있어야 해요."));
@@ -1664,7 +1727,8 @@ async function startBundleImport(btn) {
   try {
     if (mode === "upload") {
       const files = S.ui.biFiles || [];
-      const have = new Map((S.bundles || []).map((b) => [b.file, b.size]));
+      /* 가져오면 지워지는 파일이 있어서 목록은 지금 것을 다시 받아요. */
+      const have = new Map((await send("bundle.list")).bundles.map((b) => [b.file, b.size]));
       const total = files.reduce((a, f) => a + f.size, 0) || 1;
       let sent = 0, skipped = 0;
       S.ui.biProg = 0; renderSide();
@@ -1745,6 +1809,7 @@ function importResult(head, j, r) {
     repos.length ? sec(tr("저장소별"), repos.map(([n, c]) => el("div", { class: "ev", style: "grid-template-columns:1fr auto;align-items:center" },
       el("span", {}, el("a", { href: `#/repos/${encodeURIComponent(n)}/files` }, n), c.from !== n ? el("span", { class: "muted" }, `  ← ${c.from}`) : null, el("span", { class: "muted" }, `  ${c.kind === "proxy" ? tr("캐시로") : tr("hosted로")}`)),
       el("small", { class: "num muted" }, [tr("새로 {count}", cnt(c.imported)), c.unchanged ? tr("있음 {count}", cnt(c.unchanged)) : "", c.denied ? tr("막힘 {count}", cnt(c.denied)) : "", c.failed ? tr("실패 {count}", cnt(c.failed)) : ""].filter(Boolean).join(" · "))))) : null,
+    r.removed?.length ? sec(null, el("p", { class: "note", style: "margin:0" }, tr("올린 번들 파일은 다 쓰고 지웠어요: {files}", { files: r.removed.join(", ") }))) : null,
     r.errors?.length ? sec(tr("실패한 파일"), el("pre", { class: "snip" }, r.errors.join("\n")), r.failed > r.errors.length ? el("p", { class: "note" }, tr("처음 {count}개만 보여요.", cnt(r.errors.length))) : null) : null,
   ];
 }
@@ -2477,7 +2542,7 @@ function updateHowSection(st) {
 /* =======================================================================
  * 5. 찾기 창 (⌘K)
  * ======================================================================= */
-const MENUS = [["overview", "개요"], ["live", "실시간 요청"], ["repos", "저장소"], ["imports", "반입"], ["bundles", "망분리 번들"], ["users", "사용자"], ["tokens", "토큰"], ["audit", "감사 기록"], ["settings", "네트워크와 설정"], ["update", "업데이트"]];
+const MENUS = [["overview", "개요"], ["live", "실시간 요청"], ["repos", "저장소"], ["imports", "파일 등록"], ["bundles", "망분리 번들"], ["users", "사용자"], ["tokens", "토큰"], ["audit", "감사 기록"], ["settings", "네트워크와 설정"], ["update", "업데이트"]];
 let palSel = 0;
 function palItems() {
   const q = $("palInput").value.trim().toLowerCase();

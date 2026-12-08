@@ -12,6 +12,7 @@ mod packument;
 mod scan;
 pub mod search;
 pub mod semver;
+pub mod tarball;
 
 use std::collections::HashSet;
 use std::io::{Read, Write};

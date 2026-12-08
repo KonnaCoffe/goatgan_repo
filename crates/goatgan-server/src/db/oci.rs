@@ -15,7 +15,13 @@ pub struct Referrer {
     /// A JSON object, or empty.
     pub annotations: String,
 }
-from_row!(Referrer { path, media_type, artifact_type, size, annotations });
+from_row!(Referrer {
+    path,
+    media_type,
+    artifact_type,
+    size,
+    annotations
+});
 
 impl Db {
     /// Records that the manifest stored as asset `asset_id` refers to `subject` (sha256 hex).

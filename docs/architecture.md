@@ -703,7 +703,7 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 | `GET /api/admin/repos/{name}` | `system:read` 또는 `repo:edit` | A S | |
 | `PUT /api/admin/repos/{name}` | `repo:edit` | A S | group이면 멤버 읽기, 정리 정책을 바꾸면 `write`, `docker.domain`을 바꾸면 `admin` |
 | `PUT /api/admin/repos/{name}/active` | `repo:edit` | A S | |
-| `DELETE /api/admin/repos/{name}` | `repo:delete` | A S | |
+| `DELETE /api/admin/repos/{name}` | `repo:delete` | A S | `detach=true`면 group도 고치니 `repo:edit`도 |
 | `DELETE /api/admin/repos/{name}/assets` | `repo:edit` + `write` | A S | |
 | `POST /api/admin/repos/{name}/invalidate` | `repo:edit` | A S | |
 | `POST /api/admin/repos/{name}/cleanup` (`dryRun` 포함) | `repo:edit` + `write` | A S | |
@@ -711,6 +711,8 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 | `POST /api/admin/repos/{name}/import` (`path`) | `admin` | A | 서버 파일 |
 | `POST /api/admin/repos/{name}/upload/maven` | `repo:edit` + `write` | A S | |
 | `POST /api/admin/uploads` | `repo:edit` (저장소 하나의 것도) | A S | 반입 요청에서 저장소를 다시 봐요 |
+| `DELETE /api/admin/uploads/{id}` | `repo:edit` (저장소 하나의 것도) | A S | |
+| `POST /api/admin/uploads/{id}/register` | `repo:edit` + `write` | A S | 본문의 저장소를 봐요 |
 | `GET /api/admin/bundles` | `system:read` | A S | |
 | `GET /api/admin/bundles/{file}` | `system:edit` + `read` | A S | |
 | `PUT`·`DELETE /api/admin/bundles/{file}` | `system:edit` | A S | |
@@ -1727,7 +1729,7 @@ POST /api/admin/seed[?dryRun=true]        (admin 역할만, 본문은 같은 YAM
   없으면 결과 JSON에 들어가요. REST는 응답에 들어가요.
 * `goatgan seed`는 서버가 꺼져 있을 때 써요(번들과 같은 `goatgan.lock`, 9.4). 서버가 돌고 있으면 REST를 써요. 실패한 항목이 있으면 0이 아닌 코드로 끝나요.
 * 감사 기록은 항목마다 원래 동작의 이름(`repo.create`, `user.create`, `perm.set`, `token.create`)이고, 사용자는 `cli`나 호출한 관리자예요.
-* 설정 파일의 `repositories`도 시작할 때마다 같은 코드로 적용해요(사용자 `config`). 처음 시작할 때만 만들어지고 그 뒤로는 건너뛰어요.
+* 설정 파일의 `repositories`도 시작할 때마다 같은 코드로 적용해요(사용자 `config`). 없는 이름만 만들고 있는 저장소는 건너뛰어요. 그래서 설정 파일에 있는 저장소를 지우면 다음 시작 때 빈 저장소로 다시 만들어져요.
   설정 파일에는 비밀값을 두지 않으려고 사용자·토큰은 seed 파일에만 있어요.
 
 ## 9. 망분리 이송 번들
@@ -1831,7 +1833,7 @@ proxy 캐시는 오프라인 모드에서 만료돼도 그대로 제공돼요(3�
   (`/api/admin/bundles…`, [control-ui.md](control-ui.md) 4.4). 내보내기와 가져오기는 작업 실행기에서 돌아서
   `jobs` 주제로 진행률이 보이고 취소할 수 있어요. 서버의 번들 폴더는 `<data.dir>/bundles`예요.
   내보낸 파트는 결과의 `url`(`GET /api/admin/bundles/{file}`)로 내려받고, 내부망에서는 `PUT`으로 올린 뒤
-  `bundle.import { file }`로 가져와요. 서버의 다른 폴더에 있는 번들은 `{ path }`(절대 경로)로 가져와요.
+  `bundle.import { file }`로 가져와요. 올린 파트는 다 가져오면 지우고 작업 결과와 감사 기록만 남겨요. 서버의 다른 폴더에 있는 번들은 `{ path }`(절대 경로)로 가져와요.
 * 서버가 꺼져 있을 때 쓰는 명령:
 
   ```bash

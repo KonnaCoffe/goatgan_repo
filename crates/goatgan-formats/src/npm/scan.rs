@@ -87,7 +87,9 @@ impl<R: BufRead> Scanner<R> {
             match b {
                 b'{' | b'[' => {
                     if self.stack.len() == MAX_DEPTH {
-                        return Err(format!("invalid JSON: nests deeper than {MAX_DEPTH} levels"));
+                        return Err(format!(
+                            "invalid JSON: nests deeper than {MAX_DEPTH} levels"
+                        ));
                     }
                     self.stack.push(Frame {
                         obj: b == b'{',
