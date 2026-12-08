@@ -127,6 +127,7 @@ Packages do the same for you: `sudo apt install ./goatgan_*.deb` or `sudo dnf in
 On Windows, `setup.exe` asks for the port, external URL, network mode, data folder, firewall rule and update
 options, and writes them to `goatgan.yaml`. An existing `goatgan.yaml` is kept; only **Change settings and reinstall**
 edits it, leaving the old file as `goatgan.yaml.bak`. The MSI takes the same answers as properties:
+Keys the server does not know are removed on installation, with the original kept as `goatgan.yaml.old`.
 
 ```powershell
 msiexec /i goatgan-<version>-windows-x86_64.msi /qn GOATGAN_LISTEN=9090 GOATGAN_MODE=offline
