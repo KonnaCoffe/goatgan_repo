@@ -361,6 +361,9 @@ pub fn write_config(
     replace: bool,
     open_firewall: bool,
 ) -> anyhow::Result<()> {
+    if config.exists() {
+        drop_unknown_keys(config)?;
+    }
     if config.exists() && !replace {
         println!("kept {}", config.display());
         return Ok(());
@@ -392,6 +395,21 @@ pub fn write_config(
     Ok(())
 }
 
+/// A file the server would refuse for keys it does not know is rewritten
+/// without them, so the service can start; the file as it was stays beside it.
+fn drop_unknown_keys(config: &Path) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(config)?;
+    let Some((new, dropped)) = crate::config::without_unknown_keys(&text) else {
+        return Ok(());
+    };
+    let mut old = config.as_os_str().to_owned();
+    old.push(".old");
+    std::fs::copy(config, old)?;
+    std::fs::write(config, new)?;
+    println!("removed unknown keys: {}", dropped.join(", "));
+    Ok(())
+}
+
 /// A data folder the operator chose: `setup.code` and `session.key` go there.
 /// A new or empty folder is set to SYSTEM and Administrators; one with files
 /// must be Goatgan Repo data that others cannot change.
@@ -416,11 +434,12 @@ fn private_dir(dir: &Path) -> anyhow::Result<()> {
             dir.display()
         );
     }
-    trusted_default(dir)?;
+    // Restrict first: a folder just made still has what its parent hands down,
+    // which at a drive root lets every user write.
     if empty {
         restrict(dir)?;
     }
-    Ok(())
+    trusted_default(dir)
 }
 
 /// SYSTEM and Administrators only, inherited by what is inside.

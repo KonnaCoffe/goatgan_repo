@@ -120,6 +120,8 @@ sudo goatgan service uninstall         # 설정과 데이터는 남겨요 (--pur
 패키지로 설치하면 위 과정을 패키지가 대신해요: `sudo apt install ./goatgan_*.deb`, `sudo dnf install ./goatgan-*.rpm`.
 Windows의 `setup.exe`는 포트, 외부 URL, 네트워크 모드, 데이터 폴더, 방화벽 규칙, 업데이트 옵션을 묻고 `goatgan.yaml`에 써요.
 이미 있는 `goatgan.yaml`은 그대로 둬요. **설정을 다시 하고 설치**를 고를 때만 고치고, 이전 파일은 `goatgan.yaml.bak`으로 남겨요.
+서버가 모르는 키가 있으면 설치할 때 빼고, 원본은 `goatgan.yaml.old`로 남겨요.
+`setup.exe`를 다시 실행하면 클린 설치(설정과 데이터를 지우고 설치)와 제거(설정과 데이터 삭제 선택)도 할 수 있어요.
 MSI에는 같은 값을 속성으로 줘요.
 
 ```powershell

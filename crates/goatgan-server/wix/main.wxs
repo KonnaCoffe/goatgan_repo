@@ -133,26 +133,31 @@
             </Directory>
         </Directory>
 
+        <!-- Every command runs through WixQuietExec, which opens no console window. -->
         <!-- Recovery actions. WiX 3.14's ServiceConfigFailureActions writes the action
              names as text, which ICE102 rejects (MsiServiceConfigFailureActions wants
              numbers), so sc.exe sets them after the service is registered. -->
-        <CustomAction Id='GoatganRecovery' Directory='Bin' Execute='deferred' Impersonate='no' Return='check'
-            ExeCommand='"[SystemFolder]sc.exe" failure Goatgan reset= 86400 actions= restart/5000/restart/5000/restart/60000' />
+        <SetProperty Id='GoatganRecovery' Sequence='execute' Before='GoatganRecovery'
+            Value='"[SystemFolder]sc.exe" failure Goatgan reset= 86400 actions= restart/5000/restart/5000/restart/60000' />
+        <CustomAction Id='GoatganRecovery' BinaryKey='WixCA' DllEntry='WixQuietExec64' Execute='deferred' Impersonate='no' Return='check' />
         <!-- The firewall rule for goatgan.exe (host/firewall.rs). A missing rule is fine. -->
-        <CustomAction Id='GoatganFirewallRemove' Directory='Bin' Execute='deferred' Impersonate='no' Return='ignore'
-            ExeCommand='"[SystemFolder]netsh.exe" advfirewall firewall delete rule name=Goatgan' />
+        <SetProperty Id='GoatganFirewallRemove' Sequence='execute' Before='GoatganFirewallRemove'
+            Value='"[SystemFolder]netsh.exe" advfirewall firewall delete rule name=Goatgan' />
+        <CustomAction Id='GoatganFirewallRemove' BinaryKey='WixCA' DllEntry='WixQuietExec64' Execute='deferred' Impersonate='no' Return='ignore' />
         <!-- A standard user may create %ProgramData%\Goatgan Repo before the first install and
              plant goatgan.yaml in it; the folder, goatgan.yaml and data\, if they exist, must be
              owned by SYSTEM or Administrators. The owner is read from the SDDL, so no localized
              names, and an ACL it cannot read fails the install too. Braces are written [\{] [\}] so the
              formatted string keeps them, and the command stays within the 255 characters of
              CustomAction.Target. Runs before CreateFolders sets the folder's DACL. -->
-        <CustomAction Id='GoatganTrustedFolder' Directory='CommonAppDataFolder' Execute='deferred' Impersonate='no' Return='check'
-            ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoP -NonI -C &quot;trap[\{]exit 1[\}]'','goatgan.yaml','data'|%[\{]$p='[GOATGANDATADIR]'+$_;if((Test-Path -PSPath $p)-and(Get-Acl -PSPath $p).Sddl -notmatch '^O:(SY|BA)')[\{]exit 1[\}][\}]&quot;" />
+        <SetProperty Id='GoatganTrustedFolder' Sequence='execute' Before='GoatganTrustedFolder'
+            Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoP -NonI -C &quot;trap[\{]exit 1[\}]'','goatgan.yaml','data'|%[\{]$p='[GOATGANDATADIR]'+$_;if((Test-Path -PSPath $p)-and(Get-Acl -PSPath $p).Sddl -notmatch '^O:(SY|BA)')[\{]exit 1[\}][\}]&quot;" />
+        <CustomAction Id='GoatganTrustedFolder' BinaryKey='WixCA' DllEntry='WixQuietExec64' Execute='deferred' Impersonate='no' Return='check' />
         <!-- host::windows::write_config. A trailing | keeps a value's last backslash from
              escaping the quote. -->
-        <CustomAction Id='GoatganConfig' FileKey='GoatganExe' Execute='deferred' Impersonate='no' Return='check'
-            ExeCommand='write-config "[GOATGANDATADIR]goatgan.yaml" "listen=[GOATGAN_LISTEN]" "url=[GOATGAN_URL]|" "data=[GOATGAN_DATA]|" "mode=[GOATGAN_MODE]" "check=[GOATGAN_CHECK]" "remote=[GOATGAN_REMOTE]" "firewall=[GOATGAN_FIREWALL]" "replace=[GOATGAN_REPLACE]"' />
+        <SetProperty Id='GoatganConfig' Sequence='execute' Before='GoatganConfig'
+            Value='"[#GoatganExe]" write-config "[GOATGANDATADIR]goatgan.yaml" "listen=[GOATGAN_LISTEN]" "url=[GOATGAN_URL]|" "data=[GOATGAN_DATA]|" "mode=[GOATGAN_MODE]" "check=[GOATGAN_CHECK]" "remote=[GOATGAN_REMOTE]" "firewall=[GOATGAN_FIREWALL]" "replace=[GOATGAN_REPLACE]"' />
+        <CustomAction Id='GoatganConfig' BinaryKey='WixCA' DllEntry='WixQuietExec64' Execute='deferred' Impersonate='no' Return='check' />
         <InstallExecuteSequence>
             <Custom Action='GoatganConfig' After='InstallFiles'>NOT REMOVE~="ALL"</Custom>
             <Custom Action='GoatganTrustedFolder' Before='CreateFolders'>NOT REMOVE~="ALL"</Custom>

@@ -126,7 +126,10 @@ sudo goatgan service uninstall         # keeps config and data (--purge removes 
 Packages do the same for you: `sudo apt install ./goatgan_*.deb` or `sudo dnf install ./goatgan-*.rpm`.
 On Windows, `setup.exe` asks for the port, external URL, network mode, data folder, firewall rule and update
 options, and writes them to `goatgan.yaml`. An existing `goatgan.yaml` is kept; only **Change settings and reinstall**
-edits it, leaving the old file as `goatgan.yaml.bak`. The MSI takes the same answers as properties:
+edits it, leaving the old file as `goatgan.yaml.bak`.
+Keys the server does not know are removed on installation, with the original kept as `goatgan.yaml.old`. The MSI takes the same answers as properties:
+Running `setup.exe` again also offers a clean installation, which deletes settings and data first, and removal,
+which can delete them too.
 
 ```powershell
 msiexec /i goatgan-<version>-windows-x86_64.msi /qn GOATGAN_LISTEN=9090 GOATGAN_MODE=offline

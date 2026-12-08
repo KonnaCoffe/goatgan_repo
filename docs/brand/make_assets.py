@@ -1,6 +1,7 @@
 """Cut the brand assets out of the approved sheets: source.webp (logos and
 marks), illustrations-source.webp (spot illustrations) and face-source.webp
-(the head used by the Windows setup program).
+(the head used by the Windows setup program
+and the console).
 
 Usage: python docs/brand/make_assets.py   (needs Pillow and NumPy)
 Writes the README logos and banner next to this file and the console icons and
@@ -25,7 +26,6 @@ LOGO_LIGHT = (60, 40, 960, 340)
 LOGO_DARK = (60, 420, 960, 730)
 MASCOT_DARK = (80, 430, 310, 712)
 MARK_GOAT = (1010, 60, 1360, 330)
-MARK_G = (1010, 450, 1360, 700)
 SPOTS = {
     "docs": (40, 100, 446, 585),
     "not-found": (470, 100, 918, 585),
@@ -151,8 +151,7 @@ def main() -> None:
     head.save(HERE / "face.png", optimize=True)
     head.save(HERE / "face.ico", sizes=[(n, n) for n in (16, 24, 32, 48, 64, 256)])
 
-    mark(sheet, MARK_GOAT, WHITE, 64).save(CONSOLE / "mark-white.png", optimize=True)
-    mark(sheet, MARK_G, NAVY, 64).save(CONSOLE / "favicon.png", optimize=True)
+    face(Image.open(HERE / "face-source.webp"), 64).save(CONSOLE / "favicon.png", optimize=True)
 
     spots = Image.open(HERE / "illustrations-source.webp").convert("RGB")
     for name, region in SPOTS.items():
