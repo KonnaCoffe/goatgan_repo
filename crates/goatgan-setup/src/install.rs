@@ -42,8 +42,9 @@ fn triple(v: &str) -> Vec<u64> {
         .collect()
 }
 
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 pub fn found() -> Found {
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let exe = program_dir().join(r"bin\goatgan.exe");
     let installed = exe.is_file().then(|| {
         let out = Command::new(&exe)
@@ -129,7 +130,11 @@ fn service_stays_up() -> bool {
     let mut running = false;
     for _ in 0..10 {
         std::thread::sleep(std::time::Duration::from_secs(1));
-        let Ok(out) = Command::new(&sc).args(["query", "Goatgan"]).output() else {
+        let query = Command::new(&sc)
+            .args(["query", "Goatgan"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        let Ok(out) = query else {
             return false;
         };
         let state = String::from_utf8_lossy(&out.stdout);
