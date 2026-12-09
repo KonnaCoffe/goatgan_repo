@@ -28,10 +28,10 @@ flate2 = "1.1.11"
 futures = "0.3.34"
 getrandom = "0.4.3"
 hex = "0.4.3"
-goatgan-formats = { version = "0.4.0", path = "../goatgan-formats" }
-goatgan-rules = { version = "0.4.0", path = "../goatgan-rules" }
-goatgan-settings = { version = "0.4.0", path = "../goatgan-settings" }
-goatgan-storage = { version = "0.4.0", path = "../goatgan-storage" }
+goatgan-formats = { version = "0.4.1", path = "../goatgan-formats" }
+goatgan-rules = { version = "0.4.1", path = "../goatgan-rules" }
+goatgan-settings = { version = "0.4.1", path = "../goatgan-settings" }
+goatgan-storage = { version = "0.4.1", path = "../goatgan-storage" }
 lettre = { version = "0.11.24", default-features = false, features = ["aws-lc-rs", "builder", "hostname", "rustls-platform-verifier", "smtp-transport", "tokio1-rustls"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 rpassword = "7.5.4"
@@ -51,6 +51,8 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tokio-util = { version = "0.7.20", features = ["rt", "compat"] }
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.6", default-features = false, features = ["compression-gzip", "compression-zstd"] }
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

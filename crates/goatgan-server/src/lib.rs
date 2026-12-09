@@ -12,6 +12,7 @@ pub mod browse;
 pub mod bundle;
 pub mod cleanup_api;
 pub mod client_addr;
+pub(crate) mod compression;
 pub mod config;
 pub mod console;
 pub mod db;

@@ -82,7 +82,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::account::routes())
         .merge(crate::browse::routes())
         .layer(middleware::from_fn_with_state(state.clone(), track));
-    Router::new()
+    let app = Router::new()
         .merge(counted)
         .merge(crate::console::ws_routes())
         // Outside the in-flight count like the console's WebSocket.
@@ -102,7 +102,8 @@ pub fn router(state: AppState) -> Router {
         ))
         .layer(middleware::from_fn(sandbox_files))
         .layer(middleware::from_fn_with_state(state.clone(), client_scope))
-        .with_state(state)
+        .with_state(state);
+    crate::compression::apply(app)
 }
 
 /// Repository content shares the console's origin: a browser that opens it
@@ -520,16 +521,12 @@ async fn serve_get(
         note.bytes = served.size;
     }
     let etag = served.sha256.as_ref().map(|s| format!("\"{s}\""));
-    if let (Some(etag), Some(inm)) = (
-        &etag,
-        headers
-            .get(header::IF_NONE_MATCH)
-            .and_then(|v| v.to_str().ok()),
-    ) {
-        if inm.split(',').any(|t| t.trim() == etag) {
-            note.bytes = 0;
-            return StatusCode::NOT_MODIFIED.into_response();
-        }
+    if etag
+        .as_deref()
+        .is_some_and(|e| crate::compression::not_modified(headers, e))
+    {
+        note.bytes = 0;
+        return StatusCode::NOT_MODIFIED.into_response();
     }
     let mut resp = Response::builder()
         .header(header::CONTENT_TYPE, &served.content_type)
