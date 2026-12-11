@@ -63,7 +63,15 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route(
             "/repository/{repo}/{*path}",
-            get(repo_get).put(repo_put).delete(repo_delete),
+            get(repo_get)
+                .put(repo_put)
+                .post(repo_post)
+                .delete(repo_delete),
+        )
+        // Upload APIs that post to the repository URL itself (`twine upload`).
+        .route(
+            "/repository/{repo}/",
+            get(repo_get_root).post(repo_post_root),
         )
         .route("/api/admin/repos", get(list_repos))
         .route("/api/admin/network", get(get_network).put(set_network))
@@ -87,6 +95,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::console::ws_routes())
         // Outside the in-flight count like the console's WebSocket.
         .merge(crate::mcp::routes(&state))
+        .merge(crate::skill_mcp::routes(&state))
         // Outside the in-flight count, so a scrape does not count itself.
         .merge(crate::metrics::routes())
         .merge(crate::console::assets::routes())
@@ -375,7 +384,7 @@ fn request_path(repo: &crate::service::Repo, path: String) -> String {
 /// The externally visible origin of a request, for URLs in generated documents.
 /// The `X-Forwarded-*` headers count only from a trusted proxy
 /// (see docs/architecture.md, 11.7).
-fn request_base(ext: &axum::http::Extensions, headers: &HeaderMap) -> String {
+pub(crate) fn request_base(ext: &axum::http::Extensions, headers: &HeaderMap) -> String {
     let first = |name: &str| {
         headers
             .get(name)
@@ -604,6 +613,34 @@ pub(crate) async fn repo_put(
         Err(e) => e.into_response(),
     };
     noted(resp, note)
+}
+
+/// Uploads to formats that answer them themselves (PyPI's upload API).
+pub(crate) async fn repo_post(
+    State(st): State<AppState>,
+    Path((name, path)): Path<(String, String)>,
+    req: Request,
+) -> Response {
+    if st.svc.repo(&name).is_some_and(|r| !r.format.intercepts()) {
+        return text(StatusCode::METHOD_NOT_ALLOWED, "POST is not supported here");
+    }
+    repo_put(State(st), Path((name, path)), req).await
+}
+
+async fn repo_get_root(
+    State(st): State<AppState>,
+    Path(name): Path<String>,
+    req: Request,
+) -> Response {
+    repo_get(State(st), Path((name, String::new())), req).await
+}
+
+async fn repo_post_root(
+    State(st): State<AppState>,
+    Path(name): Path<String>,
+    req: Request,
+) -> Response {
+    repo_post(State(st), Path((name, String::new())), req).await
 }
 
 pub(crate) async fn repo_delete(

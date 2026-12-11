@@ -100,6 +100,11 @@ impl Repo {
         created_at: i64,
         active: bool,
     ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            kind != RepoKind::Proxy || format.proxyable(),
+            "{} repositories are hosted or group, not proxy",
+            format.name()
+        );
         let rules = format
             .rules()
             .with_overrides(&parse_overrides(&settings)?)?;
@@ -261,6 +266,8 @@ pub struct Service {
 
 /// The largest file a format checks on upload: it is read into memory.
 const MAX_VALIDATED: u64 = 16 << 20;
+/// Largest upstream document a format adjusts before caching ([`goatgan_formats::Format::adopt`]).
+const MAX_ADOPTED: u64 = 64 << 20;
 
 /// The longest stored path, in characters. Every database keeps it in its
 /// unique keys (MySQL 3072 bytes, SQL Server 1700), so it holds on SQLite
@@ -632,7 +639,22 @@ impl Service {
         let stream = resp
             .bytes_stream()
             .map(|c| c.map_err(std::io::Error::other));
-        let spooled = self.spool(stream).await?;
+        let mut spooled = self.spool(stream).await?;
+        if r.format.adopts(p) {
+            anyhow::ensure!(
+                spooled.size <= MAX_ADOPTED,
+                "upstream document {p} is larger than {MAX_ADOPTED} bytes"
+            );
+            let data = tokio::fs::read(&spooled.path).await?;
+            let (fmt, path, upstream) = (r.format.clone(), p.to_string(), up.url.clone());
+            let data =
+                tokio::task::spawn_blocking(move || fmt.adopt(&path, &upstream, &data)).await??;
+            spooled = self
+                .spool(futures::stream::iter([Ok::<_, std::io::Error>(
+                    Bytes::from(data),
+                )]))
+                .await?;
+        }
         if let Some(want) = r.format.content_sha256(p) {
             anyhow::ensure!(
                 spooled.sha256 == want,
@@ -889,6 +911,63 @@ impl Service {
         }
     }
 
+    /// Stores a Python distribution in a hosted pypi repository, as an upload
+    /// through `twine` does. `Ok(Err((status, message)))` = refused.
+    pub async fn pypi_publish(
+        &self,
+        r: &Arc<Repo>,
+        file: &Path,
+        filename: &str,
+    ) -> Result<std::result::Result<goatgan_formats::pypi::Published, (u16, String)>> {
+        let lock = self.repo_locks.get(&r.id.to_string());
+        let _guard = lock.lock().await;
+        let access = HostedAccess::hook(self, r);
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let claimed = goatgan_formats::pypi::Claimed::default();
+        Ok(goatgan_formats::pypi::publish(&access, file, filename, claimed, &now).await?)
+    }
+
+    /// Stores a Go module zip in a hosted go repository, as `PUT
+    /// <module>/@v/<version>.zip` does. `Ok(Err((status, message)))` = refused.
+    pub async fn go_publish(
+        &self,
+        r: &Arc<Repo>,
+        file: &Path,
+    ) -> Result<std::result::Result<goatgan_formats::go::Published, (u16, String)>> {
+        let lock = self.repo_locks.get(&r.id.to_string());
+        let _guard = lock.lock().await;
+        let access = HostedAccess::hook(self, r);
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        Ok(goatgan_formats::go::publish(&access, file, None, &now).await?)
+    }
+
+    /// Stores a Helm chart archive in a hosted helm repository, as `POST
+    /// api/charts` does. `Ok(Err((status, message)))` = refused.
+    pub async fn helm_publish(
+        &self,
+        r: &Arc<Repo>,
+        file: &Path,
+    ) -> Result<std::result::Result<goatgan_formats::helm::Published, (u16, String)>> {
+        let lock = self.repo_locks.get(&r.id.to_string());
+        let _guard = lock.lock().await;
+        let access = HostedAccess::hook(self, r);
+        Ok(goatgan_formats::helm::publish(&access, file).await?)
+    }
+
+    /// Stores a `server.json` in a hosted MCP server catalog.
+    /// `Ok(Err((status, message)))` = refused.
+    pub async fn mcp_publish(
+        &self,
+        r: &Arc<Repo>,
+        file: &Path,
+    ) -> Result<std::result::Result<goatgan_formats::mcp_registry::Published, (u16, String)>> {
+        let data = tokio::fs::read(file).await.map_err(anyhow::Error::from)?;
+        let lock = self.repo_locks.get(&r.id.to_string());
+        let _guard = lock.lock().await;
+        let access = HostedAccess::hook(self, r);
+        Ok(goatgan_formats::mcp_registry::publish(&access, &data).await?)
+    }
+
     pub async fn put<S, E>(&self, r: &Arc<Repo>, p: &str, body: S, origin: &str) -> Result<()>
     where
         S: Stream<Item = std::result::Result<Bytes, E>> + Unpin,
@@ -978,6 +1057,11 @@ impl Service {
         let _guard = lock.lock().await;
         if let Some(existing) = self.db.get_asset(r.id, p).await? {
             if !pol.allow_redeploy && existing.blob_sha256 != spooled.sha256 {
+                return Err(Error::RedeployDenied);
+            }
+        }
+        for other in r.format.exclusive_with(p) {
+            if self.db.get_asset(r.id, &other).await?.is_some() {
                 return Err(Error::RedeployDenied);
             }
         }

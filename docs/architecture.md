@@ -151,7 +151,7 @@ PUT /repository/{repo}/{path}   (hosted만, write 권한)
 
 **group의 hosted 우선**: 앞순위 hosted 멤버(중첩 group 안의 것 포함)가 가진 패키지는 뒤의 proxy 멤버에서 버전도 파일도
 받지 않아요. 공개 레지스트리에 같은 이름으로 올린 패키지가 내부 패키지를 대신하지 못해요. 패키지는 `Format::package_of`로
-정해요(maven2 `groupId:artifactId`, npm·NuGet·Cargo 패키지 이름, Docker 이미지). raw는 패키지가 없어 첫 히트 그대로예요.
+정해요(maven2 `groupId:artifactId`, npm·NuGet·Cargo 패키지 이름, Docker 이미지, skill 이름). raw는 패키지가 없어 첫 히트 그대로예요.
 공개 패키지를 고쳐 hosted에 올리면 그 이름의 공개 버전은 group에서 보이지 않아요. 둘 다 필요하면 이름을 바꿔 올려요.
 proxy를 hosted보다 앞에 두면 이 규칙은 적용되지 않아요. 비활성 hosted 멤버가 가진 패키지도 뒤의 proxy 멤버에서 받지
 않아요(3.4). Docker referrers 목록도 같아요.
@@ -185,6 +185,7 @@ npm은 여기에 세 메서드를 더 써요(역시 기본 구현이 있어요).
 |---|---|---|
 | `intercept` | publish, deprecate, unpublish, dist-tags, `-/ping`, `-/whoami` | 나머지 GET은 일반 흐름으로 |
 | `asset_path` / `upstream_path` | 요청 경로 ↔ 저장 경로 ↔ upstream 경로 | `GET /left-pad` → `left-pad/packument.json` → upstream `/left-pad` |
+| `adopts` / `adopt` | upstream 문서를 캐시하기 전에 고침. 저장본이 upstream 주소를 몰라도 되게 해요 | 쓰지 않아요 (PyPI가 써요, 3.9) |
 | `rewrites` / `rewrite` | 저장된 문서를 제공할 때 이 서버에 맞게 고침 (ETag는 바뀐 바이트 기준) | packument의 `dist.tarball`을 `{요청 주소}/repository/{repo}/{pkg}/-/{file}`로 |
 | `listed_files` / `prune` | 문서가 가리키는 파일 중 이 저장소에 없는 것을 문서에서 뺌 (아래 "줄이기") | tarball이 없는 버전을 `versions`·`time`·`dist-tags`에서 빼요 |
 
@@ -757,6 +758,192 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 * `system_manager`는 저장소와 설정을 맡는 역할이라 서버 설정 바꾸기로
   `system:edit`(네트워크 모드, 룰 다시 읽기, 번들, GC)를 줘요.
 * 저장소별 권한에 `Edit`(그 저장소의 설정 바꾸기)는 두지 않아요. 설정 권한은 역할에서 와요.
+
+### 3.8 Skill (`skill` 포맷)
+
+에이전트 skill(`SKILL.md`와 딸린 파일이 든 폴더)을 버전별 패키지로 보관해요. 코드는 `goatgan-formats`의 `skill.rs`, 룰셋은
+`formats/skill.yaml`이에요. 에이전트는 저장소별 MCP 서버(13.6)로 읽어요.
+
+```
+<이름>/<버전>/<이름>-<버전>.zip       skill 폴더를 zip으로
+<이름>/<버전>/<이름>-<버전>.tar.gz    같은 내용의 tar.gz
+```
+
+* **종류**: hosted와 group만 있어요. proxy로 만들면 400이에요(`Format::proxyable`).
+* **패키지 검사**(`validate_upload`): `SKILL.md`가 압축 파일의 맨 위나, 모든 파일이 든 최상위 폴더 하나 바로 아래에 있어야 해요.
+  `SKILL.md`는 `---` 줄 사이의 YAML 앞머리로 시작하고 `name`, `description`이 있어야 해요. `name`은 소문자·숫자·하이픈(64자 이하)이고
+  경로의 `<이름>`과 같아요. `..`·절대 경로는 거부해요. `__MACOSX/`, `._*`, `.DS_Store`는 없는 것으로 봐요. 패키지는 16 MiB, 파일 1000개,
+  푼 크기 64 MiB까지예요.
+* **버전**: semver(`1.2.0`, `2.0.0-beta.1`)만 받아요. 앞머리의 `version`(없으면 `metadata.version`)이 있으면 경로의 `<버전>`과 같아야 해요.
+  같은 버전은 다시 올릴 수 없어요(`redeploy: deny`, 409). 한 버전에는 패키지 하나만 둬서, zip이 있는 버전에 tar.gz를 올려도 409예요
+  (`Format::exclusive_with`).
+* **최신 버전**: semver 순서로 정식 버전 중 가장 높은 것, 정식이 없으면 시험판 중 가장 높은 것이에요(`project::latest`).
+* **색인**: 패키지가 그 버전을 설명해요. `SKILL.md`의 `description`·`license`가 프로젝트 정보가 돼서 둘러보기와 검색에 나와요.
+* **group**: 병합하지 않아요. 같은 이름이면 앞 멤버의 skill이에요.
+* **콘솔 올리기**: `POST /api/admin/uploads`가 `SKILL.md`가 든 zip·tar.gz를 `{ type: "skill", name, version, description, error }`로
+  알려 줘요. `POST /api/admin/uploads/{id}/register`에 `{ repo, as: "skill", version? }`을 보내면 위 경로에 저장해요. 앞머리에 버전이 없으면
+  `version`이 필요하고, 있으면 같아야 해요.
+
+### 3.9 PyPI (`pypi` 포맷)
+
+Python 패키지 인덱스예요. pip·uv가 읽는 simple API(PEP 503 HTML, PEP 691 JSON)와 `twine upload`가 쓰는 업로드 API를 지원해요.
+코드는 `goatgan-formats`의 `pypi.rs`와 `pypi/`(PEP 440 버전 `pep440.rs`, 배포 파일 `dist.rs`, 색인 문서 `simple.rs`, 업로드 폼
+`multipart.rs`), 룰셋은 `formats/pypi.yaml`이에요.
+
+```
+simple/index.json                            프로젝트 목록 (PEP 691 JSON)
+simple/<프로젝트>/index.json                 프로젝트의 파일 목록 (PEP 691 JSON)
+packages/<프로젝트>/<버전>/<파일>            hosted에 올린 wheel·sdist. wheel 옆에 <파일>.metadata
+packages/<프로젝트>/<aa>/<bb>/<해시>/<파일>  files.pythonhosted.org에서 받은 파일
+packages/<프로젝트>/~/<경로>                 upstream 루트 아래에서 받은 파일
+```
+
+`<프로젝트>`는 PEP 503 정규화 이름(소문자, `-`·`_`·`.` 연속은 `-` 하나)이에요.
+
+| 요청 경로 (`/repository/{repo}/` 아래) | 처리 |
+|---|---|
+| `GET simple/`, `GET simple/<이름>/` | 포맷이 답해요(`intercept`). 저장된 문서를 일반 흐름(proxy·group 포함)으로 읽어 `Accept`(또는 `?format=`)에 따라 PEP 691 JSON(`application/vnd.pypi.simple.v1+json`)이나 PEP 503 HTML로 내줘요. 이름은 정규화해서 찾아요 |
+| `GET packages/…` | 일반 흐름. 파일과 `.metadata`(PEP 658)는 영구 캐시 |
+| `POST /` (또는 `POST legacy`) | `twine upload`·`uv publish`의 업로드(`:action=file_upload`, multipart). hosted만 받아요 |
+| `PUT packages/…`, `PUT simple/…` | 405. 업로드 API나 콘솔 올리기로 올려요 |
+| `DELETE packages/…` | 일반 흐름. `on_changed`가 색인에서 그 파일을 빼고 `.metadata`도 지워요. 마지막 파일이면 프로젝트 목록에서도 빼요 |
+
+* **문서 저장 형태**: 두 문서 모두 PEP 691 JSON이에요. 파일 `url`이 스킴 없는 경로면 저장소 안 경로라서, 내줄 때
+  `{요청 주소}/repository/{repo}/` 뒤에 붙여요. HTML에는 `#sha256=`, `data-requires-python`, `data-core-metadata`
+  (`data-dist-info-metadata`도), `data-yanked`를 넣어요. hosted가 만든 문서의 `_info`(요약·라이선스·홈페이지)는 둘러보기용이라 내줄 때 빼요.
+* **업로드**: 본문은 스풀 파일에서 직접 읽어요(필드는 4 MiB까지, 파일은 임시 파일로). 파일 이름은 wheel
+  (`이름-버전(-빌드)?-py-abi-플랫폼.whl`)이나 sdist(`이름-버전.tar.gz`, `.zip`)여야 하고, 안의 `METADATA`(wheel)·`PKG-INFO`(sdist)의
+  `Name`·`Version`이 파일 이름, 폼의 `name`·`version`과 같아야 해요(정규화해서 비교). `sha256_digest`를 보내면 맞춰 봐요. 같은 파일은
+  다시 올릴 수 없어요(409, 본문 `File already exists`). wheel은 `METADATA`를 `<파일>.metadata`로 함께 저장하고
+  색인에 `core-metadata` 해시를 적어서, 설치 도구가 wheel을 받지 않고 의존성을 읽어요. 저장 경로의 버전은 PEP 440 정규형이에요.
+* **인증**: 토큰은 Basic의 비밀번호로 보내고 사용자 이름은 `__token__`이에요(Python 도구의 관례). 소유자 이름이나 빈 이름도 돼요(11.5).
+* **proxy**: 기본 upstream은 `https://pypi.org/simple/`이에요. `simple/<이름>/index.json`은 upstream의 `<이름>/`을 JSON 우선
+  `Accept`로 받아요. HTML만 주는 인덱스도 받아서 JSON으로 바꿔요. 캐시하기 전에(`Format::adopt`) 파일 주소를 바꿔요:
+  `https://files.pythonhosted.org/packages/…`는 `packages/<이름>/…`, upstream 루트(upstream URL에서 끝의 `simple/`을 뺀 주소) 아래는
+  `packages/<이름>/~/…`예요. 그래서 파일도 이 서버를 거쳐 받고, 받을 때는 경로에서 원래 주소를 되살려요. 다른 호스트의 절대 주소는
+  그대로 둬서 클라이언트가 직접 받아요. 프로젝트 목록(`simple/`)은 upstream 것을 그대로 받아 1시간 캐시해요.
+* **group**: `pypi-simple` 병합이에요. 파일은 이름으로, 프로젝트 목록은 정규화 이름으로 합치고 앞 멤버가 이겨요. hosted 멤버에 그
+  프로젝트가 있으면 뒤의 proxy 멤버는 묻지 않아서(3.1) 사내 패키지와 같은 이름의 공개 패키지가 섞이지 않아요.
+* **줄이기**: 문서의 파일 중 `packages/<이름>/` 아래에 없는 것을 빼요(`listed_files`/`prune`, 오프라인 proxy와 hosted).
+* **버전**: PEP 440 순서예요(`pep440::compare`). `a`·`b`·`rc`·`dev`는 시험판이에요.
+* **색인**: 받은 파일마다 그 버전이 프로젝트에 올라요. hosted는 가장 높은 버전의 `Summary`·`License-Expression`(없으면 `License`
+  첫 줄)·`Home-page`(없으면 `Project-URL`의 Homepage)가 프로젝트 정보예요.
+* **콘솔 올리기**: `POST /api/admin/uploads`가 wheel·sdist를 파일 이름으로 알아보고 `{ type: "pypi", name, version, summary, error }`로
+  알려 줘요. `register`에 `{ repo, as: "pypi" }`를 보내면 업로드 API와 같은 검사로 저장해요. sdist처럼 이름 지었지만 `PKG-INFO`가 없는
+  zip·tar.gz는 일반 저장소 묶음이에요.
+
+### 3.10 Go 모듈 (`go` 포맷)
+
+`GOPROXY`가 가리키는 모듈 프록시 프로토콜과, 그 아래 `sumdb/`의 체크섬 DB 프록시를 지원해요. 코드는 `goatgan-formats`의 `go.rs`,
+룰셋은 `formats/go.yaml`이에요.
+
+```
+<모듈>/@v/list                       태그 버전 목록 (한 줄에 하나)
+<모듈>/@latest                       최신 버전의 .info
+<모듈>/@v/<버전>.info|.mod|.zip      버전 하나의 정보 JSON, go.mod, 모듈 zip
+<모듈>/@v/<질의>.info                브랜치·커밋 질의 (proxy만, upstream이 풀어 줘요)
+sumdb/<이름>/supported|latest|lookup/…|tile/…   체크섬 DB (proxy만)
+```
+
+모듈 경로와 버전은 go 명령이 요청하는 그대로 이스케이프해서 저장해요(대문자는 `!`와 소문자, `github.com/!azure/…`).
+
+* **버전**: `v1.2.3`, `v1.2.3-rc.1`, `v2.0.0+incompatible` 같은 정규 semver예요. 순서는 semver이고, pseudo-version
+  (`v0.0.0-20260101000000-abcdef123456`)은 커밋을 가리켜서 `@v/list`에 넣지 않아요.
+* **업로드**: hosted에 `PUT <모듈>/@v/<버전>.zip`으로 모듈 zip만 올려요(포맷이 받아요, `intercept`). 검사는 이래요.
+  * zip은 500 MiB, 푼 크기도 500 MiB까지예요. 모든 파일이 `<모듈>@<버전>/` 아래에 있고 `.`·`..` 경로가 없어야 해요.
+  * 경로의 모듈·버전이 zip과 같아야 해요. 모듈 경로는 go 명령 규칙(첫 요소는 점이 든 소문자 호스트 이름)을 따라요.
+  * `go.mod`가 있으면 `module` 줄이 모듈 경로와 같아야 해요. 없으면 서버가 `module <경로>`로 만들어요.
+  * 메이저 버전: v2 이상은 경로가 `/vN`(gopkg.in은 `.vN`)으로 끝나야 해요. `+incompatible`은 `go.mod`가 없는 v2 이상만 돼요.
+  * 같은 버전은 다시 올릴 수 없어요(409).
+
+  저장한 뒤 서버가 `.mod`, `.info`(`Version`, 올린 때 `Time`), `@v/list`, `@latest`를 써요. 이 네 경로에 직접 `PUT`하면 405예요.
+  `@latest`는 가장 높은 정식 버전, 없으면 가장 높은 시험판, 그것도 없으면 가장 높은 pseudo-version이에요.
+* **지우기**: `.zip`을 지우면 `on_changed`가 그 버전의 `.mod`·`.info`도 지우고 목록과 `@latest`를 다시 만들어요. 버전이 남지 않으면 둘 다 지워요.
+* **proxy**: 기본 upstream은 `https://proxy.golang.org/`이고 경로가 그대로 같아요. 버전 파일은 영구 캐시, 목록·`@latest`·질의는 10분이에요.
+  upstream의 410은 404처럼 "없음"으로 답해서 go 명령이 `GOPROXY`의 다음 항목으로 넘어가요. 체크섬 DB(`sumdb/sum.golang.org/…`)도 upstream을
+  거쳐 받아요: `lookup`·`tile`은 영구, `latest`는 10분, `supported`는 하루 캐시예요. 그래서 망 안에서도 미리 받아 둔 모듈은 체크섬을 확인해요.
+  hosted에는 체크섬 DB가 없어서 사내 모듈은 `GONOSUMDB`에 넣어요(`GOPRIVATE`는 이 저장소도 거치지 않게 해요).
+* **group**: `@v/list`는 `go-list`(버전 합집합), `@latest`는 `go-latest`(정식 버전 우선, 높은 버전)로 합쳐요. hosted 멤버에 그 모듈이
+  있으면 뒤의 proxy 멤버는 묻지 않아요(3.1).
+* **색인**: 버전의 `.info`·`.mod`·`.zip`이 그 버전의 파일이에요. 프로젝트 이름은 모듈 경로(이스케이프를 푼 것)예요.
+* **인증**: go 명령은 `~/.netrc`(Windows `%USERPROFILE%\_netrc`)의 계정으로 Basic 인증을 보내요. 비밀번호에 토큰을 넣어요.
+  go 명령은 HTTPS 주소에만 계정을 보내서(`GOPROXY`의 `user:pass@`도 HTTP면 거부해요), 비공개 저장소는 TLS(8.2)로 열어야 해요.
+* **콘솔 올리기**: `POST /api/admin/uploads`가 모든 파일이 `<모듈>@<버전>/` 아래인 zip을 `{ type: "go", module, version, error }`로 알려 줘요.
+  `register`에 `{ repo, as: "go" }`를 보내면 업로드와 같은 검사로 저장해요.
+
+### 3.11 Helm 차트 (`helm` 포맷)
+
+`helm repo add`로 더하는 차트 저장소(`index.yaml`과 차트 tgz)예요. 코드는 `goatgan-formats`의 `helm.rs`, 룰셋은 `formats/helm.yaml`이에요.
+OCI 방식(`helm push oci://…`)은 docker 저장소(3.6)가 받아요.
+
+```
+index.yaml                       차트 색인
+charts/<이름>-<버전>.tgz          hosted에 올린 차트 (옆에 .prov)
+~/<경로>                         proxy: upstream 주소 아래의 차트
+ext/<호스트>/<경로>               proxy: upstream 색인이 가리키는 다른 https 호스트의 차트
+```
+
+* **색인의 차트 주소**: 저장한 `index.yaml`의 `urls`는 저장소 기준 상대 경로예요. Helm이 저장소 주소에 이어 붙여 받아요.
+* **업로드**: hosted만 받아요.
+  * `PUT charts/<이름>-<버전>.tgz`: 차트 안 `<차트>/Chart.yaml`의 `name`·`version`(semver)이 경로와 같아야 해요(`validate_upload`).
+  * `POST api/charts`: 본문이 차트 tgz이거나 그 파일 하나가 든 multipart 폼이에요(curl `--data-binary`, `helm cm-push`).
+    경로는 `Chart.yaml`로 정해요. 성공하면 201 `{"saved":true}`, 같은 버전이면 409 `{"error":…}`예요.
+  * 같은 버전은 다시 올릴 수 없어요. `.prov`(서명)는 `PUT charts/<파일>.tgz.prov`로 따로 올려요.
+* **hosted 색인**: 차트를 저장하거나 지우면 `on_changed`가 그 차트의 항목만 고쳐요. 항목은 `Chart.yaml` 전체에 `urls`,
+  `digest`(sha256), `created`를 더한 것이고 버전은 높은 것부터예요. 차트를 지우면 `.prov`도 지워요. 차트가 없는 hosted 저장소도
+  빈 `index.yaml`을 줘서 `helm repo add`가 돼요.
+* **proxy**: 기본 upstream이 없어요(차트 저장소마다 주소가 달라요). upstream URL은 `index.yaml`이 있는 저장소 주소예요.
+  `index.yaml`을 캐시하기 전에(`Format::adopt`) 차트 주소를 바꿔요: upstream 주소 아래는 `~/<경로>`, 다른 호스트의 https 주소는
+  `ext/<호스트>/<경로>`(GitHub 릴리스 같은 곳)예요. 그래서 차트도 이 서버를 거쳐 받고 영구 캐시해요. `ext/` 요청은 캐시된 색인이 그 경로를
+  나열할 때만 받아서, 아무 호스트나 대신 받아 주지 않아요. 쿼리가 붙은 주소와 다른 호스트의 http 주소는 그대로 둬요.
+* **group**: `helm-index`로 차트 이름별 버전을 합쳐요. 같은 버전은 앞 멤버 것이에요. hosted 멤버에 있는 차트 이름(주소가 `charts/`)은
+  그 멤버의 항목만 남기고, 그 이름의 차트 파일도 proxy 멤버에게 묻지 않아요(3.1). 사내 차트와 같은 이름의 공개 차트가 섞이지 않아요.
+* **줄이기**: 색인의 상대 주소 중 이 저장소에 없는 파일의 항목을 빼요(hosted와 오프라인 proxy).
+* **버전·색인**: semver 순서예요. 차트 tgz가 그 버전의 파일이고, `Chart.yaml`의 `description`, `home`, `annotations`의
+  `artifacthub.io/license`가 프로젝트 정보예요.
+* **인증**: `helm repo add --username <사용자> --password <토큰>`이에요.
+* **콘솔 올리기**: `POST /api/admin/uploads`가 `<차트>/Chart.yaml`이 든 tar.gz를 `{ type: "helm", name, version, description, error }`로
+  알려 줘요. `register`에 `{ repo, as: "helm" }`을 보내면 `POST api/charts`와 같은 검사로 저장해요.
+
+### 3.12 MCP 서버 카탈로그 (`mcp-registry` 포맷)
+
+사내에서 쓰도록 승인한 MCP 서버의 `server.json`을 모아 두고, MCP 레지스트리 API(`v0.1`)의 읽기 부분으로 내주는 저장소예요.
+레지스트리 API를 읽는 도구는 이 저장소 주소를 레지스트리 주소로 써요. 코드는 `goatgan-formats`의 `mcp_registry.rs`, 룰셋은
+`formats/mcp-registry.yaml`이에요. hosted와 group만 있고 proxy는 없어요(`proxyable() = false`). 외부 레지스트리의 서버는
+`server.json`을 받아 검토한 뒤 올리거나 반입 번들로 들여와요.
+
+```
+servers/<namespace>/<name>/<version>/server.json   서버 한 버전
+index.json                                         카탈로그 (서버가 써요)
+```
+
+* **server.json 검사**(`validate_upload`): `name`은 `<namespace>/<name>`(3~200자, namespace는 영문·숫자·`.`·`-`, 이름은 `_`도),
+  `description` 1~100자, `title`은 있으면 1~100자예요. `version`은 한 릴리스예요: 영문·숫자·`.`·`_`·`+`·`-`, 255자 이하이고
+  `latest`와 범위(`^1.2`, `1.x` 같은 것)는 받지 않아요. `packages[]`는 `registryType`·`identifier`·`transport.type`
+  (stdio, streamable-http, sse)이 있어야 하고 `version`이 `latest`면 안 돼요. `remotes[]`는 `type`(streamable-http, sse)과
+  http(s) `url`이 있어야 해요. 그 밖의 필드는 그대로 둬요. 경로의 이름·버전이 파일과 같아야 해요.
+* **올리기**: hosted에 `PUT servers/<이름>/<버전>/server.json`이나 콘솔 올리기로 넣어요. 같은 버전을 다른 내용으로 다시 올리면 409예요.
+  레지스트리의 `POST v0.1/publish`는 두지 않아요. 그 인증은 GitHub·DNS 소유 확인이라 저장소 토큰과 맞지 않아요.
+* **카탈로그**: `server.json`이 바뀌면 `on_changed`가 `index.json`의 그 버전 항목을 고쳐요. 항목은
+  `{ server, _meta: { "io.modelcontextprotocol.registry/official": { status, publishedAt, updatedAt, isLatest } } }`이고
+  `status`는 `active`예요. `isLatest`는 두 버전이 모두 semver면 semver 순서로, 아니면 늦게 올린 것으로 정해요.
+* **읽기 API**(`intercept`, `v0.1/`과 `v0/` 아래 GET):
+  * `servers?cursor=&limit=&search=&version=&updated_since=`: 모든 버전을 이름, 버전 문자열 순으로 줘요.
+    `version=latest`는 최신만, `search`는 이름의 부분 문자열(대소문자 무시), `updated_since`는 RFC 3339 시각이에요.
+    `limit`은 기본 30, 최대 100이고 그 밖이면 400이에요. 응답은 `{ servers, metadata: { count, nextCursor } }`이고
+    `nextCursor`는 다음 쪽이 있을 때만 있어요.
+  * `servers/<이름>/versions`: 그 서버의 버전을 올린 시각이 늦은 것부터. `servers/<이름>/versions/<버전|latest>`: 한 버전.
+    이름의 `/`는 `%2F`로 보내요. 없으면 404 `{"error":"Server not found"}`예요.
+  * 다른 메서드는 405예요. 읽기 권한은 저장소 읽기와 같아요.
+* **group**: `mcp-catalog`로 카탈로그를 합쳐요. 서버 이름은 그 이름이 있는 첫 멤버의 것이고 그 멤버의 버전만 보여요.
+* **색인**: 프로젝트 키는 서버 이름이에요. `description`과 `websiteUrl`(없으면 `repository.url`)이 프로젝트 정보예요.
+* **연결 설정**: 둘러보기의 서버 화면이 그 버전의 `server.json`으로 `.mcp.json`과 `claude mcp add` 명령을 만들어요.
+  `remotes`가 있으면 그 주소(http, sse)를, 없으면 stdio 패키지를 실행하는 명령(npm `npx`, pypi `uvx`, oci `docker run`,
+  nuget `dnx`)을 써요. 환경 변수와 헤더 값은 `<이름>` 자리표시자예요.
+* **콘솔 올리기**: `POST /api/admin/uploads`가 `server.json`으로 보이는 JSON 파일(`name`에 `/`가 있고 `packages`, `remotes`,
+  MCP `$schema` 중 하나가 있음)을 `{ type: "mcp", name, version, description, error }`로 알려 줘요.
+  `register`에 `{ repo, as: "mcp" }`를 보내면 `PUT`과 같은 검사로 저장해요.
+* skill 저장소의 MCP 서버(3.8)와는 따로예요. 카탈로그는 다른 MCP 서버를 찾는 목록이고, skill 저장소는 그 자체가 MCP 서버예요.
 
 ## 4. 계정
 
@@ -2125,6 +2312,7 @@ telemetry:
 
 * 토큰은 `goatgan_` 접두사가 붙고 해시로만 저장해요. 스코프는 `read` / `write` / `admin`이 기본이에요(세분 스코프는 3장 "권한").
 * 유효 권한은 소유자 역할과 토큰 스코프의 교집합이에요.
+* Basic 인증에 토큰을 비밀번호로 줄 때 사용자 이름은 소유자 이름, 빈 이름(npm `_authToken`), `__token__`(Python 도구) 중 하나여야 해요.
 
 ### 11.6 설정의 상대 경로
 
@@ -2371,6 +2559,56 @@ mcp:
 * 일괄 삭제는 `confirm` 없이 아무것도 지우지 않고, 다른 `confirm`이나 바뀐 대상은 `conflict`예요. `mcp.destructive: false`면
   목록에 없고 불러도 `forbidden`이에요.
 * Resources 목록과 읽기.
+
+### 13.6 저장소별 Skill MCP (`/repository/<저장소>/mcp`)
+
+skill 저장소(3.8)는 hosted든 group이든 저장소마다 MCP 서버예요. 코드는 `src/skill_mcp.rs`, 시험은 `tests/skill.rs`예요.
+
+* 전송은 `/mcp`와 같아요(Streamable HTTP, 세션 없음, POST마다 JSON). 열어 두는 연결이 없고, 호출마다 색인과 패키지를 새로 읽어서
+  새 버전을 올리면 다음 호출부터 반영돼요. 변경 알림(`list_changed`)은 보내지 않아요.
+* 인증과 권한은 저장소 읽기 규칙 그대로예요. 공개·숨김 저장소는 익명으로 읽고, 그 밖에는 `Authorization` 헤더(Bearer `goatgan_` 토큰,
+  Basic)가 있어야 해요. 콘솔 세션 쿠키는 받지 않아요. 비활성 저장소는 403, skill 저장소가 아니면 404예요. `Origin` 검사는 13.1과 같아요.
+* 감사 기록은 남기지 않아요(파일 받기와 같은 읽기예요).
+
+| 도구 | 하는 일 |
+|---|---|
+| `skills.list { query?, limit?, offset? }` | 이름·설명에서 찾은 skill: `name`, `description`, `version`(최신), `updatedAt`. 색인(DB)만 읽어요. 기본 100개, 최대 500개 |
+| `skills.versions { name }` | 버전 목록, 최신순: `version`, `uploadedAt`, `prerelease` |
+| `skills.get { name, version? }` | 지침(`SKILL.md`에서 앞머리를 뺀 본문)과 파일 목록, `version`, 패키지 `sha256`, `package { url, sha256, size }`, `local`, `localCache`(아래). 버전을 주지 않으면 최신이에요 |
+| `skills.readFile { name, path, version? }` | 딸린 텍스트 파일 하나(1 MiB까지, UTF-8) |
+
+* **Resources**: `skill://<이름>/SKILL.md`(목록), `skill://<이름>/<경로>`(읽기). 최신 버전이에요.
+* **Prompts**: skill마다 하나(이름 = skill 이름). 내용은 그 skill을 쓰라는 안내와 지침이에요.
+* group은 멤버(중첩 group 포함)를 순서대로 보고, 같은 이름이면 앞 멤버 것만 내줘요.
+* 푼 패키지는 패키지 sha256을 키로 메모리에 32 MiB까지 둬요. 블롭은 내용 주소라 같은 키의 내용이 바뀌지 않아서 비울 필요가 없어요.
+* 지침만 있는 skill은 설치하지 않고 이 서버에서 읽어 따라요.
+
+**로컬 캐시**: MCP 서버는 에이전트 PC에 파일을 쓸 수 없고 `skills.readFile`은 텍스트만 줘요. 그래서 문서(`.md`, `.markdown`, `.txt`)
+밖의 파일(스크립트, CLI, 데이터)이 있는 skill은 `local: true`이고, `skills.get`이 그 패키지를 PC에 두는 명령을 함께 줘요.
+
+* 캐시 폴더는 패키지 sha256으로 이름 지어요. macOS·Linux는 `$HOME/.cache/goatgan/skills/<이름>/<sha256>/`, Windows는
+  `%LOCALAPPDATA%\goatgan\skills\<이름>\<sha256>\`예요. 같은 지문의 내용은 바뀌지 않아서 폴더가 있으면 다시 받지 않고, 새 버전은
+  새 폴더로 받아요. 그래서 매 호출에 오가는 것은 지침과 지문뿐이고, 패키지는 그 PC에서 처음 쓸 때와 새 버전이 나왔을 때만 받아요.
+* `localCache.posix.command`(sh, `curl`·`unzip`/`tar`), `localCache.windows.command`(PowerShell, `Invoke-WebRequest`·`tar`)는 폴더가 없을 때만
+  받아서 sha256을 확인하고, 임시 폴더에 푼 뒤 제자리로 옮겨요. 지문이 다르면 실패하고 폴더를 만들지 않아요. 끝나면 skill 폴더
+  (`localCache.*.dir`, 압축 파일 안 최상위 폴더 포함)를 출력해요.
+* 익명으로 읽는 저장소가 아니면 `GOATGAN_TOKEN` 환경 변수의 토큰을 `Authorization: Bearer`로 보내요. `.mcp.json`과 같은 변수예요.
+* 명령은 에이전트가 자기 쉘로 실행해요. 서버의 `instructions`가 `local: true`일 때 먼저 실행하고 출력된 폴더의 파일을 쓰라고 알려 줘요.
+* 명령은 실행할 때마다 지금 쓰는 폴더의 수정 시각을 갱신하고, 같은 skill의 다른 버전 폴더 중 7일 넘게 쓰지 않은 것을 지워요.
+  다른 세션이 쓰고 있는 버전이나 `version`으로 고정해 쓰는 버전은 쓸 때마다 갱신되니 남아요. 지우지 못한 폴더(Windows에서 실행
+  중인 파일이 있을 때)는 다음 실행 때 다시 시도해요. 더 쓰지 않는 skill의 폴더는 남으니, 필요하면 `~/.cache/goatgan/skills`를
+  지워도 다음 호출에 다시 받아요.
+
+**연결 설정**: `GET /repository/<저장소>/mcp.json`이 클라이언트 설정(`.mcp.json`)을 돌려줘요. 주소는 `server.baseUrl`, 없으면 요청한 주소예요.
+익명으로 읽는 저장소는 `headers`가 없고, 그 밖에는 `GOATGAN_TOKEN` 환경 변수를 가리켜요. 이 경로는 콘솔 세션으로도 읽어서 콘솔 "클라이언트 설정"
+탭과 둘러보기 화면이 이 값을 그대로 보여 줘요.
+
+```json
+{ "mcpServers": { "skills": {
+    "type": "http",
+    "url": "https://repo.example.local/repository/skills/mcp",
+    "headers": { "Authorization": "Bearer ${GOATGAN_TOKEN}" } } } }
+```
 
 ## 14. 자체 업데이트
 

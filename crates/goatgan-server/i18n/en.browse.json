@@ -3,6 +3,10 @@
   "name": "English",
   "messages": {
     "페이지를 찾지 못했어요.": "Page not found.",
+    "MCP 레지스트리": "MCP registry",
+    "MCP 레지스트리 API(v0.1/servers)로 승인한 MCP 서버 목록을 읽어요.": "Read the approved MCP servers through the MCP registry API (v0.1/servers).",
+    "helm repo add로 더해요.": "Add it with helm repo add.",
+    "끝의 /를 빼고 GOPROXY로 써요.": "Use it as GOPROXY, without the trailing /.",
     "정식": "stable",
     "스냅샷": "snapshot",
     "알파": "alpha",
@@ -98,6 +102,7 @@
     "dotnet nuget add source로 더해요.": "Add with dotnet nuget add source.",
     "docker pull 이미지 이름 앞에 붙여요.": "Put in front of the image name in docker pull.",
     ".cargo/config.toml의 레지스트리로 써요.": "Use as a registry in .cargo/config.toml.",
+    "저장소 주소 뒤에 simple/을 붙여 pip의 index-url로 써요.": "Add simple/ to the repository address and use it as pip's index-url.",
     "curl이나 브라우저로 파일을 바로 받아요.": "Download files directly with curl or a browser.",
     "올린 파일": "Uploaded files",
     "원격 캐시": "Remote cache",
@@ -115,6 +120,8 @@
       "one": "{count} project",
       "other": "{count} projects"
     },
-    "아직 공개한 저장소가 없어요. 계정이 있으면 로그인해서 권한이 있는 저장소를 봐요.": "No repositories are public yet. If you have an account, sign in to see the ones you have access to."
+    "아직 공개한 저장소가 없어요. 계정이 있으면 로그인해서 권한이 있는 저장소를 봐요.": "No repositories are public yet. If you have an account, sign in to see the ones you have access to.",
+    "goatgan_토큰": "goatgan_token",
+    "저장소 주소 뒤에 mcp를 붙여 MCP 서버로 연결해요.": "Connect as an MCP server: the repository address followed by mcp."
   }
 }

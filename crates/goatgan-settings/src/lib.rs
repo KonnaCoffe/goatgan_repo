@@ -247,6 +247,19 @@ repositories:           # created at startup when absent (a deleted one comes ba
     group: {{ members: [npm-hosted, npmjs] }}
   - {{ name: docker-hub, format: docker, kind: proxy, proxy: {{ url: "https://registry-1.docker.io" }} }}
   - {{ name: crates-io, format: cargo, kind: proxy, proxy: {{ url: "https://index.crates.io/" }} }}
+  - {{ name: pypi-org, format: pypi, kind: proxy, proxy: {{ url: "https://pypi.org/simple/" }} }}
+  - {{ name: pypi-hosted, format: pypi, kind: hosted }}
+  - name: pypi-public
+    format: pypi
+    kind: group
+    group: {{ members: [pypi-hosted, pypi-org] }}
+  - {{ name: go-proxy, format: go, kind: proxy, proxy: {{ url: "https://proxy.golang.org/" }} }}
+  - {{ name: go-hosted, format: go, kind: hosted }}
+  - name: go-public
+    format: go
+    kind: group
+    group: {{ members: [go-hosted, go-proxy] }}
+  - {{ name: helm-hosted, format: helm, kind: hosted }}
   - {{ name: gradle-dist, format: raw, kind: proxy, proxy: {{ url: "https://services.gradle.org/distributions/" }} }}
 "#
     )

@@ -488,7 +488,7 @@ mod tests {
             cfg.data.dir,
             PathBuf::from(r"C:\ProgramData\Goatgan Repo\it's data")
         );
-        assert_eq!(cfg.repositories.len(), 12);
+        assert_eq!(cfg.repositories.len(), 19);
     }
 
     #[test]

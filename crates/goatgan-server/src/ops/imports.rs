@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::repo_active::require_active;
 use super::repos::{get, publish_upsert};
-use super::{bad, not_found, OpResult};
+use super::{bad, conflict, not_found, OpResult};
 use crate::config::RepoKind;
 use crate::importer::{self, Source, Stored};
 use crate::jobs::{Handle, Job};
@@ -247,6 +247,171 @@ pub enum Placement {
     },
     /// Store at a path in the repository.
     Path { path: String },
+    /// Store a skill package (zip or tar.gz with a `SKILL.md`) as
+    /// `<name>/<version>/<name>-<version>.<zip|tar.gz>`. `version` is needed
+    /// when `SKILL.md` names none, and must match it when it does.
+    Skill {
+        #[serde(default)]
+        version: Option<String>,
+    },
+    /// Store a Python wheel or source distribution as `twine upload` does.
+    /// The upload must keep its file name, which names the project and version.
+    Pypi,
+    /// Store a Go module zip (every file below `<module>@<version>/`) with
+    /// the `.mod` and `.info` the server writes for it.
+    Go,
+    /// Store a Helm chart archive as `charts/<name>-<version>.tgz` and add it
+    /// to `index.yaml`.
+    Helm,
+    /// Store an MCP `server.json` as `servers/<name>/<version>/server.json`
+    /// and add it to the catalog.
+    Mcp,
+}
+
+async fn place_mcp(
+    svc: &Arc<Service>,
+    who: &str,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+) -> OpResult<Vec<String>> {
+    if r.format.name() != "mcp-registry" {
+        return Err(bad(
+            "MCP server descriptions go to mcp-registry repositories",
+        ));
+    }
+    match svc.mcp_publish(r, file).await? {
+        Ok(p) => {
+            svc.audit(who, "asset.put", &format!("{}/{}", r.name, p.path))
+                .await;
+            publish_upsert(svc, r).await;
+            Ok(vec![
+                p.path,
+                goatgan_formats::mcp_registry::CATALOG.to_string(),
+            ])
+        }
+        Err((409, msg)) => Err(conflict(msg)),
+        Err((_, msg)) => Err(bad(msg)),
+    }
+}
+
+async fn place_helm(
+    svc: &Arc<Service>,
+    who: &str,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+) -> OpResult<Vec<String>> {
+    if r.format.name() != "helm" {
+        return Err(bad("Helm charts go to helm repositories"));
+    }
+    match svc.helm_publish(r, file).await? {
+        Ok(p) => {
+            svc.audit(who, "asset.put", &format!("{}/{}", r.name, p.path))
+                .await;
+            publish_upsert(svc, r).await;
+            Ok(vec![p.path, goatgan_formats::helm::INDEX.to_string()])
+        }
+        Err((409, msg)) => Err(conflict(msg)),
+        Err((_, msg)) => Err(bad(msg)),
+    }
+}
+
+async fn place_go(
+    svc: &Arc<Service>,
+    who: &str,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+) -> OpResult<Vec<String>> {
+    if r.format.name() != "go" {
+        return Err(bad("Go modules go to go repositories"));
+    }
+    match svc.go_publish(r, file).await? {
+        Ok(p) => {
+            let first = p.paths.first().cloned().unwrap_or_default();
+            svc.audit(who, "asset.put", &format!("{}/{first}", r.name))
+                .await;
+            publish_upsert(svc, r).await;
+            Ok(p.paths)
+        }
+        Err((409, msg)) => Err(conflict(msg)),
+        Err((_, msg)) => Err(bad(msg)),
+    }
+}
+
+async fn place_pypi(
+    svc: &Arc<Service>,
+    who: &str,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+    filename: &str,
+) -> OpResult<Vec<String>> {
+    if r.format.name() != "pypi" {
+        return Err(bad("Python packages go to pypi repositories"));
+    }
+    match svc.pypi_publish(r, file, filename).await? {
+        Ok(p) => {
+            let first = p.paths.first().cloned().unwrap_or_default();
+            svc.audit(who, "asset.put", &format!("{}/{first}", r.name))
+                .await;
+            publish_upsert(svc, r).await;
+            Ok(p.paths)
+        }
+        Err((409, msg)) => Err(conflict(msg)),
+        Err((_, msg)) => Err(bad(msg)),
+    }
+}
+
+async fn place_skill(
+    svc: &Arc<Service>,
+    who: &str,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+    version: Option<String>,
+) -> OpResult<Vec<String>> {
+    use goatgan_formats::skill;
+    if r.format.name() != crate::skill_mcp::FORMAT {
+        return Err(bad("skill packages go to skill repositories"));
+    }
+    let f = file.to_path_buf();
+    let (pkg, packing) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let mut head = [0u8; 4];
+        let n = std::io::Read::read(
+            &mut std::fs::File::open(&f).map_err(|e| e.to_string())?,
+            &mut head,
+        )
+        .map_err(|e| e.to_string())?;
+        let packing = skill::Packing::sniff(&head[..n]).ok_or("not a zip or tar.gz file")?;
+        Ok((skill::read_package_file(&f)?, packing))
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+    .map_err(bad)?;
+    let given = version
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let version = match (pkg.version.as_deref(), given) {
+        (Some(a), Some(b)) if a != b => {
+            return Err(bad(format!("SKILL.md says version {a:?}, not {b:?}")))
+        }
+        (Some(a), _) => a.to_string(),
+        (None, Some(b)) => b,
+        (None, None) => return Err(bad("SKILL.md names no version: give one")),
+    };
+    if !skill::valid_version(&version) {
+        return Err(bad(format!(
+            "version {version:?} is not a semantic version such as 1.0.0"
+        )));
+    }
+    let path = skill::package_path(&pkg.name, &version, packing);
+    let body = ReaderStream::new(
+        tokio::fs::File::open(file)
+            .await
+            .map_err(anyhow::Error::from)?,
+    );
+    svc.put(r, &path, body, "upload").await?;
+    svc.audit(who, "asset.put", &format!("{}/{path}", r.name))
+        .await;
+    publish_upsert(svc, r).await;
+    Ok(vec![path])
 }
 
 /// Registers one uploaded file into a hosted repository and returns what was
@@ -264,7 +429,7 @@ pub async fn register(
         .uploads
         .take(id)
         .ok_or_else(|| not_found("no such upload (it may have expired or been used)"))?;
-    let done = place(svc, user, &r, &up.path, placement).await;
+    let done = place(svc, user, &r, &up.path, &up.name, placement).await;
     if done.is_err() {
         svc.uploads.restore(id, up);
     }
@@ -276,6 +441,7 @@ async fn place(
     user: &Principal,
     r: &Arc<Repo>,
     file: &std::path::Path,
+    filename: &str,
     placement: Placement,
 ) -> OpResult<Vec<String>> {
     let who = user.username.as_str();
@@ -288,6 +454,11 @@ async fn place(
     match placement {
         Placement::Npm => publish_npm(svc, user, r, file).await,
         Placement::Maven { coords } => upload_maven(svc, who, &r.name, coords, open().await?).await,
+        Placement::Skill { version } => place_skill(svc, who, r, file, version).await,
+        Placement::Pypi => place_pypi(svc, who, r, file, filename).await,
+        Placement::Go => place_go(svc, who, r, file).await,
+        Placement::Helm => place_helm(svc, who, r, file).await,
+        Placement::Mcp => place_mcp(svc, who, r, file).await,
         Placement::Path { path } => {
             let path = path.trim().trim_start_matches('/').to_string();
             if path.is_empty() || path.split('/').any(|p| matches!(p, "" | "." | "..")) {
