@@ -98,6 +98,7 @@
     "dotnet nuget add source로 더해요.": "Add with dotnet nuget add source.",
     "docker pull 이미지 이름 앞에 붙여요.": "Put in front of the image name in docker pull.",
     ".cargo/config.toml의 레지스트리로 써요.": "Use as a registry in .cargo/config.toml.",
+    "저장소 주소 뒤에 simple/을 붙여 pip의 index-url로 써요.": "Add simple/ to the repository address and use it as pip's index-url.",
     "curl이나 브라우저로 파일을 바로 받아요.": "Download files directly with curl or a browser.",
     "올린 파일": "Uploaded files",
     "원격 캐시": "Remote cache",

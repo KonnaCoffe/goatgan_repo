@@ -17,6 +17,7 @@ pub mod maven;
 pub mod npm;
 pub mod nuget;
 pub mod project;
+pub mod pypi;
 pub mod skill;
 
 pub type Reader = Pin<Box<dyn AsyncRead + Send>>;
@@ -293,6 +294,18 @@ pub trait Format: Send + Sync + 'static {
         None
     }
 
+    /// Whether an upstream document is adjusted before it is cached (see [`Format::adopt`]).
+    fn adopts(&self, _asset_path: &str) -> bool {
+        false
+    }
+
+    /// Adjusts an upstream document before it is cached, given the
+    /// repository's upstream URL (PyPI turns file URLs into repository
+    /// paths, so group members' documents merge and the files come through here).
+    fn adopt(&self, _asset_path: &str, _upstream: &str, data: &[u8]) -> anyhow::Result<Vec<u8>> {
+        Ok(data.to_vec())
+    }
+
     /// Whether a stored document is adjusted when served (see [`Format::rewrite`]).
     fn rewrites(&self, _asset_path: &str) -> bool {
         false
@@ -364,6 +377,7 @@ pub const BUILTIN_RULES: &[&str] = &[
     include_str!("../../../formats/raw.yaml"),
     include_str!("../../../formats/docker.yaml"),
     include_str!("../../../formats/skill.yaml"),
+    include_str!("../../../formats/pypi.yaml"),
 ];
 
 /// Builds a format from its (possibly user-supplied) rule set.
@@ -374,6 +388,7 @@ pub fn build(rules: RuleSet) -> Arc<dyn Format> {
         "maven2" => Arc::new(maven::Maven::new(rules)),
         "npm" => Arc::new(npm::Npm::new(rules)),
         "nuget" => Arc::new(nuget::NuGet::new(rules)),
+        "pypi" => Arc::new(pypi::Pypi::new(rules)),
         "skill" => Arc::new(skill::Skill::new(rules)),
         _ => Arc::new(Generic::new(rules)),
     }

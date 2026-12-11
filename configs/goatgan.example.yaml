@@ -105,6 +105,13 @@ repositories:           # created at startup when absent (a deleted one comes ba
     group: { members: [npm-hosted, npmjs] }
   - { name: docker-hub, format: docker, kind: proxy, anonymousRead: true, proxy: { url: "https://registry-1.docker.io" } }
   - { name: crates-io, format: cargo, kind: proxy, anonymousRead: true, proxy: { url: "https://index.crates.io/" } }
+  - { name: pypi-org, format: pypi, kind: proxy, anonymousRead: true, proxy: { url: "https://pypi.org/simple/" } }
+  - { name: pypi-hosted, format: pypi, kind: hosted }
+  - name: pypi-public
+    format: pypi
+    kind: group
+    anonymousRead: true
+    group: { members: [pypi-hosted, pypi-org] }
   - { name: gradle-dist, format: raw, kind: proxy, anonymousRead: true, proxy: { url: "https://services.gradle.org/distributions/" } }
   - { name: files, format: raw, kind: hosted }
   - { name: skills, format: skill, kind: hosted }

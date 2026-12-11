@@ -1,0 +1,36 @@
+# Paths are stored asset paths of a Python package index:
+#   simple/index.json                          project list (PEP 691 JSON)
+#   simple/<project>/index.json                a project's files (PEP 691 JSON), served at simple/<project>/
+#   packages/<project>/<version>/<file>        hosted wheels and source distributions
+#   packages/<project>/<aa>/<bb>/<hash>/<file> files cached from files.pythonhosted.org
+#   packages/<project>/~/<path>                files cached from below the upstream's root
+#   <file>.metadata                            a wheel's core metadata (PEP 658)
+# <project> is the normalized name (PEP 503). Uploads go to POST / (twine upload).
+# For proxy repositories set the upstream URL to the remote simple index
+# (PyPI: https://pypi.org/simple/).
+name: pypi
+upstreamDefaults:
+  url: https://pypi.org/simple/
+rules:
+  - id: projects
+    match: 'simple/index\.json'
+    kind: index
+    cache: { ttl: 1h, serveStaleOnError: true }
+    group: { merge: pypi-simple }
+    write: { redeploy: allow }
+  - id: project
+    match: 'simple/[a-z0-9-]+/index\.json'
+    kind: index
+    cache: { ttl: 10m, serveStaleOnError: true }
+    group: { merge: pypi-simple }
+    write: { redeploy: allow }
+  - id: metadata
+    match: 'packages/[a-z0-9-]+/.+\.metadata'
+    kind: metadata
+    cache: { ttl: never }
+    write: { redeploy: deny }
+  - id: package
+    match: 'packages/[a-z0-9-]+/.+'
+    kind: package
+    cache: { ttl: never }
+    write: { redeploy: deny }
