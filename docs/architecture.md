@@ -151,7 +151,7 @@ PUT /repository/{repo}/{path}   (hosted만, write 권한)
 
 **group의 hosted 우선**: 앞순위 hosted 멤버(중첩 group 안의 것 포함)가 가진 패키지는 뒤의 proxy 멤버에서 버전도 파일도
 받지 않아요. 공개 레지스트리에 같은 이름으로 올린 패키지가 내부 패키지를 대신하지 못해요. 패키지는 `Format::package_of`로
-정해요(maven2 `groupId:artifactId`, npm·NuGet·Cargo 패키지 이름, Docker 이미지). raw는 패키지가 없어 첫 히트 그대로예요.
+정해요(maven2 `groupId:artifactId`, npm·NuGet·Cargo 패키지 이름, Docker 이미지, skill 이름). raw는 패키지가 없어 첫 히트 그대로예요.
 공개 패키지를 고쳐 hosted에 올리면 그 이름의 공개 버전은 group에서 보이지 않아요. 둘 다 필요하면 이름을 바꿔 올려요.
 proxy를 hosted보다 앞에 두면 이 규칙은 적용되지 않아요. 비활성 hosted 멤버가 가진 패키지도 뒤의 proxy 멤버에서 받지
 않아요(3.4). Docker referrers 목록도 같아요.
@@ -757,6 +757,31 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 * `system_manager`는 저장소와 설정을 맡는 역할이라 서버 설정 바꾸기로
   `system:edit`(네트워크 모드, 룰 다시 읽기, 번들, GC)를 줘요.
 * 저장소별 권한에 `Edit`(그 저장소의 설정 바꾸기)는 두지 않아요. 설정 권한은 역할에서 와요.
+
+### 3.8 Skill (`skill` 포맷)
+
+에이전트 skill(`SKILL.md`와 딸린 파일이 든 폴더)을 버전별 패키지로 보관해요. 코드는 `goatgan-formats`의 `skill.rs`, 룰셋은
+`formats/skill.yaml`이에요. 에이전트는 저장소별 MCP 서버(13.6)로 읽어요.
+
+```
+<이름>/<버전>/<이름>-<버전>.zip       skill 폴더를 zip으로
+<이름>/<버전>/<이름>-<버전>.tar.gz    같은 내용의 tar.gz
+```
+
+* **종류**: hosted와 group만 있어요. proxy로 만들면 400이에요(`Format::proxyable`).
+* **패키지 검사**(`validate_upload`): `SKILL.md`가 압축 파일의 맨 위나, 모든 파일이 든 최상위 폴더 하나 바로 아래에 있어야 해요.
+  `SKILL.md`는 `---` 줄 사이의 YAML 앞머리로 시작하고 `name`, `description`이 있어야 해요. `name`은 소문자·숫자·하이픈(64자 이하)이고
+  경로의 `<이름>`과 같아요. `..`·절대 경로는 거부해요. `__MACOSX/`, `._*`, `.DS_Store`는 없는 것으로 봐요. 패키지는 16 MiB, 파일 1000개,
+  푼 크기 64 MiB까지예요.
+* **버전**: semver(`1.2.0`, `2.0.0-beta.1`)만 받아요. 앞머리의 `version`(없으면 `metadata.version`)이 있으면 경로의 `<버전>`과 같아야 해요.
+  같은 버전은 다시 올릴 수 없어요(`redeploy: deny`, 409). 한 버전에는 패키지 하나만 둬서, zip이 있는 버전에 tar.gz를 올려도 409예요
+  (`Format::exclusive_with`).
+* **최신 버전**: semver 순서로 정식 버전 중 가장 높은 것, 정식이 없으면 시험판 중 가장 높은 것이에요(`project::latest`).
+* **색인**: 패키지가 그 버전을 설명해요. `SKILL.md`의 `description`·`license`가 프로젝트 정보가 돼서 둘러보기와 검색에 나와요.
+* **group**: 병합하지 않아요. 같은 이름이면 앞 멤버의 skill이에요.
+* **콘솔 올리기**: `POST /api/admin/uploads`가 `SKILL.md`가 든 zip·tar.gz를 `{ type: "skill", name, version, description, error }`로
+  알려 줘요. `POST /api/admin/uploads/{id}/register`에 `{ repo, as: "skill", version? }`을 보내면 위 경로에 저장해요. 앞머리에 버전이 없으면
+  `version`이 필요하고, 있으면 같아야 해요.
 
 ## 4. 계정
 
@@ -2371,6 +2396,53 @@ mcp:
 * 일괄 삭제는 `confirm` 없이 아무것도 지우지 않고, 다른 `confirm`이나 바뀐 대상은 `conflict`예요. `mcp.destructive: false`면
   목록에 없고 불러도 `forbidden`이에요.
 * Resources 목록과 읽기.
+
+### 13.6 저장소별 Skill MCP (`/repository/<저장소>/mcp`)
+
+skill 저장소(3.8)는 hosted든 group이든 저장소마다 MCP 서버예요. 코드는 `src/skill_mcp.rs`, 시험은 `tests/skill.rs`예요.
+
+* 전송은 `/mcp`와 같아요(Streamable HTTP, 세션 없음, POST마다 JSON). 열어 두는 연결이 없고, 호출마다 색인과 패키지를 새로 읽어서
+  새 버전을 올리면 다음 호출부터 반영돼요. 변경 알림(`list_changed`)은 보내지 않아요.
+* 인증과 권한은 저장소 읽기 규칙 그대로예요. 공개·숨김 저장소는 익명으로 읽고, 그 밖에는 `Authorization` 헤더(Bearer `goatgan_` 토큰,
+  Basic)가 있어야 해요. 콘솔 세션 쿠키는 받지 않아요. 비활성 저장소는 403, skill 저장소가 아니면 404예요. `Origin` 검사는 13.1과 같아요.
+* 감사 기록은 남기지 않아요(파일 받기와 같은 읽기예요).
+
+| 도구 | 하는 일 |
+|---|---|
+| `skills.list { query?, limit?, offset? }` | 이름·설명에서 찾은 skill: `name`, `description`, `version`(최신), `updatedAt`. 색인(DB)만 읽어요. 기본 100개, 최대 500개 |
+| `skills.versions { name }` | 버전 목록, 최신순: `version`, `uploadedAt`, `prerelease` |
+| `skills.get { name, version? }` | 지침(`SKILL.md`에서 앞머리를 뺀 본문)과 파일 목록, `version`, 패키지 `sha256`, `package { url, sha256, size }`, `local`, `localCache`(아래). 버전을 주지 않으면 최신이에요 |
+| `skills.readFile { name, path, version? }` | 딸린 텍스트 파일 하나(1 MiB까지, UTF-8) |
+
+* **Resources**: `skill://<이름>/SKILL.md`(목록), `skill://<이름>/<경로>`(읽기). 최신 버전이에요.
+* **Prompts**: skill마다 하나(이름 = skill 이름). 내용은 그 skill을 쓰라는 안내와 지침이에요.
+* group은 멤버(중첩 group 포함)를 순서대로 보고, 같은 이름이면 앞 멤버 것만 내줘요.
+* 푼 패키지는 패키지 sha256을 키로 메모리에 32 MiB까지 둬요. 블롭은 내용 주소라 같은 키의 내용이 바뀌지 않아서 비울 필요가 없어요.
+* 지침만 있는 skill은 설치하지 않고 이 서버에서 읽어 따라요.
+
+**로컬 캐시**: MCP 서버는 에이전트 PC에 파일을 쓸 수 없고 `skills.readFile`은 텍스트만 줘요. 그래서 문서(`.md`, `.markdown`, `.txt`)
+밖의 파일(스크립트, CLI, 데이터)이 있는 skill은 `local: true`이고, `skills.get`이 그 패키지를 PC에 두는 명령을 함께 줘요.
+
+* 캐시 폴더는 패키지 sha256으로 이름 지어요. macOS·Linux는 `$HOME/.cache/goatgan/skills/<이름>/<sha256>/`, Windows는
+  `%LOCALAPPDATA%\goatgan\skills\<이름>\<sha256>\`예요. 같은 지문의 내용은 바뀌지 않아서 폴더가 있으면 다시 받지 않고, 새 버전은
+  새 폴더로 받아요. 그래서 매 호출에 오가는 것은 지침과 지문뿐이고, 패키지는 그 PC에서 처음 쓸 때와 새 버전이 나왔을 때만 받아요.
+* `localCache.posix.command`(sh, `curl`·`unzip`/`tar`), `localCache.windows.command`(PowerShell, `Invoke-WebRequest`·`tar`)는 폴더가 없을 때만
+  받아서 sha256을 확인하고, 임시 폴더에 푼 뒤 제자리로 옮겨요. 지문이 다르면 실패하고 폴더를 만들지 않아요. 끝나면 skill 폴더
+  (`localCache.*.dir`, 압축 파일 안 최상위 폴더 포함)를 출력해요.
+* 익명으로 읽는 저장소가 아니면 `GOATGAN_TOKEN` 환경 변수의 토큰을 `Authorization: Bearer`로 보내요. `.mcp.json`과 같은 변수예요.
+* 명령은 에이전트가 자기 쉘로 실행해요. 서버의 `instructions`가 `local: true`일 때 먼저 실행하고 출력된 폴더의 파일을 쓰라고 알려 줘요.
+* 오래된 버전 폴더는 지우지 않아요. 필요하면 `~/.cache/goatgan/skills`를 지워도 다음 호출에 다시 받아요.
+
+**연결 설정**: `GET /repository/<저장소>/mcp.json`이 클라이언트 설정(`.mcp.json`)을 돌려줘요. 주소는 `server.baseUrl`, 없으면 요청한 주소예요.
+익명으로 읽는 저장소는 `headers`가 없고, 그 밖에는 `GOATGAN_TOKEN` 환경 변수를 가리켜요. 이 경로는 콘솔 세션으로도 읽어서 콘솔 "클라이언트 설정"
+탭과 둘러보기 화면이 이 값을 그대로 보여 줘요.
+
+```json
+{ "mcpServers": { "skills": {
+    "type": "http",
+    "url": "https://repo.example.local/repository/skills/mcp",
+    "headers": { "Authorization": "Bearer ${GOATGAN_TOKEN}" } } } }
+```
 
 ## 14. 자체 업데이트
 

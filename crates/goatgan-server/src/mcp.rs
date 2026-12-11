@@ -58,16 +58,12 @@ pub fn routes(state: &AppState) -> Router<AppState> {
 /// Admits token requests from no browser or from the server's own origin,
 /// and hands the caller to the tools.
 async fn guard(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
-    if let Some(origin) = req.headers().get(header::ORIGIN) {
-        let want = crate::console::origin_of(&st.svc.endpoint.base_url());
-        let got = origin.to_str().unwrap_or_default().trim_end_matches('/');
-        if !got.eq_ignore_ascii_case(&want) {
-            return (
-                StatusCode::FORBIDDEN,
-                "forbidden: Origin is not server.baseUrl",
-            )
-                .into_response();
-        }
+    if !origin_allowed(&st.svc, req.headers()) {
+        return (
+            StatusCode::FORBIDDEN,
+            "forbidden: Origin is not server.baseUrl",
+        )
+            .into_response();
     }
     if !bearer_token(req.headers()) {
         return challenge();
@@ -80,6 +76,16 @@ async fn guard(State(st): State<AppState>, mut req: Request, next: Next) -> Resp
         Ok(None) => challenge(),
         Err(r) => r,
     }
+}
+
+/// No `Origin` (CLI clients) or the origin of `server.baseUrl` (DNS rebinding defence).
+pub(crate) fn origin_allowed(svc: &Service, h: &HeaderMap) -> bool {
+    let Some(origin) = h.get(header::ORIGIN) else {
+        return true;
+    };
+    let want = crate::console::origin_of(&svc.endpoint.base_url());
+    let got = origin.to_str().unwrap_or_default().trim_end_matches('/');
+    got.eq_ignore_ascii_case(&want)
 }
 
 fn bearer_token(h: &HeaderMap) -> bool {

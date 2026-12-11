@@ -115,6 +115,8 @@
       "one": "{count} project",
       "other": "{count} projects"
     },
-    "아직 공개한 저장소가 없어요. 계정이 있으면 로그인해서 권한이 있는 저장소를 봐요.": "No repositories are public yet. If you have an account, sign in to see the ones you have access to."
+    "아직 공개한 저장소가 없어요. 계정이 있으면 로그인해서 권한이 있는 저장소를 봐요.": "No repositories are public yet. If you have an account, sign in to see the ones you have access to.",
+    "goatgan_토큰": "goatgan_token",
+    "저장소 주소 뒤에 mcp를 붙여 MCP 서버로 연결해요.": "Connect as an MCP server: the repository address followed by mcp."
   }
 }

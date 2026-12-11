@@ -20,7 +20,7 @@
 </p>
 
 **Goatgan Repo** is a lightweight, self-hosted artifact repository written in Rust.
-One binary serves Maven, npm, NuGet, Docker/OCI, Cargo and raw files as **hosted**, **proxy** and **group**
+One binary serves Maven, npm, NuGet, Docker/OCI, Cargo, raw files and agent skills as **hosted**, **proxy** and **group**
 repositories, and keeps working when the network is cut off: switch to offline mode, carry packages across an
 air gap as bundles, and keep building from what you have.
 
@@ -42,7 +42,7 @@ air gap as bundles, and keep building from what you have.
 
 | | |
 |---|---|
-| **Formats** | Maven 2, npm, NuGet v3, Docker / OCI registry, Cargo (sparse index), Raw |
+| **Formats** | Maven 2, npm, NuGet v3, Docker / OCI registry, Cargo (sparse index), Raw, Skill (agent skills) |
 | **Hosted** | Uploads with validation, release redeploy protection (409), regenerated `maven-metadata.xml`, synthesized checksums |
 | **Proxy** | Fetch on first request and cache, TTL revalidation (ETag / Last-Modified), negative cache for 404s, serve stale when the upstream is down |
 | **Group** | Ordered lookup across members with merged metadata (Maven versions, npm packuments, NuGet registrations); a package an earlier hosted member holds is never taken from a later proxy |
@@ -54,7 +54,7 @@ air gap as bundles, and keep building from what you have.
 | **Storage** | sha256-addressed blobs with deduplication, local disk or S3-compatible, optional fsync; several named storages, chosen per repository (`storages`) |
 | **Browse** | Read-only `/browse/` pages for projects, versions and files, version badges, Markdown repository pages |
 | **Operations** | Admin console with live requests, audit log, cleanup policies, blob GC, Prometheus `/metrics` and OpenTelemetry (`telemetry.otlp`), OpenAPI with an optional reference page (`api.docs`) |
-| **Agents** | MCP endpoint `/mcp` on the same port: read tools, bulk import, prefetch and confirmed bulk delete, all under token scopes |
+| **Agents** | MCP endpoint `/mcp` on the same port: read tools, bulk import, prefetch and confirmed bulk delete, all under token scopes. Every skill repository is an MCP server of its own (`/repository/<name>/mcp`) that serves the newest version of each skill |
 | **Updates** | `goatgan update` from signed releases, or signed update packages uploaded in the admin console on air-gapped servers |
 | **Languages** | Korean and English UI, with add-on language packs |
 
@@ -182,6 +182,23 @@ npm login --registry http://localhost:8081/repository/npm-hosted/
 docker login localhost:8081 -u <user>        # paste a goatgan_ token as the password
 docker push localhost:8081/<repository>/<image>:<tag>
 ```
+</details>
+
+<details>
+<summary><b>Skills (MCP)</b></summary>
+
+Upload a skill folder (`SKILL.md` and its files) as a zip or tar.gz on the console's **Upload** tab, or with
+`curl -T pdf-1.0.0.zip .../repository/skills/pdf/1.0.0/pdf-1.0.0.zip`. Connect agents to the repository's MCP server;
+`.../repository/skills/mcp.json` gives the `.mcp.json` entry.
+
+```bash
+claude mcp add --transport http skills http://localhost:8081/repository/skills/mcp \
+  --header "Authorization: Bearer goatgan_..."
+```
+
+Skills that ship scripts or CLIs are unpacked on first use into `~/.cache/goatgan/skills/<name>/<sha256>/`
+(`%LOCALAPPDATA%\goatgan\skills\...` on Windows) and run from there. `skills.get` returns the command; it downloads
+only when that folder is missing, so a package is fetched again only for a new version.
 </details>
 
 The **Browse** page (`/browse/`) shows copy-ready snippets for every format, including NuGet and Cargo.

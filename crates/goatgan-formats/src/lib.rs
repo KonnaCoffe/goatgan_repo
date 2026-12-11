@@ -17,6 +17,7 @@ pub mod maven;
 pub mod npm;
 pub mod nuget;
 pub mod project;
+pub mod skill;
 
 pub type Reader = Pin<Box<dyn AsyncRead + Send>>;
 
@@ -148,6 +149,17 @@ pub trait Opener: Send + Sync {
 pub trait Format: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn rules(&self) -> &RuleSet;
+
+    /// Whether a repository of this format may be a proxy.
+    fn proxyable(&self) -> bool {
+        true
+    }
+
+    /// Stored paths that may not sit next to this one: an upload is refused
+    /// (409) while one of them is stored (a skill version's zip and tar.gz).
+    fn exclusive_with(&self, _path: &str) -> Vec<String> {
+        Vec::new()
+    }
 
     fn parse_coordinates(&self, _path: &str) -> Option<Coordinates> {
         None
@@ -351,6 +363,7 @@ pub const BUILTIN_RULES: &[&str] = &[
     include_str!("../../../formats/nuget.yaml"),
     include_str!("../../../formats/raw.yaml"),
     include_str!("../../../formats/docker.yaml"),
+    include_str!("../../../formats/skill.yaml"),
 ];
 
 /// Builds a format from its (possibly user-supplied) rule set.
@@ -361,6 +374,7 @@ pub fn build(rules: RuleSet) -> Arc<dyn Format> {
         "maven2" => Arc::new(maven::Maven::new(rules)),
         "npm" => Arc::new(npm::Npm::new(rules)),
         "nuget" => Arc::new(nuget::NuGet::new(rules)),
+        "skill" => Arc::new(skill::Skill::new(rules)),
         _ => Arc::new(Generic::new(rules)),
     }
 }

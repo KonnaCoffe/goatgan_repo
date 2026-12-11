@@ -29,6 +29,14 @@ pub enum Detected {
         artifact_id: String,
         version: String,
     },
+    /// A zip or tar.gz holding a skill folder (`SKILL.md`). `version` is empty
+    /// when `SKILL.md` names none; `error` says why it cannot be stored.
+    Skill {
+        name: String,
+        version: String,
+        description: String,
+        error: Option<String>,
+    },
     /// A zip or tar.gz holding a repository tree.
     Archive {
         files: u64,
@@ -46,6 +54,11 @@ pub fn inspect(path: &Path, name: &str, kind: Option<Kind>) -> Detected {
                 name: m.name,
                 version: m.version,
             };
+        }
+    }
+    if kind.is_some() && !ends(&[".jar", ".war", ".aar"]) {
+        if let Some(d) = skill(path) {
+            return d;
         }
     }
     if ends(&[".jar", ".war", ".aar", ".pom"]) {
@@ -81,6 +94,30 @@ fn archive(path: &Path, kind: Kind) -> Detected {
         Ok(_) => Detected::Archive { files, sample },
         Err(_) => Detected::File,
     }
+}
+
+/// A skill package, or `None` when the archive has no `SKILL.md` (or is too
+/// large to be one).
+fn skill(path: &Path) -> Option<Detected> {
+    use goatgan_formats::skill;
+    if std::fs::metadata(path).ok()?.len() > skill::MAX_PACKAGE {
+        return None;
+    }
+    Some(match skill::read_package_file(path) {
+        Ok(p) => Detected::Skill {
+            name: p.name,
+            version: p.version.unwrap_or_default(),
+            description: p.description,
+            error: None,
+        },
+        Err(e) if e == skill::no_skill_md() || e.starts_with("not a ") => return None,
+        Err(e) => Detected::Skill {
+            name: String::new(),
+            version: String::new(),
+            description: String::new(),
+            error: Some(e),
+        },
+    })
 }
 
 /// Coordinates from a jar's only `META-INF/maven/*/*/pom.properties` (a jar
