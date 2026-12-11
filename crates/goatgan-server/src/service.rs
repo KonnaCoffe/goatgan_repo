@@ -927,6 +927,20 @@ impl Service {
         Ok(goatgan_formats::pypi::publish(&access, file, filename, claimed, &now).await?)
     }
 
+    /// Stores a Go module zip in a hosted go repository, as `PUT
+    /// <module>/@v/<version>.zip` does. `Ok(Err((status, message)))` = refused.
+    pub async fn go_publish(
+        &self,
+        r: &Arc<Repo>,
+        file: &Path,
+    ) -> Result<std::result::Result<goatgan_formats::go::Published, (u16, String)>> {
+        let lock = self.repo_locks.get(&r.id.to_string());
+        let _guard = lock.lock().await;
+        let access = HostedAccess::hook(self, r);
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        Ok(goatgan_formats::go::publish(&access, file, None, &now).await?)
+    }
+
     pub async fn put<S, E>(&self, r: &Arc<Repo>, p: &str, body: S, origin: &str) -> Result<()>
     where
         S: Stream<Item = std::result::Result<Bytes, E>> + Unpin,

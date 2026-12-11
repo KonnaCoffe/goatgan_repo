@@ -20,7 +20,7 @@
 </p>
 
 **Goatgan Repo** is a lightweight, self-hosted artifact repository written in Rust.
-One binary serves Maven, npm, NuGet, PyPI, Docker/OCI, Cargo, raw files and agent skills as **hosted**, **proxy** and **group**
+One binary serves Maven, npm, NuGet, PyPI, Go modules, Docker/OCI, Cargo, raw files and agent skills as **hosted**, **proxy** and **group**
 repositories, and keeps working when the network is cut off: switch to offline mode, carry packages across an
 air gap as bundles, and keep building from what you have.
 
@@ -42,7 +42,7 @@ air gap as bundles, and keep building from what you have.
 
 | | |
 |---|---|
-| **Formats** | Maven 2, npm, NuGet v3, PyPI (simple API), Docker / OCI registry, Cargo (sparse index), Raw, Skill (agent skills) |
+| **Formats** | Maven 2, npm, NuGet v3, PyPI (simple API), Go modules (GOPROXY), Docker / OCI registry, Cargo (sparse index), Raw, Skill (agent skills) |
 | **Hosted** | Uploads with validation, release redeploy protection (409), regenerated `maven-metadata.xml`, synthesized checksums |
 | **Proxy** | Fetch on first request and cache, TTL revalidation (ETag / Last-Modified), negative cache for 404s, serve stale when the upstream is down |
 | **Group** | Ordered lookup across members with merged metadata (Maven versions, npm packuments, NuGet registrations); a package an earlier hosted member holds is never taken from a later proxy |
@@ -185,6 +185,21 @@ twine upload --repository-url http://localhost:8081/repository/pypi-hosted/ \
 ```
 
 Private repositories take `https://__token__:goatgan_...@<host>/repository/<name>/simple/` as the index URL.
+</details>
+
+<details>
+<summary><b>Go</b></summary>
+
+```bash
+go env -w GOPROXY=http://localhost:8081/repository/go-public
+go env -w GONOSUMDB=corp.example.com      # modules only this server holds
+git archive --format=zip --prefix=corp.example.com/lib@v1.2.0/ -o lib.zip v1.2.0
+curl -u <user>:goatgan_... -T lib.zip \
+  http://localhost:8081/repository/go-hosted/corp.example.com/lib/@v/v1.2.0.zip
+```
+
+Private repositories take the token from `~/.netrc` (`machine <host> login <user> password goatgan_...`); the go
+command sends it over HTTPS only.
 </details>
 
 <details>

@@ -1,0 +1,49 @@
+# Paths are stored asset paths of a Go module proxy (the GOPROXY protocol):
+#   <module>/@v/list                      tagged versions, one per line
+#   <module>/@latest                      the latest version's .info (asked when there are no tagged versions)
+#   <module>/@v/<version>.info|.mod|.zip  a version's info JSON, go.mod and module zip
+#   <module>/@v/<query>.info              a branch or commit query, resolved by the upstream (proxies only)
+#   sumdb/<name>/...                      the checksum database, passed through (proxies only)
+# Module paths and versions are escaped: each capital letter is "!" and its lowercase.
+# Hosted repositories take the module zip; the server writes .mod, .info, the list and @latest.
+name: go
+upstreamDefaults:
+  url: https://proxy.golang.org/
+rules:
+  - id: sumdb-supported
+    match: 'sumdb/[a-z0-9.-]+/supported'
+    kind: metadata
+    cache: { ttl: 24h, serveStaleOnError: true }
+    write: { allow: false }
+  - id: sumdb-latest
+    match: 'sumdb/[a-z0-9.-]+/latest'
+    kind: metadata
+    cache: { ttl: 10m, serveStaleOnError: true }
+    write: { allow: false }
+  - id: sumdb
+    match: 'sumdb/[a-z0-9.-]+/(lookup|tile)/.+'
+    kind: metadata
+    cache: { ttl: never }
+    write: { allow: false }
+  - id: module
+    match: '[a-z0-9.!_~-]+(/[a-z0-9.!_~-]+)*/@v/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z.!-]+)?(\+incompatible)?\.(info|mod|zip)'
+    kind: package
+    cache: { ttl: never }
+    write: { redeploy: deny }
+  - id: query
+    match: '[a-z0-9.!_~-]+(/[a-z0-9.!_~-]+)*/@v/[^/]+\.info'
+    kind: metadata
+    cache: { ttl: 10m, serveStaleOnError: true }
+    write: { allow: false }
+  - id: list
+    match: '[a-z0-9.!_~-]+(/[a-z0-9.!_~-]+)*/@v/list'
+    kind: index
+    cache: { ttl: 10m, serveStaleOnError: true }
+    group: { merge: go-list }
+    write: { redeploy: allow }
+  - id: latest
+    match: '[a-z0-9.!_~-]+(/[a-z0-9.!_~-]+)*/@latest'
+    kind: index
+    cache: { ttl: 10m, serveStaleOnError: true }
+    group: { merge: go-latest }
+    write: { redeploy: allow }

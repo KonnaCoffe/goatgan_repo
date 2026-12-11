@@ -832,6 +832,45 @@ packages/<프로젝트>/~/<경로>                 upstream 루트 아래에서 
   알려 줘요. `register`에 `{ repo, as: "pypi" }`를 보내면 업로드 API와 같은 검사로 저장해요. sdist처럼 이름 지었지만 `PKG-INFO`가 없는
   zip·tar.gz는 일반 저장소 묶음이에요.
 
+### 3.10 Go 모듈 (`go` 포맷)
+
+`GOPROXY`가 가리키는 모듈 프록시 프로토콜과, 그 아래 `sumdb/`의 체크섬 DB 프록시를 지원해요. 코드는 `goatgan-formats`의 `go.rs`,
+룰셋은 `formats/go.yaml`이에요.
+
+```
+<모듈>/@v/list                       태그 버전 목록 (한 줄에 하나)
+<모듈>/@latest                       최신 버전의 .info
+<모듈>/@v/<버전>.info|.mod|.zip      버전 하나의 정보 JSON, go.mod, 모듈 zip
+<모듈>/@v/<질의>.info                브랜치·커밋 질의 (proxy만, upstream이 풀어 줘요)
+sumdb/<이름>/supported|latest|lookup/…|tile/…   체크섬 DB (proxy만)
+```
+
+모듈 경로와 버전은 go 명령이 요청하는 그대로 이스케이프해서 저장해요(대문자는 `!`와 소문자, `github.com/!azure/…`).
+
+* **버전**: `v1.2.3`, `v1.2.3-rc.1`, `v2.0.0+incompatible` 같은 정규 semver예요. 순서는 semver이고, pseudo-version
+  (`v0.0.0-20260101000000-abcdef123456`)은 커밋을 가리켜서 `@v/list`에 넣지 않아요.
+* **업로드**: hosted에 `PUT <모듈>/@v/<버전>.zip`으로 모듈 zip만 올려요(포맷이 받아요, `intercept`). 검사는 이래요.
+  * zip은 500 MiB, 푼 크기도 500 MiB까지예요. 모든 파일이 `<모듈>@<버전>/` 아래에 있고 `.`·`..` 경로가 없어야 해요.
+  * 경로의 모듈·버전이 zip과 같아야 해요. 모듈 경로는 go 명령 규칙(첫 요소는 점이 든 소문자 호스트 이름)을 따라요.
+  * `go.mod`가 있으면 `module` 줄이 모듈 경로와 같아야 해요. 없으면 서버가 `module <경로>`로 만들어요.
+  * 메이저 버전: v2 이상은 경로가 `/vN`(gopkg.in은 `.vN`)으로 끝나야 해요. `+incompatible`은 `go.mod`가 없는 v2 이상만 돼요.
+  * 같은 버전은 다시 올릴 수 없어요(409).
+
+  저장한 뒤 서버가 `.mod`, `.info`(`Version`, 올린 때 `Time`), `@v/list`, `@latest`를 써요. 이 네 경로에 직접 `PUT`하면 405예요.
+  `@latest`는 가장 높은 정식 버전, 없으면 가장 높은 시험판, 그것도 없으면 가장 높은 pseudo-version이에요.
+* **지우기**: `.zip`을 지우면 `on_changed`가 그 버전의 `.mod`·`.info`도 지우고 목록과 `@latest`를 다시 만들어요. 버전이 남지 않으면 둘 다 지워요.
+* **proxy**: 기본 upstream은 `https://proxy.golang.org/`이고 경로가 그대로 같아요. 버전 파일은 영구 캐시, 목록·`@latest`·질의는 10분이에요.
+  upstream의 410은 404처럼 "없음"으로 답해서 go 명령이 `GOPROXY`의 다음 항목으로 넘어가요. 체크섬 DB(`sumdb/sum.golang.org/…`)도 upstream을
+  거쳐 받아요: `lookup`·`tile`은 영구, `latest`는 10분, `supported`는 하루 캐시예요. 그래서 망 안에서도 미리 받아 둔 모듈은 체크섬을 확인해요.
+  hosted에는 체크섬 DB가 없어서 사내 모듈은 `GONOSUMDB`에 넣어요(`GOPRIVATE`는 이 저장소도 거치지 않게 해요).
+* **group**: `@v/list`는 `go-list`(버전 합집합), `@latest`는 `go-latest`(정식 버전 우선, 높은 버전)로 합쳐요. hosted 멤버에 그 모듈이
+  있으면 뒤의 proxy 멤버는 묻지 않아요(3.1).
+* **색인**: 버전의 `.info`·`.mod`·`.zip`이 그 버전의 파일이에요. 프로젝트 이름은 모듈 경로(이스케이프를 푼 것)예요.
+* **인증**: go 명령은 `~/.netrc`(Windows `%USERPROFILE%\_netrc`)의 계정으로 Basic 인증을 보내요. 비밀번호에 토큰을 넣어요.
+  go 명령은 HTTPS 주소에만 계정을 보내서(`GOPROXY`의 `user:pass@`도 HTTP면 거부해요), 비공개 저장소는 TLS(8.2)로 열어야 해요.
+* **콘솔 올리기**: `POST /api/admin/uploads`가 모든 파일이 `<모듈>@<버전>/` 아래인 zip을 `{ type: "go", module, version, error }`로 알려 줘요.
+  `register`에 `{ repo, as: "go" }`를 보내면 업로드와 같은 검사로 저장해요.
+
 ## 4. 계정
 
 admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관리 콘솔은 `admin` 전용이에요.

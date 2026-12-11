@@ -253,6 +253,12 @@ repositories:           # created at startup when absent (a deleted one comes ba
     format: pypi
     kind: group
     group: {{ members: [pypi-hosted, pypi-org] }}
+  - {{ name: go-proxy, format: go, kind: proxy, proxy: {{ url: "https://proxy.golang.org/" }} }}
+  - {{ name: go-hosted, format: go, kind: hosted }}
+  - name: go-public
+    format: go
+    kind: group
+    group: {{ members: [go-hosted, go-proxy] }}
   - {{ name: gradle-dist, format: raw, kind: proxy, proxy: {{ url: "https://services.gradle.org/distributions/" }} }}
 "#
     )
