@@ -257,6 +257,31 @@ pub enum Placement {
     /// Store a Python wheel or source distribution as `twine upload` does.
     /// The upload must keep its file name, which names the project and version.
     Pypi,
+    /// Store a Go module zip (every file below `<module>@<version>/`) with
+    /// the `.mod` and `.info` the server writes for it.
+    Go,
+}
+
+async fn place_go(
+    svc: &Arc<Service>,
+    who: &str,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+) -> OpResult<Vec<String>> {
+    if r.format.name() != "go" {
+        return Err(bad("Go modules go to go repositories"));
+    }
+    match svc.go_publish(r, file).await? {
+        Ok(p) => {
+            let first = p.paths.first().cloned().unwrap_or_default();
+            svc.audit(who, "asset.put", &format!("{}/{first}", r.name))
+                .await;
+            publish_upsert(svc, r).await;
+            Ok(p.paths)
+        }
+        Err((409, msg)) => Err(conflict(msg)),
+        Err((_, msg)) => Err(bad(msg)),
+    }
 }
 
 async fn place_pypi(
@@ -378,6 +403,7 @@ async fn place(
         Placement::Maven { coords } => upload_maven(svc, who, &r.name, coords, open().await?).await,
         Placement::Skill { version } => place_skill(svc, who, r, file, version).await,
         Placement::Pypi => place_pypi(svc, who, r, file, filename).await,
+        Placement::Go => place_go(svc, who, r, file).await,
         Placement::Path { path } => {
             let path = path.trim().trim_start_matches('/').to_string();
             if path.is_empty() || path.split('/').any(|p| matches!(p, "" | "." | "..")) {

@@ -45,6 +45,13 @@ pub enum Detected {
         summary: String,
         error: Option<String>,
     },
+    /// A Go module zip: every file below `<module>@<version>/`. `error` says
+    /// why it cannot be stored.
+    Go {
+        module: String,
+        version: String,
+        error: Option<String>,
+    },
     /// A zip or tar.gz holding a repository tree.
     Archive {
         files: u64,
@@ -58,6 +65,11 @@ pub fn inspect(path: &Path, name: &str, kind: Option<Kind>) -> Detected {
     let ends = |exts: &[&str]| exts.iter().any(|e| lower.ends_with(e));
     if let Some(d) = pypi(path, name) {
         return d;
+    }
+    if kind == Some(Kind::Zip) {
+        if let Some(d) = go_module(path) {
+            return d;
+        }
     }
     if kind == Some(Kind::TarGz) {
         if let Some(m) = tarball::manifest(path) {
@@ -105,6 +117,48 @@ fn archive(path: &Path, kind: Kind) -> Detected {
         Ok(_) => Detected::Archive { files, sample },
         Err(_) => Detected::File,
     }
+}
+
+/// A Go module zip, or `None` when the zip is not laid out as one.
+fn go_module(path: &Path) -> Option<Detected> {
+    use goatgan_formats::go;
+    Some(match go::read_zip(path)? {
+        Ok(z) => {
+            let declared = z
+                .go_mod
+                .as_deref()
+                .map(|g| go::module_directive(&String::from_utf8_lossy(g)));
+            let error = match declared {
+                Some(Some(m)) if m != z.module => {
+                    Some(format!("go.mod declares module {m}, not {}", z.module))
+                }
+                Some(None) => Some("go.mod has no module directive".to_string()),
+                _ => go::check_major(&z.module, &z.version, z.go_mod.is_some()).err(),
+            };
+            Detected::Go {
+                module: z.module,
+                version: z.version,
+                error,
+            }
+        }
+        Err(e) => {
+            let (module, version) = path_hint(path).unwrap_or_default();
+            Detected::Go {
+                module,
+                version,
+                error: Some(e),
+            }
+        }
+    })
+}
+
+/// The module and version a module zip's first entry names.
+fn path_hint(path: &Path) -> Option<(String, String)> {
+    let f = File::open(path).ok()?;
+    let mut z = zip::ZipArchive::new(BufReader::new(f)).ok()?;
+    let first = z.by_index_raw(0).ok()?.name().ok()?.to_string();
+    let (m, rest) = first.split_once('@')?;
+    Some((m.to_string(), rest.split('/').next()?.to_string()))
 }
 
 /// A Python distribution, or `None` when the file is not named as one, or is
