@@ -20,7 +20,7 @@
 </p>
 
 **Goatgan Repo** is a lightweight, self-hosted artifact repository written in Rust.
-One binary serves Maven, npm, NuGet, PyPI, Go modules, Docker/OCI, Cargo, raw files and agent skills as **hosted**, **proxy** and **group**
+One binary serves Maven, npm, NuGet, PyPI, Go modules, Helm charts, Docker/OCI, Cargo, raw files and agent skills as **hosted**, **proxy** and **group**
 repositories, and keeps working when the network is cut off: switch to offline mode, carry packages across an
 air gap as bundles, and keep building from what you have.
 
@@ -42,7 +42,7 @@ air gap as bundles, and keep building from what you have.
 
 | | |
 |---|---|
-| **Formats** | Maven 2, npm, NuGet v3, PyPI (simple API), Go modules (GOPROXY), Docker / OCI registry, Cargo (sparse index), Raw, Skill (agent skills) |
+| **Formats** | Maven 2, npm, NuGet v3, PyPI (simple API), Go modules (GOPROXY), Helm charts, Docker / OCI registry, Cargo (sparse index), Raw, Skill (agent skills) |
 | **Hosted** | Uploads with validation, release redeploy protection (409), regenerated `maven-metadata.xml`, synthesized checksums |
 | **Proxy** | Fetch on first request and cache, TTL revalidation (ETag / Last-Modified), negative cache for 404s, serve stale when the upstream is down |
 | **Group** | Ordered lookup across members with merged metadata (Maven versions, npm packuments, NuGet registrations); a package an earlier hosted member holds is never taken from a later proxy |
@@ -200,6 +200,19 @@ curl -u <user>:goatgan_... -T lib.zip \
 
 Private repositories take the token from `~/.netrc` (`machine <host> login <user> password goatgan_...`); the go
 command sends it over HTTPS only.
+</details>
+
+<details>
+<summary><b>Helm</b></summary>
+
+```bash
+helm repo add charts http://localhost:8081/repository/helm-public/ --username <user> --password goatgan_...
+curl -u <user>:goatgan_... --data-binary @web-1.0.0.tgz \
+  http://localhost:8081/repository/helm-hosted/api/charts
+```
+
+Proxies of chart repositories serve the charts through the server, including charts the upstream index keeps on
+another host such as GitHub releases. `helm push oci://` goes to a Docker repository.
 </details>
 
 <details>

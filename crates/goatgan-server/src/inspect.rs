@@ -52,6 +52,14 @@ pub enum Detected {
         version: String,
         error: Option<String>,
     },
+    /// A Helm chart archive (`<chart>/Chart.yaml` in a tar.gz). `error` says
+    /// why it cannot be stored.
+    Helm {
+        name: String,
+        version: String,
+        description: String,
+        error: Option<String>,
+    },
     /// A zip or tar.gz holding a repository tree.
     Archive {
         files: u64,
@@ -72,6 +80,9 @@ pub fn inspect(path: &Path, name: &str, kind: Option<Kind>) -> Detected {
         }
     }
     if kind == Some(Kind::TarGz) {
+        if let Some(d) = helm_chart(path) {
+            return d;
+        }
         if let Some(m) = tarball::manifest(path) {
             return Detected::Npm {
                 name: m.name,
@@ -117,6 +128,27 @@ fn archive(path: &Path, kind: Kind) -> Detected {
         Ok(_) => Detected::Archive { files, sample },
         Err(_) => Detected::File,
     }
+}
+
+/// A Helm chart, or `None` when the archive has no `<chart>/Chart.yaml`.
+fn helm_chart(path: &Path) -> Option<Detected> {
+    let f = File::open(path).ok()?;
+    Some(
+        match goatgan_formats::helm::read_chart(BufReader::new(f))? {
+            Ok(c) => Detected::Helm {
+                description: c.description().to_string(),
+                name: c.name,
+                version: c.version,
+                error: None,
+            },
+            Err(e) => Detected::Helm {
+                name: String::new(),
+                version: String::new(),
+                description: String::new(),
+                error: Some(e),
+            },
+        },
+    )
 }
 
 /// A Go module zip, or `None` when the zip is not laid out as one.

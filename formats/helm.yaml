@@ -1,0 +1,36 @@
+# Paths are stored asset paths of a Helm chart repository:
+#   index.yaml               the chart index (hosted: written by the server)
+#   charts/<name>-<version>.tgz   hosted charts, with an optional .prov beside them
+#   ~/<path>                 proxy: a chart below the upstream URL
+#   ext/<host>/<path>        proxy: a chart the upstream index lists on another host (https)
+# Proxies rewrite the chart URLs of the upstream index to these paths, so
+# charts come through this server. There is no default upstream: chart
+# repositories each have their own URL.
+name: helm
+rules:
+  - id: index
+    match: 'index\.yaml'
+    kind: index
+    cache: { ttl: 10m, serveStaleOnError: true }
+    group: { merge: helm-index }
+    write: { redeploy: allow }
+  - id: chart
+    match: 'charts/[^/]+\.tgz'
+    kind: package
+    cache: { ttl: never }
+    write: { redeploy: deny }
+  - id: provenance
+    match: 'charts/[^/]+\.tgz\.prov'
+    kind: package
+    cache: { ttl: never }
+    write: { redeploy: deny }
+  - id: upstream
+    match: '~/.+'
+    kind: package
+    cache: { ttl: never }
+    write: { allow: false }
+  - id: external
+    match: 'ext/[A-Za-z0-9.-]+(:[0-9]+)?/.+'
+    kind: package
+    cache: { ttl: never }
+    write: { allow: false }

@@ -260,6 +260,30 @@ pub enum Placement {
     /// Store a Go module zip (every file below `<module>@<version>/`) with
     /// the `.mod` and `.info` the server writes for it.
     Go,
+    /// Store a Helm chart archive as `charts/<name>-<version>.tgz` and add it
+    /// to `index.yaml`.
+    Helm,
+}
+
+async fn place_helm(
+    svc: &Arc<Service>,
+    who: &str,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+) -> OpResult<Vec<String>> {
+    if r.format.name() != "helm" {
+        return Err(bad("Helm charts go to helm repositories"));
+    }
+    match svc.helm_publish(r, file).await? {
+        Ok(p) => {
+            svc.audit(who, "asset.put", &format!("{}/{}", r.name, p.path))
+                .await;
+            publish_upsert(svc, r).await;
+            Ok(vec![p.path, goatgan_formats::helm::INDEX.to_string()])
+        }
+        Err((409, msg)) => Err(conflict(msg)),
+        Err((_, msg)) => Err(bad(msg)),
+    }
 }
 
 async fn place_go(
@@ -404,6 +428,7 @@ async fn place(
         Placement::Skill { version } => place_skill(svc, who, r, file, version).await,
         Placement::Pypi => place_pypi(svc, who, r, file, filename).await,
         Placement::Go => place_go(svc, who, r, file).await,
+        Placement::Helm => place_helm(svc, who, r, file).await,
         Placement::Path { path } => {
             let path = path.trim().trim_start_matches('/').to_string();
             if path.is_empty() || path.split('/').any(|p| matches!(p, "" | "." | "..")) {

@@ -259,6 +259,7 @@ repositories:           # created at startup when absent (a deleted one comes ba
     format: go
     kind: group
     group: {{ members: [go-hosted, go-proxy] }}
+  - {{ name: helm-hosted, format: helm, kind: hosted }}
   - {{ name: gradle-dist, format: raw, kind: proxy, proxy: {{ url: "https://services.gradle.org/distributions/" }} }}
 "#
     )
