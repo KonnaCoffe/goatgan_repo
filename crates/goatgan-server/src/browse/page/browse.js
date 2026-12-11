@@ -97,11 +97,17 @@ function repoSnippets(r) {
     case "cargo": return [["Cargo", ".cargo/config.toml", `[registries.goatgan]\nindex = "sparse+${url}"`]];
     case "nuget": return [["NuGet", "터미널", `dotnet nuget add source ${url}${r.kind === "hosted" ? "v3/" : ""}index.json -n ${r.name}`]];
     case "docker": return [["Docker", "터미널", `docker login ${dockerRef(r).split("/")[0]}\ndocker pull ${dockerRef(r)}/${tr("이미지")}:${tr("태그")}`]];
+    case "skill": {
+      const mcpUrl = r.mcp?.mcpServers?.[r.name]?.url || `${url}mcp`;
+      const out = r.mcp?.mcpServers ? [["MCP", ".mcp.json", JSON.stringify(r.mcp, null, 2)]] : [];
+      const header = r.mcp?.mcpServers?.[r.name]?.headers ? ` --header "Authorization: Bearer ${tr("goatgan_토큰")}"` : "";
+      return out.concat([["Claude Code", "터미널", `claude mcp add --transport http ${r.name} ${mcpUrl}${header}`]]);
+    }
     default: return [["curl", "터미널", `curl -O ${url}${tr("경로/파일")}`]];
   }
 }
 
-function projectSnippets(r, p, v) {
+function projectSnippets(r, p, v, files = []) {
   switch (r.format) {
     case "maven2": {
       const [g, a] = [p.scope, p.name];
@@ -114,6 +120,10 @@ function projectSnippets(r, p, v) {
     case "cargo": return [["Cargo", "터미널", `cargo add ${p.key}@${v} --registry goatgan`], ["Cargo.toml", "", `${p.key} = { version = "${v}", registry = "goatgan" }`]];
     case "nuget": return [["NuGet", "터미널", `dotnet add package ${p.name} --version ${v}`]];
     case "docker": return [["Docker", "터미널", `docker pull ${dockerRef(r)}/${p.key}:${v}`]];
+    case "skill": {
+      const pkg = files.map((f) => f.path).find((f) => /\.(zip|tar\.gz)$/.test(f)) || `${p.key}/${v}/${p.key}-${v}.zip`;
+      return [["curl", "터미널", `curl -O ${clientUrl(r.path)}${pkg}`]];
+    }
     default: return [];
   }
 }
@@ -128,6 +138,7 @@ const FORMATS = {
   nuget: ["NuGet", "dotnet nuget add source로 더해요."],
   docker: ["Docker", "docker pull 이미지 이름 앞에 붙여요."],
   cargo: ["Cargo", ".cargo/config.toml의 레지스트리로 써요."],
+  skill: ["Skill", "저장소 주소 뒤에 mcp를 붙여 MCP 서버로 연결해요."],
   raw: ["Raw", "curl이나 브라우저로 파일을 바로 받아요."],
 };
 const KINDS = { hosted: "올린 파일", proxy: "원격 캐시", group: "묶음" };
@@ -193,6 +204,11 @@ async function loadRepo(name) {
   const r = await api(`../api/browse/repos/${enc(name)}`);
   if (!r.ok) { problem(failure(r, "저장소 정보"), r); return null; }
   serverBase = r.body.baseUrl || null;
+  /* skill 저장소의 MCP 연결 설정은 서버가 만든 mcp.json을 그대로 보여 줘요. */
+  if (r.body.format === "skill") {
+    const m = await api(`../repository/${enc(name)}/mcp.json`);
+    if (m.ok) r.body.mcp = m.body;
+  }
   return r.body;
 }
 
@@ -334,7 +350,7 @@ async function projectPage(name, key, params) {
   } else if (files) filePanel.append(el("p", { class: "err" }, failure(files, "파일 목록")));
   const side = el("div", {},
     el("div", { class: "panel" }, el("h2", {}, tr("정보")), meta),
-    v ? el("div", { class: "panel" }, el("h2", {}, tr("{version} 쓰기", { version: v })), snippets(projectSnippets(r, p, v))) : null,
+    v ? el("div", { class: "panel" }, el("h2", {}, tr("{version} 쓰기", { version: v })), snippets(projectSnippets(r, p, v, files && files.ok ? files.body.files : []))) : null,
     el("div", { class: "panel" }, el("h2", {}, tr("배지")),
       r.visibility === "private"
         ? el("p", { class: "hint" }, tr("비공개 저장소의 배지는 인증한 요청에만 보여요. README 같은 곳의 이미지로는 보이지 않아요."))

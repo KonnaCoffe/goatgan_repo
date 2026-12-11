@@ -509,13 +509,13 @@ const visibilityOf = (s) => s.visibility || (s.anonymousRead ? "public" : "priva
 const VIS_LABEL = Object.fromEntries(VISIBILITY);
 const VIS_HINT = "공개는 로그인 없이 읽어요. 숨김은 주소를 알면 로그인 없이 읽지만 익명 목록과 검색에는 안 나와요. 비공개는 로그인해야 읽어요.";
 const kindLetter = { hosted: "H", proxy: "P", group: "G" };
-/* 파일을 그대로 PUT 해서 넣는 형식이에요. npm, NuGet, Docker, Cargo는 각자의 클라이언트로 배포해요(클라이언트 설정 탭). */
-const UPLOADABLE = ["maven2", "raw"];
+/* 콘솔에서 파일을 올려 넣는 형식이에요(skill은 zip, tar.gz 패키지). npm, NuGet, Docker, Cargo는 각자의 클라이언트로 배포해요(클라이언트 설정 탭). */
+const UPLOADABLE = ["maven2", "raw", "skill"];
 const DEFAULT_REMOTE = {
   maven2: "https://repo1.maven.org/maven2/", npm: "https://registry.npmjs.org/", nuget: "https://api.nuget.org/v3/index.json",
   docker: "https://registry-1.docker.io", cargo: "https://index.crates.io/",
 };
-const NAME_HINT = { maven2: "maven-thirdparty", npm: "npm-local", nuget: "nuget-local", docker: "docker-hub", cargo: "crates-io", raw: "files" };
+const NAME_HINT = { maven2: "maven-thirdparty", npm: "npm-local", nuget: "nuget-local", docker: "docker-hub", cargo: "crates-io", raw: "files", skill: "skills" };
 /* Docker 이미지 주소의 앞부분이에요. 저장소 이름이 그다음에 와요(host:port/<저장소>/<이미지>). */
 const regHost = () => new URL(baseUrl()).host;
 function spark(series, on) {
@@ -1106,11 +1106,39 @@ function repoClient(r) {
     snips.push(...dockerClient(r));
   } else if (r.format === "cargo") {
     snips.push(...cargoClient(r, url));
+  } else if (r.format === "skill") {
+    snips.push(...skillClient(r, url));
   } else {
     snips.push([tr("curl로 올리고 받기"), tr("터미널"), `curl -u ${trx("사용자|명령")}:${tr("goatgan_토큰")} -T agent.msi ${url}tools/agent/agent.msi
 curl -u ${trx("사용자|명령")}:${tr("goatgan_토큰")} -O ${url}tools/agent/agent.msi`]);
   }
   return snips.map(([t, where, code, note]) => !code ? sec(t, el("p", { class: "note", style: "margin:0" }, note)) : sec(null, el("div", { class: "snip-h" }, el("span", {}, t, " ", el("span", { class: "muted" }, where)), el("button", { type: "button", class: "btn", onclick: () => copyText(code, tr("설정을 복사했어요."), tr("설정을 복사해 주세요.")) }, icon("copy", "width:14px;height:14px"), tr("복사"))), el("pre", { class: "snip" }, code), note ? el("p", { class: "note" }, note) : null));
+}
+/* skill 저장소는 저장소마다 MCP 서버예요. 연결 설정은 서버가 만든 mcp.json을 받아 그대로 보여 줘요. */
+const mcpConfigs = new Map();
+function skillMcpConfig(r) {
+  if (!mcpConfigs.has(r.name)) {
+    mcpConfigs.set(r.name, null);
+    api("GET", `/repository/${encodeURIComponent(r.name)}/mcp.json`).then((res) => {
+      mcpConfigs.set(r.name, res.status === 200 ? res.data : { failed: true });
+      renderSide();
+    });
+  }
+  return mcpConfigs.get(r.name);
+}
+function skillClient(r, url) {
+  const cfg = skillMcpConfig(r);
+  const out = [];
+  if (!cfg) out.push([tr("MCP 서버 연결"), "", "", tr("연결 설정을 불러오는 중이에요.")]);
+  else if (cfg.failed) out.push([tr("MCP 서버 연결"), "", "", tr("연결 설정을 불러오지 못했어요.")]);
+  else out.push([tr("MCP 서버 연결"), ".mcp.json", JSON.stringify(cfg, null, 2), r.settings.anonymousRead
+    ? tr("에이전트가 이 저장소의 skill을 찾아 읽어요. 새 버전을 올리면 다음 호출부터 바로 반영돼요.")
+    : tr("에이전트가 이 저장소의 skill을 찾아 읽어요. GOATGAN_TOKEN 환경 변수에 이 저장소를 읽을 수 있는 goatgan_ 토큰을 넣어요.")]);
+  const mcpUrl = cfg?.mcpServers?.[r.name]?.url || `${url}mcp`;
+  out.push(["Claude Code", tr("터미널"), `claude mcp add --transport http ${r.name} ${mcpUrl}${r.settings.anonymousRead ? "" : ` --header "Authorization: Bearer ${tr("goatgan_토큰")}"`}`]);
+  if (r.kind === "hosted") out.push([tr("이 저장소에 배포하기"), tr("터미널"), `curl -u ${trx("사용자|명령")}:${tr("goatgan_토큰")} -T pdf-1.0.0.zip ${url}pdf/1.0.0/pdf-1.0.0.zip`,
+    tr("경로는 <이름>/<버전>/<이름>-<버전>.zip(또는 .tar.gz)이에요. 올리기 탭에 zip이나 tar.gz를 놓으면 이름과 버전을 SKILL.md에서 읽어 넣어 줘요.")]);
+  return out;
 }
 /* Docker는 /repository/ 주소가 아니라 /v2/를 써요. 이미지 이름의 첫 부분이 저장소예요(architecture.md Docker/OCI 절). */
 function dockerClient(r) {
@@ -1175,8 +1203,8 @@ function drawNewRepo() {
     el("div", { class: "dlg-b" },
       field(tr("이름"), input("new.name", { placeholder: NAME_HINT[fmt] || "my-repo", spellcheck: "false", autocomplete: "off" }), fmt === "docker" ? tr("이미지 주소의 첫 부분이 돼요(host/이름/이미지). Docker는 소문자만 받아요.") : tr("주소에 들어가요. 소문자, 숫자, 점, 밑줄, 하이픈만 써요.")),
       el("div", { class: "inline", style: "align-items:flex-start" },
-        field(tr("형식"), el("select", { class: "in", id: "d-new_format", onchange: (e) => { S.draft["new.format"] = e.target.value; S.draft["new.members"] = []; delete S.draft["new.url"]; drawNewRepo(); } }, (S.hello?.formats?.length ? S.hello.formats : ["maven2", "npm", "nuget", "raw"]).map((v) => el("option", { value: v, selected: v === fmt ? "" : null }, v)))),
-        el("div", { class: "f" }, el("span", {}, tr("종류")), el("div", { class: "seg", role: "radiogroup", "aria-label": tr("종류") }, [["hosted", "hosted"], ["proxy", "proxy"], ["group", "group"]].map(([v, l]) => el("button", { type: "button", role: "radio", "aria-checked": String(kind === v), onclick: () => { S.draft["new.kind"] = v; if (!S.ui.visTouched) delete S.draft["new.vis"]; drawNewRepo(); } }, l))))),
+        field(tr("형식"), el("select", { class: "in", id: "d-new_format", onchange: (e) => { S.draft["new.format"] = e.target.value; S.draft["new.members"] = []; delete S.draft["new.url"]; if (e.target.value === "skill" && S.draft["new.kind"] === "proxy") S.draft["new.kind"] = "hosted"; drawNewRepo(); } }, (S.hello?.formats?.length ? S.hello.formats : ["maven2", "npm", "nuget", "raw", "skill"]).map((v) => el("option", { value: v, selected: v === fmt ? "" : null }, v)))),
+        el("div", { class: "f" }, el("span", {}, tr("종류")), el("div", { class: "seg", role: "radiogroup", "aria-label": tr("종류") }, [["hosted", "hosted"], ["proxy", "proxy"], ["group", "group"]].filter(([v]) => !(fmt === "skill" && v === "proxy")).map(([v, l]) => el("button", { type: "button", role: "radio", "aria-checked": String(kind === v), onclick: () => { S.draft["new.kind"] = v; if (!S.ui.visTouched) delete S.draft["new.vis"]; drawNewRepo(); } }, l))))),
       el("p", { class: "note", style: "margin:-4px 0 12px" }, { hosted: tr("직접 올린 파일을 보관해요."), proxy: tr("원격 저장소에서 받은 파일을 캐시해요. 외부망이 끊겨도 캐시한 파일은 계속 내보내요."), group: tr("여러 저장소를 주소 하나로 묶어요.") }[kind]),
       ...extra,
       field(tr("공개 범위"), select("new.vis", VISIBILITY, defaultVisibility(kind), () => { S.ui.visTouched = true; }), tr(VIS_HINT)),
@@ -1429,10 +1457,12 @@ function jobRow(j, link) {
  * 압축 묶음은 import.archive 작업으로, 나머지는 POST /api/admin/uploads/{id}/register로 등록해요. */
 let regSeq = 0;
 const regItems = () => (S.ui.reg ||= []);
-const REG_KIND = { npm: "npm 패키지", maven: "Maven 파일", archive: "저장소 묶음", file: "일반 파일" };
+const REG_KIND = { npm: "npm 패키지", maven: "Maven 파일", skill: "skill 패키지", archive: "저장소 묶음", file: "일반 파일" };
 function regRepos(it) {
-  const formats = [...S.repos.values()].filter((r) => r.kind === "hosted" && r.format !== "docker");
+  const hosted = [...S.repos.values()].filter((r) => r.kind === "hosted" && r.format !== "docker");
   const type = it.det?.type;
+  if (type === "skill") return hosted.filter((r) => r.format === "skill");
+  const formats = hosted.filter((r) => r.format !== "skill");
   if (type === "npm") return formats.filter((r) => r.format === "npm");
   if (type === "archive") return formats;
   if (type === "maven") return formats.filter((r) => r.format === "maven2" || r.format === "raw");
@@ -1475,6 +1505,7 @@ async function regUpload(it) {
     /* 올리는 동안 목록에서 뺐으면 도착한 파일도 지워요. */
     if (it.removed) { regDiscard(it); return; }
     if (it.det.type === "maven") regSetCoords(it);
+    if (it.det.type === "skill") S.draft[regKey(it, "v")] ||= it.det.version;
     if (it.det.type === "file" || it.det.type === "maven") S.draft[regKey(it, "path")] ||= it.file.name;
   } catch (e) { it.state = "failed"; it.error = e?.message || tr("올리지 못했어요."); }
   renderMain();
@@ -1484,6 +1515,7 @@ function regAdd(files) {
 }
 function regPlacement(it, repo) {
   if (it.det.type === "npm") return { as: "npm" };
+  if (it.det.type === "skill") { const version = regVal(it, "v"); return version ? { as: "skill", version } : null; }
   if (repo.format === "maven2") {
     const [groupId, artifactId, version] = ["g", "a", "v"].map((n) => regVal(it, n));
     if (!groupId || !artifactId || !version) return null;
@@ -1501,7 +1533,7 @@ async function regOne(it, retry = true) {
       it.result = tr("{repo}에 반입을 시작했어요. 아래 작업에서 결과를 확인해요.", { repo: repo.name });
     } else {
       const placement = regPlacement(it, repo);
-      if (!placement) { it.error = tr("그룹 ID, 아티팩트 ID, 버전을 채워 주세요."); return; }
+      if (!placement) { it.error = it.det.type === "skill" ? tr("버전을 채워 주세요. 예: 1.0.0") : tr("그룹 ID, 아티팩트 ID, 버전을 채워 주세요."); return; }
       await xhrSend("POST", `/api/admin/uploads/${encodeURIComponent(it.uploadId)}/register`, JSON.stringify({ repo: repo.name, ...placement }));
       it.result = tr("{repo}에 등록했어요.", { repo: repo.name });
       invalidateListing(repo.name);
@@ -1523,6 +1555,11 @@ function regFields(it, repo) {
   const k = (n) => regKey(it, n);
   const small = (name, label, extra = {}) => field(label, input(k(name), { spellcheck: "false", ...extra }));
   if (it.det.type === "npm") return el("span", { class: "mono" }, `${it.det.name} ${it.det.version}`);
+  /* skill 버전은 SKILL.md의 version을 따르고, 없을 때만 적어요. */
+  if (it.det.type === "skill") return [
+    el("span", { class: "mono" }, it.det.name),
+    el("small", { style: "display:block;white-space:normal" }, it.det.description),
+    small("v", tr("버전"), { placeholder: "1.0.0", disabled: it.det.version ? "" : null })];
   if (it.det.type === "archive") return [el("small", { class: "mono", style: "display:block;white-space:normal" }, it.det.sample.slice(0, 2).join(", ")), small("strip", tr("앞에서 뺄 폴더 수"), { type: "number", min: "0", placeholder: "0" })];
   if (repo?.format === "maven2") return [
     el("div", { class: "inline" }, small("g", tr("그룹 ID")), small("a", tr("아티팩트 ID"))),
@@ -1537,6 +1574,7 @@ function regRow(it) {
   if (it.state === "uploading") body = [el("div", { class: "progress", id: `reg-${it.id}` }, el("i", { style: "width:0%" }))];
   else if (it.state === "done") body = [el("span", { class: "st", style: "--c:var(--ok)" }, it.result)];
   else if (!it.det) body = [el("button", { type: "button", class: "btn", "data-mut": "", onclick: () => regUpload(it) }, tr("다시 올리기"))];
+  else if (it.det.error) body = [el("p", { class: "err" }, tr("skill 패키지로 넣을 수 없어요: {why}", { why: it.det.error }))];
   else {
     const repo = regRepo(it);
     body = [
@@ -1554,7 +1592,7 @@ function regBox() {
   return el("div", { class: "sec" },
     el("div", { class: "drop", ondragover: over(true), ondragleave: over(false), ondrop: (e) => { over(false)(e); regAdd([...e.dataTransfer.files]); } },
       el("b", {}, tr("파일을 여기에 놓거나 선택해요")),
-      el("small", {}, tr("jar, pom, npm 패키지, 저장소 묶음(zip, tar.gz). 여러 개를 함께 넣을 수 있어요.")),
+      el("small", {}, tr("jar, pom, npm 패키지, skill 패키지, 저장소 묶음(zip, tar.gz). 여러 개를 함께 넣을 수 있어요.")),
       el("button", { type: "button", class: "btn", "data-mut": "", onclick: () => pick.click() }, tr("파일 선택")), pick),
     items.map(regRow),
     items.length ? el("div", { class: "inline", style: "justify-content:flex-end;margin-top:12px" },

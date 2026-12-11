@@ -1,0 +1,12 @@
+# Paths are stored asset paths of agent skill packages:
+#   <name>/<version>/<name>-<version>.zip      a skill folder (SKILL.md and its files), zipped
+#   <name>/<version>/<name>-<version>.tar.gz   the same as tar.gz
+# A version holds one package. Skill repositories are hosted or group; each one
+# serves its skills over MCP at /repository/<repo>/mcp.
+name: skill
+rules:
+  - id: package
+    match: '[a-z0-9-]{1,64}/[^/]+/[a-z0-9-]{1,64}-[^/]+\.(zip|tar\.gz)'
+    kind: package
+    cache: { ttl: never }
+    write: { redeploy: deny }

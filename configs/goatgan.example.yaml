@@ -107,3 +107,4 @@ repositories:           # created at startup when absent (a deleted one comes ba
   - { name: crates-io, format: cargo, kind: proxy, anonymousRead: true, proxy: { url: "https://index.crates.io/" } }
   - { name: gradle-dist, format: raw, kind: proxy, anonymousRead: true, proxy: { url: "https://services.gradle.org/distributions/" } }
   - { name: files, format: raw, kind: hosted }
+  - { name: skills, format: skill, kind: hosted }

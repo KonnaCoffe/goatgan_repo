@@ -100,6 +100,11 @@ impl Repo {
         created_at: i64,
         active: bool,
     ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            kind != RepoKind::Proxy || format.proxyable(),
+            "{} repositories are hosted or group, not proxy",
+            format.name()
+        );
         let rules = format
             .rules()
             .with_overrides(&parse_overrides(&settings)?)?;
@@ -978,6 +983,11 @@ impl Service {
         let _guard = lock.lock().await;
         if let Some(existing) = self.db.get_asset(r.id, p).await? {
             if !pol.allow_redeploy && existing.blob_sha256 != spooled.sha256 {
+                return Err(Error::RedeployDenied);
+            }
+        }
+        for other in r.format.exclusive_with(p) {
+            if self.db.get_asset(r.id, &other).await?.is_some() {
                 return Err(Error::RedeployDenied);
             }
         }

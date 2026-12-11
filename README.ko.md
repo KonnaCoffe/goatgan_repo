@@ -20,7 +20,7 @@
 </p>
 
 **Goatgan Repo**는 Rust로 만든 가벼운 설치형 아티팩트 저장소예요.
-바이너리 하나로 Maven, npm, NuGet, Docker/OCI, Cargo, Raw 파일을 **hosted**, **proxy**, **group** 저장소로 제공하고,
+바이너리 하나로 Maven, npm, NuGet, Docker/OCI, Cargo, Raw 파일과 에이전트 skill을 **hosted**, **proxy**, **group** 저장소로 제공하고,
 외부망이 끊겨도 멈추지 않아요. 오프라인 모드로 바꾸고, 망분리 번들로 패키지를 옮기고, 가진 것으로 계속 빌드해요.
 
 ## 왜 Goatgan인가요?
@@ -39,7 +39,7 @@
 
 | | |
 |---|---|
-| **포맷** | Maven 2, npm, NuGet v3, Docker / OCI 레지스트리, Cargo(sparse index), Raw |
+| **포맷** | Maven 2, npm, NuGet v3, Docker / OCI 레지스트리, Cargo(sparse index), Raw, Skill(에이전트 skill) |
 | **hosted** | 업로드 검증, release 재배포 거부(409), `maven-metadata.xml` 자동 재생성, 체크섬 합성 |
 | **proxy** | 첫 요청 때 가져와 캐시, TTL 재검증(ETag / Last-Modified), 404 네거티브 캐시, 원격 장애 시 stale 제공 |
 | **group** | 순서대로 조회하고 메타데이터 병합(Maven 버전, npm packument, NuGet registration). 앞의 hosted에 있는 패키지는 뒤의 proxy에서 받지 않음 |
@@ -51,7 +51,7 @@
 | **저장** | sha256 주소 블롭(중복 제거), 로컬 디스크 또는 S3 호환, fsync 선택. 이름 붙은 storage를 여러 개 두고 저장소마다 골라요(`storages`) |
 | **둘러보기** | 읽기 전용 `/browse/` 화면(프로젝트·버전·파일), 버전 배지, Markdown 저장소 소개 |
 | **운영** | 실시간 요청을 보는 관리 콘솔, 감사 기록, 정리 정책, 블롭 GC, Prometheus `/metrics`와 OpenTelemetry(`telemetry.otlp`), OpenAPI와 선택해서 켜는 보기 화면(`api.docs`) |
-| **에이전트** | 같은 포트의 MCP 엔드포인트 `/mcp`: 읽기 도구, 일괄 반입, 미리 받기, 확인을 거치는 일괄 삭제. 모두 토큰 스코프 안에서 |
+| **에이전트** | 같은 포트의 MCP 엔드포인트 `/mcp`: 읽기 도구, 일괄 반입, 미리 받기, 확인을 거치는 일괄 삭제. 모두 토큰 스코프 안에서. skill 저장소는 저장소마다 MCP 서버(`/repository/<이름>/mcp`)라서 skill마다 최신 버전을 내줘요 |
 | **업데이트** | 서명된 릴리스에서 받는 `goatgan update`, 폐쇄망은 관리 콘솔에서 서명된 업데이트 패키지를 올려 적용 |
 | **화면 언어** | 한국어·영어, 언어 팩으로 더하기 |
 
@@ -175,6 +175,23 @@ npm login --registry http://localhost:8081/repository/npm-hosted/
 docker login localhost:8081 -u <사용자>       # 비밀번호 자리에 goatgan_ 토큰
 docker push localhost:8081/<저장소>/<이미지>:<태그>
 ```
+</details>
+
+<details>
+<summary><b>Skill (MCP)</b></summary>
+
+skill 폴더(`SKILL.md`와 딸린 파일)를 zip이나 tar.gz로 묶어 콘솔의 **올리기** 탭에 놓거나,
+`curl -T pdf-1.0.0.zip .../repository/skills/pdf/1.0.0/pdf-1.0.0.zip`으로 올려요. 에이전트는 저장소의 MCP 서버에
+연결해요. `.../repository/skills/mcp.json`이 `.mcp.json`에 넣을 설정을 줘요.
+
+```bash
+claude mcp add --transport http skills http://localhost:8081/repository/skills/mcp \
+  --header "Authorization: Bearer goatgan_..."
+```
+
+스크립트나 CLI가 든 skill은 에이전트가 처음 쓸 때 패키지를 받아 `~/.cache/goatgan/skills/<이름>/<sha256>/`
+(Windows는 `%LOCALAPPDATA%\goatgan\skills\...`)에 풀어 두고 거기서 실행해요. 받기 명령은 `skills.get`이 함께 주고,
+그 폴더가 있으면 다시 받지 않아서 새 버전이 나왔을 때만 내려받아요.
 </details>
 
 **둘러보기** 화면(`/browse/`)에서 NuGet, Cargo를 포함한 모든 포맷의 설정 조각을 복사할 수 있어요.

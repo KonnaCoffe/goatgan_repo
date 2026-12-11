@@ -247,6 +247,67 @@ pub enum Placement {
     },
     /// Store at a path in the repository.
     Path { path: String },
+    /// Store a skill package (zip or tar.gz with a `SKILL.md`) as
+    /// `<name>/<version>/<name>-<version>.<zip|tar.gz>`. `version` is needed
+    /// when `SKILL.md` names none, and must match it when it does.
+    Skill {
+        #[serde(default)]
+        version: Option<String>,
+    },
+}
+
+async fn place_skill(
+    svc: &Arc<Service>,
+    who: &str,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+    version: Option<String>,
+) -> OpResult<Vec<String>> {
+    use goatgan_formats::skill;
+    if r.format.name() != crate::skill_mcp::FORMAT {
+        return Err(bad("skill packages go to skill repositories"));
+    }
+    let f = file.to_path_buf();
+    let (pkg, packing) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let mut head = [0u8; 4];
+        let n = std::io::Read::read(
+            &mut std::fs::File::open(&f).map_err(|e| e.to_string())?,
+            &mut head,
+        )
+        .map_err(|e| e.to_string())?;
+        let packing = skill::Packing::sniff(&head[..n]).ok_or("not a zip or tar.gz file")?;
+        Ok((skill::read_package_file(&f)?, packing))
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+    .map_err(bad)?;
+    let given = version
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let version = match (pkg.version.as_deref(), given) {
+        (Some(a), Some(b)) if a != b => {
+            return Err(bad(format!("SKILL.md says version {a:?}, not {b:?}")))
+        }
+        (Some(a), _) => a.to_string(),
+        (None, Some(b)) => b,
+        (None, None) => return Err(bad("SKILL.md names no version: give one")),
+    };
+    if !skill::valid_version(&version) {
+        return Err(bad(format!(
+            "version {version:?} is not a semantic version such as 1.0.0"
+        )));
+    }
+    let path = skill::package_path(&pkg.name, &version, packing);
+    let body = ReaderStream::new(
+        tokio::fs::File::open(file)
+            .await
+            .map_err(anyhow::Error::from)?,
+    );
+    svc.put(r, &path, body, "upload").await?;
+    svc.audit(who, "asset.put", &format!("{}/{path}", r.name))
+        .await;
+    publish_upsert(svc, r).await;
+    Ok(vec![path])
 }
 
 /// Registers one uploaded file into a hosted repository and returns what was
@@ -288,6 +349,7 @@ async fn place(
     match placement {
         Placement::Npm => publish_npm(svc, user, r, file).await,
         Placement::Maven { coords } => upload_maven(svc, who, &r.name, coords, open().await?).await,
+        Placement::Skill { version } => place_skill(svc, who, r, file, version).await,
         Placement::Path { path } => {
             let path = path.trim().trim_start_matches('/').to_string();
             if path.is_empty() || path.split('/').any(|p| matches!(p, "" | "." | "..")) {

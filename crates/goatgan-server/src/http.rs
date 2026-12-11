@@ -87,6 +87,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::console::ws_routes())
         // Outside the in-flight count like the console's WebSocket.
         .merge(crate::mcp::routes(&state))
+        .merge(crate::skill_mcp::routes(&state))
         // Outside the in-flight count, so a scrape does not count itself.
         .merge(crate::metrics::routes())
         .merge(crate::console::assets::routes())
@@ -375,7 +376,7 @@ fn request_path(repo: &crate::service::Repo, path: String) -> String {
 /// The externally visible origin of a request, for URLs in generated documents.
 /// The `X-Forwarded-*` headers count only from a trusted proxy
 /// (see docs/architecture.md, 11.7).
-fn request_base(ext: &axum::http::Extensions, headers: &HeaderMap) -> String {
+pub(crate) fn request_base(ext: &axum::http::Extensions, headers: &HeaderMap) -> String {
     let first = |name: &str| {
         headers
             .get(name)
