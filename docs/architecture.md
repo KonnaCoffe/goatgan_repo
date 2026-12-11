@@ -185,6 +185,7 @@ npm은 여기에 세 메서드를 더 써요(역시 기본 구현이 있어요).
 |---|---|---|
 | `intercept` | publish, deprecate, unpublish, dist-tags, `-/ping`, `-/whoami` | 나머지 GET은 일반 흐름으로 |
 | `asset_path` / `upstream_path` | 요청 경로 ↔ 저장 경로 ↔ upstream 경로 | `GET /left-pad` → `left-pad/packument.json` → upstream `/left-pad` |
+| `adopts` / `adopt` | upstream 문서를 캐시하기 전에 고침. 저장본이 upstream 주소를 몰라도 되게 해요 | 쓰지 않아요 (PyPI가 써요, 3.9) |
 | `rewrites` / `rewrite` | 저장된 문서를 제공할 때 이 서버에 맞게 고침 (ETag는 바뀐 바이트 기준) | packument의 `dist.tarball`을 `{요청 주소}/repository/{repo}/{pkg}/-/{file}`로 |
 | `listed_files` / `prune` | 문서가 가리키는 파일 중 이 저장소에 없는 것을 문서에서 뺌 (아래 "줄이기") | tarball이 없는 버전을 `versions`·`time`·`dist-tags`에서 빼요 |
 
@@ -782,6 +783,54 @@ TLS가 없으면 클라이언트에 insecure registry 설정(`docker`의 `insecu
 * **콘솔 올리기**: `POST /api/admin/uploads`가 `SKILL.md`가 든 zip·tar.gz를 `{ type: "skill", name, version, description, error }`로
   알려 줘요. `POST /api/admin/uploads/{id}/register`에 `{ repo, as: "skill", version? }`을 보내면 위 경로에 저장해요. 앞머리에 버전이 없으면
   `version`이 필요하고, 있으면 같아야 해요.
+
+### 3.9 PyPI (`pypi` 포맷)
+
+Python 패키지 인덱스예요. pip·uv가 읽는 simple API(PEP 503 HTML, PEP 691 JSON)와 `twine upload`가 쓰는 업로드 API를 지원해요.
+코드는 `goatgan-formats`의 `pypi.rs`와 `pypi/`(PEP 440 버전 `pep440.rs`, 배포 파일 `dist.rs`, 색인 문서 `simple.rs`, 업로드 폼
+`multipart.rs`), 룰셋은 `formats/pypi.yaml`이에요.
+
+```
+simple/index.json                            프로젝트 목록 (PEP 691 JSON)
+simple/<프로젝트>/index.json                 프로젝트의 파일 목록 (PEP 691 JSON)
+packages/<프로젝트>/<버전>/<파일>            hosted에 올린 wheel·sdist. wheel 옆에 <파일>.metadata
+packages/<프로젝트>/<aa>/<bb>/<해시>/<파일>  files.pythonhosted.org에서 받은 파일
+packages/<프로젝트>/~/<경로>                 upstream 루트 아래에서 받은 파일
+```
+
+`<프로젝트>`는 PEP 503 정규화 이름(소문자, `-`·`_`·`.` 연속은 `-` 하나)이에요.
+
+| 요청 경로 (`/repository/{repo}/` 아래) | 처리 |
+|---|---|
+| `GET simple/`, `GET simple/<이름>/` | 포맷이 답해요(`intercept`). 저장된 문서를 일반 흐름(proxy·group 포함)으로 읽어 `Accept`(또는 `?format=`)에 따라 PEP 691 JSON(`application/vnd.pypi.simple.v1+json`)이나 PEP 503 HTML로 내줘요. 이름은 정규화해서 찾아요 |
+| `GET packages/…` | 일반 흐름. 파일과 `.metadata`(PEP 658)는 영구 캐시 |
+| `POST /` (또는 `POST legacy`) | `twine upload`·`uv publish`의 업로드(`:action=file_upload`, multipart). hosted만 받아요 |
+| `PUT packages/…`, `PUT simple/…` | 405. 업로드 API나 콘솔 올리기로 올려요 |
+| `DELETE packages/…` | 일반 흐름. `on_changed`가 색인에서 그 파일을 빼고 `.metadata`도 지워요. 마지막 파일이면 프로젝트 목록에서도 빼요 |
+
+* **문서 저장 형태**: 두 문서 모두 PEP 691 JSON이에요. 파일 `url`이 스킴 없는 경로면 저장소 안 경로라서, 내줄 때
+  `{요청 주소}/repository/{repo}/` 뒤에 붙여요. HTML에는 `#sha256=`, `data-requires-python`, `data-core-metadata`
+  (`data-dist-info-metadata`도), `data-yanked`를 넣어요. hosted가 만든 문서의 `_info`(요약·라이선스·홈페이지)는 둘러보기용이라 내줄 때 빼요.
+* **업로드**: 본문은 스풀 파일에서 직접 읽어요(필드는 4 MiB까지, 파일은 임시 파일로). 파일 이름은 wheel
+  (`이름-버전(-빌드)?-py-abi-플랫폼.whl`)이나 sdist(`이름-버전.tar.gz`, `.zip`)여야 하고, 안의 `METADATA`(wheel)·`PKG-INFO`(sdist)의
+  `Name`·`Version`이 파일 이름, 폼의 `name`·`version`과 같아야 해요(정규화해서 비교). `sha256_digest`를 보내면 맞춰 봐요. 같은 파일은
+  다시 올릴 수 없어요(409, 본문 `File already exists`). wheel은 `METADATA`를 `<파일>.metadata`로 함께 저장하고
+  색인에 `core-metadata` 해시를 적어서, 설치 도구가 wheel을 받지 않고 의존성을 읽어요. 저장 경로의 버전은 PEP 440 정규형이에요.
+* **인증**: 토큰은 Basic의 비밀번호로 보내고 사용자 이름은 `__token__`이에요(Python 도구의 관례). 소유자 이름이나 빈 이름도 돼요(11.5).
+* **proxy**: 기본 upstream은 `https://pypi.org/simple/`이에요. `simple/<이름>/index.json`은 upstream의 `<이름>/`을 JSON 우선
+  `Accept`로 받아요. HTML만 주는 인덱스도 받아서 JSON으로 바꿔요. 캐시하기 전에(`Format::adopt`) 파일 주소를 바꿔요:
+  `https://files.pythonhosted.org/packages/…`는 `packages/<이름>/…`, upstream 루트(upstream URL에서 끝의 `simple/`을 뺀 주소) 아래는
+  `packages/<이름>/~/…`예요. 그래서 파일도 이 서버를 거쳐 받고, 받을 때는 경로에서 원래 주소를 되살려요. 다른 호스트의 절대 주소는
+  그대로 둬서 클라이언트가 직접 받아요. 프로젝트 목록(`simple/`)은 upstream 것을 그대로 받아 1시간 캐시해요.
+* **group**: `pypi-simple` 병합이에요. 파일은 이름으로, 프로젝트 목록은 정규화 이름으로 합치고 앞 멤버가 이겨요. hosted 멤버에 그
+  프로젝트가 있으면 뒤의 proxy 멤버는 묻지 않아서(3.1) 사내 패키지와 같은 이름의 공개 패키지가 섞이지 않아요.
+* **줄이기**: 문서의 파일 중 `packages/<이름>/` 아래에 없는 것을 빼요(`listed_files`/`prune`, 오프라인 proxy와 hosted).
+* **버전**: PEP 440 순서예요(`pep440::compare`). `a`·`b`·`rc`·`dev`는 시험판이에요.
+* **색인**: 받은 파일마다 그 버전이 프로젝트에 올라요. hosted는 가장 높은 버전의 `Summary`·`License-Expression`(없으면 `License`
+  첫 줄)·`Home-page`(없으면 `Project-URL`의 Homepage)가 프로젝트 정보예요.
+* **콘솔 올리기**: `POST /api/admin/uploads`가 wheel·sdist를 파일 이름으로 알아보고 `{ type: "pypi", name, version, summary, error }`로
+  알려 줘요. `register`에 `{ repo, as: "pypi" }`를 보내면 업로드 API와 같은 검사로 저장해요. sdist처럼 이름 지었지만 `PKG-INFO`가 없는
+  zip·tar.gz는 일반 저장소 묶음이에요.
 
 ## 4. 계정
 
@@ -2150,6 +2199,7 @@ telemetry:
 
 * 토큰은 `goatgan_` 접두사가 붙고 해시로만 저장해요. 스코프는 `read` / `write` / `admin`이 기본이에요(세분 스코프는 3장 "권한").
 * 유효 권한은 소유자 역할과 토큰 스코프의 교집합이에요.
+* Basic 인증에 토큰을 비밀번호로 줄 때 사용자 이름은 소유자 이름, 빈 이름(npm `_authToken`), `__token__`(Python 도구) 중 하나여야 해요.
 
 ### 11.6 설정의 상대 경로
 

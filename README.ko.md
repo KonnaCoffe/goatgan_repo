@@ -20,7 +20,7 @@
 </p>
 
 **Goatgan Repo**는 Rust로 만든 가벼운 설치형 아티팩트 저장소예요.
-바이너리 하나로 Maven, npm, NuGet, Docker/OCI, Cargo, Raw 파일과 에이전트 skill을 **hosted**, **proxy**, **group** 저장소로 제공하고,
+바이너리 하나로 Maven, npm, NuGet, PyPI, Docker/OCI, Cargo, Raw 파일과 에이전트 skill을 **hosted**, **proxy**, **group** 저장소로 제공하고,
 외부망이 끊겨도 멈추지 않아요. 오프라인 모드로 바꾸고, 망분리 번들로 패키지를 옮기고, 가진 것으로 계속 빌드해요.
 
 ## 왜 Goatgan인가요?
@@ -39,7 +39,7 @@
 
 | | |
 |---|---|
-| **포맷** | Maven 2, npm, NuGet v3, Docker / OCI 레지스트리, Cargo(sparse index), Raw, Skill(에이전트 skill) |
+| **포맷** | Maven 2, npm, NuGet v3, PyPI(simple API), Docker / OCI 레지스트리, Cargo(sparse index), Raw, Skill(에이전트 skill) |
 | **hosted** | 업로드 검증, release 재배포 거부(409), `maven-metadata.xml` 자동 재생성, 체크섬 합성 |
 | **proxy** | 첫 요청 때 가져와 캐시, TTL 재검증(ETag / Last-Modified), 404 네거티브 캐시, 원격 장애 시 stale 제공 |
 | **group** | 순서대로 조회하고 메타데이터 병합(Maven 버전, npm packument, NuGet registration). 앞의 hosted에 있는 패키지는 뒤의 proxy에서 받지 않음 |
@@ -166,6 +166,18 @@ curl -u admin:<비밀번호> -H 'content-type: application/json' \
 npm config set registry http://localhost:8081/repository/npm-public/
 npm login --registry http://localhost:8081/repository/npm-hosted/
 ```
+</details>
+
+<details>
+<summary><b>Python (pip, uv, twine)</b></summary>
+
+```bash
+pip install --index-url http://localhost:8081/repository/pypi-public/simple/ requests
+twine upload --repository-url http://localhost:8081/repository/pypi-hosted/ \
+  -u __token__ -p goatgan_... dist/*
+```
+
+비공개 저장소는 인덱스 주소에 토큰을 넣어요: `https://__token__:goatgan_...@<호스트>/repository/<이름>/simple/`.
 </details>
 
 <details>

@@ -209,10 +209,11 @@ pub async fn authenticate(
         if owner.expires_at.is_some_and(|e| e <= now_unix()) {
             return Ok(Err(Denied::Invalid));
         }
-        // With Basic, the user name must be the owner's (or empty, like npm's _authToken).
+        // With Basic, the user name must be the owner's, empty (npm's _authToken)
+        // or `__token__` (Python tools).
         if user
             .as_deref()
-            .is_some_and(|u| !u.is_empty() && u != owner.username)
+            .is_some_and(|u| !u.is_empty() && u != "__token__" && u != owner.username)
         {
             return Ok(Err(Denied::Invalid));
         }

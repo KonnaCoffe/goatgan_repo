@@ -266,6 +266,8 @@ pub struct Service {
 
 /// The largest file a format checks on upload: it is read into memory.
 const MAX_VALIDATED: u64 = 16 << 20;
+/// Largest upstream document a format adjusts before caching ([`goatgan_formats::Format::adopt`]).
+const MAX_ADOPTED: u64 = 64 << 20;
 
 /// The longest stored path, in characters. Every database keeps it in its
 /// unique keys (MySQL 3072 bytes, SQL Server 1700), so it holds on SQLite
@@ -637,7 +639,22 @@ impl Service {
         let stream = resp
             .bytes_stream()
             .map(|c| c.map_err(std::io::Error::other));
-        let spooled = self.spool(stream).await?;
+        let mut spooled = self.spool(stream).await?;
+        if r.format.adopts(p) {
+            anyhow::ensure!(
+                spooled.size <= MAX_ADOPTED,
+                "upstream document {p} is larger than {MAX_ADOPTED} bytes"
+            );
+            let data = tokio::fs::read(&spooled.path).await?;
+            let (fmt, path, upstream) = (r.format.clone(), p.to_string(), up.url.clone());
+            let data =
+                tokio::task::spawn_blocking(move || fmt.adopt(&path, &upstream, &data)).await??;
+            spooled = self
+                .spool(futures::stream::iter([Ok::<_, std::io::Error>(
+                    Bytes::from(data),
+                )]))
+                .await?;
+        }
         if let Some(want) = r.format.content_sha256(p) {
             anyhow::ensure!(
                 spooled.sha256 == want,
@@ -892,6 +909,22 @@ impl Service {
                 tracing::warn!(sha256 = %sha, err = %e, "delete orphan blob");
             }
         }
+    }
+
+    /// Stores a Python distribution in a hosted pypi repository, as an upload
+    /// through `twine` does. `Ok(Err((status, message)))` = refused.
+    pub async fn pypi_publish(
+        &self,
+        r: &Arc<Repo>,
+        file: &Path,
+        filename: &str,
+    ) -> Result<std::result::Result<goatgan_formats::pypi::Published, (u16, String)>> {
+        let lock = self.repo_locks.get(&r.id.to_string());
+        let _guard = lock.lock().await;
+        let access = HostedAccess::hook(self, r);
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let claimed = goatgan_formats::pypi::Claimed::default();
+        Ok(goatgan_formats::pypi::publish(&access, file, filename, claimed, &now).await?)
     }
 
     pub async fn put<S, E>(&self, r: &Arc<Repo>, p: &str, body: S, origin: &str) -> Result<()>

@@ -37,6 +37,14 @@ pub enum Detected {
         description: String,
         error: Option<String>,
     },
+    /// A Python wheel or source distribution, named as one. `error` says why
+    /// it cannot be stored (its metadata is missing or does not match the name).
+    Pypi {
+        name: String,
+        version: String,
+        summary: String,
+        error: Option<String>,
+    },
     /// A zip or tar.gz holding a repository tree.
     Archive {
         files: u64,
@@ -48,6 +56,9 @@ pub enum Detected {
 pub fn inspect(path: &Path, name: &str, kind: Option<Kind>) -> Detected {
     let lower = name.to_ascii_lowercase();
     let ends = |exts: &[&str]| exts.iter().any(|e| lower.ends_with(e));
+    if let Some(d) = pypi(path, name) {
+        return d;
+    }
     if kind == Some(Kind::TarGz) {
         if let Some(m) = tarball::manifest(path) {
             return Detected::Npm {
@@ -94,6 +105,38 @@ fn archive(path: &Path, kind: Kind) -> Detected {
         Ok(_) => Detected::Archive { files, sample },
         Err(_) => Detected::File,
     }
+}
+
+/// A Python distribution, or `None` when the file is not named as one, or is
+/// an archive named like an sdist without `PKG-INFO` (a plain archive).
+fn pypi(path: &Path, name: &str) -> Option<Detected> {
+    use goatgan_formats::pypi;
+    let f = pypi::parse_filename(name)?;
+    let meta = match pypi::read_metadata(path, f.kind).ok()? {
+        Ok(m) => pypi::parse_metadata(&m),
+        Err(_) if f.kind != pypi::Kind::Wheel => return None,
+        Err(e) => {
+            return Some(Detected::Pypi {
+                name: f.name,
+                version: f.version,
+                summary: String::new(),
+                error: Some(e),
+            })
+        }
+    };
+    let matches = pypi::normalize(&meta.name) == pypi::normalize(&f.name)
+        && pypi::pep440::compare(&meta.version, &f.version).is_eq();
+    Some(Detected::Pypi {
+        error: (!matches).then(|| {
+            format!(
+                "the file name says {} {} but its metadata {} {}",
+                f.name, f.version, meta.name, meta.version
+            )
+        }),
+        name: meta.name,
+        version: meta.version,
+        summary: meta.summary,
+    })
 }
 
 /// A skill package, or `None` when the archive has no `SKILL.md` (or is too

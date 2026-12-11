@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::repo_active::require_active;
 use super::repos::{get, publish_upsert};
-use super::{bad, not_found, OpResult};
+use super::{bad, conflict, not_found, OpResult};
 use crate::config::RepoKind;
 use crate::importer::{self, Source, Stored};
 use crate::jobs::{Handle, Job};
@@ -254,6 +254,32 @@ pub enum Placement {
         #[serde(default)]
         version: Option<String>,
     },
+    /// Store a Python wheel or source distribution as `twine upload` does.
+    /// The upload must keep its file name, which names the project and version.
+    Pypi,
+}
+
+async fn place_pypi(
+    svc: &Arc<Service>,
+    who: &str,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+    filename: &str,
+) -> OpResult<Vec<String>> {
+    if r.format.name() != "pypi" {
+        return Err(bad("Python packages go to pypi repositories"));
+    }
+    match svc.pypi_publish(r, file, filename).await? {
+        Ok(p) => {
+            let first = p.paths.first().cloned().unwrap_or_default();
+            svc.audit(who, "asset.put", &format!("{}/{first}", r.name))
+                .await;
+            publish_upsert(svc, r).await;
+            Ok(p.paths)
+        }
+        Err((409, msg)) => Err(conflict(msg)),
+        Err((_, msg)) => Err(bad(msg)),
+    }
 }
 
 async fn place_skill(
@@ -325,7 +351,7 @@ pub async fn register(
         .uploads
         .take(id)
         .ok_or_else(|| not_found("no such upload (it may have expired or been used)"))?;
-    let done = place(svc, user, &r, &up.path, placement).await;
+    let done = place(svc, user, &r, &up.path, &up.name, placement).await;
     if done.is_err() {
         svc.uploads.restore(id, up);
     }
@@ -337,6 +363,7 @@ async fn place(
     user: &Principal,
     r: &Arc<Repo>,
     file: &std::path::Path,
+    filename: &str,
     placement: Placement,
 ) -> OpResult<Vec<String>> {
     let who = user.username.as_str();
@@ -350,6 +377,7 @@ async fn place(
         Placement::Npm => publish_npm(svc, user, r, file).await,
         Placement::Maven { coords } => upload_maven(svc, who, &r.name, coords, open().await?).await,
         Placement::Skill { version } => place_skill(svc, who, r, file, version).await,
+        Placement::Pypi => place_pypi(svc, who, r, file, filename).await,
         Placement::Path { path } => {
             let path = path.trim().trim_start_matches('/').to_string();
             if path.is_empty() || path.split('/').any(|p| matches!(p, "" | "." | "..")) {

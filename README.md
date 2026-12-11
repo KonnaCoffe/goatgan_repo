@@ -20,7 +20,7 @@
 </p>
 
 **Goatgan Repo** is a lightweight, self-hosted artifact repository written in Rust.
-One binary serves Maven, npm, NuGet, Docker/OCI, Cargo, raw files and agent skills as **hosted**, **proxy** and **group**
+One binary serves Maven, npm, NuGet, PyPI, Docker/OCI, Cargo, raw files and agent skills as **hosted**, **proxy** and **group**
 repositories, and keeps working when the network is cut off: switch to offline mode, carry packages across an
 air gap as bundles, and keep building from what you have.
 
@@ -42,7 +42,7 @@ air gap as bundles, and keep building from what you have.
 
 | | |
 |---|---|
-| **Formats** | Maven 2, npm, NuGet v3, Docker / OCI registry, Cargo (sparse index), Raw, Skill (agent skills) |
+| **Formats** | Maven 2, npm, NuGet v3, PyPI (simple API), Docker / OCI registry, Cargo (sparse index), Raw, Skill (agent skills) |
 | **Hosted** | Uploads with validation, release redeploy protection (409), regenerated `maven-metadata.xml`, synthesized checksums |
 | **Proxy** | Fetch on first request and cache, TTL revalidation (ETag / Last-Modified), negative cache for 404s, serve stale when the upstream is down |
 | **Group** | Ordered lookup across members with merged metadata (Maven versions, npm packuments, NuGet registrations); a package an earlier hosted member holds is never taken from a later proxy |
@@ -173,6 +173,18 @@ token as the server password, and deploy to `.../repository/maven-releases/`.
 npm config set registry http://localhost:8081/repository/npm-public/
 npm login --registry http://localhost:8081/repository/npm-hosted/
 ```
+</details>
+
+<details>
+<summary><b>Python (pip, uv, twine)</b></summary>
+
+```bash
+pip install --index-url http://localhost:8081/repository/pypi-public/simple/ requests
+twine upload --repository-url http://localhost:8081/repository/pypi-hosted/ \
+  -u __token__ -p goatgan_... dist/*
+```
+
+Private repositories take `https://__token__:goatgan_...@<host>/repository/<name>/simple/` as the index URL.
 </details>
 
 <details>
