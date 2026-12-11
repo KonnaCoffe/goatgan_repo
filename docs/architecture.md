@@ -871,6 +871,40 @@ sumdb/<이름>/supported|latest|lookup/…|tile/…   체크섬 DB (proxy만)
 * **콘솔 올리기**: `POST /api/admin/uploads`가 모든 파일이 `<모듈>@<버전>/` 아래인 zip을 `{ type: "go", module, version, error }`로 알려 줘요.
   `register`에 `{ repo, as: "go" }`를 보내면 업로드와 같은 검사로 저장해요.
 
+### 3.11 Helm 차트 (`helm` 포맷)
+
+`helm repo add`로 더하는 차트 저장소(`index.yaml`과 차트 tgz)예요. 코드는 `goatgan-formats`의 `helm.rs`, 룰셋은 `formats/helm.yaml`이에요.
+OCI 방식(`helm push oci://…`)은 docker 저장소(3.6)가 받아요.
+
+```
+index.yaml                       차트 색인
+charts/<이름>-<버전>.tgz          hosted에 올린 차트 (옆에 .prov)
+~/<경로>                         proxy: upstream 주소 아래의 차트
+ext/<호스트>/<경로>               proxy: upstream 색인이 가리키는 다른 https 호스트의 차트
+```
+
+* **색인의 차트 주소**: 저장한 `index.yaml`의 `urls`는 저장소 기준 상대 경로예요. Helm이 저장소 주소에 이어 붙여 받아요.
+* **업로드**: hosted만 받아요.
+  * `PUT charts/<이름>-<버전>.tgz`: 차트 안 `<차트>/Chart.yaml`의 `name`·`version`(semver)이 경로와 같아야 해요(`validate_upload`).
+  * `POST api/charts`: 본문이 차트 tgz이거나 그 파일 하나가 든 multipart 폼이에요(curl `--data-binary`, `helm cm-push`).
+    경로는 `Chart.yaml`로 정해요. 성공하면 201 `{"saved":true}`, 같은 버전이면 409 `{"error":…}`예요.
+  * 같은 버전은 다시 올릴 수 없어요. `.prov`(서명)는 `PUT charts/<파일>.tgz.prov`로 따로 올려요.
+* **hosted 색인**: 차트를 저장하거나 지우면 `on_changed`가 그 차트의 항목만 고쳐요. 항목은 `Chart.yaml` 전체에 `urls`,
+  `digest`(sha256), `created`를 더한 것이고 버전은 높은 것부터예요. 차트를 지우면 `.prov`도 지워요. 차트가 없는 hosted 저장소도
+  빈 `index.yaml`을 줘서 `helm repo add`가 돼요.
+* **proxy**: 기본 upstream이 없어요(차트 저장소마다 주소가 달라요). upstream URL은 `index.yaml`이 있는 저장소 주소예요.
+  `index.yaml`을 캐시하기 전에(`Format::adopt`) 차트 주소를 바꿔요: upstream 주소 아래는 `~/<경로>`, 다른 호스트의 https 주소는
+  `ext/<호스트>/<경로>`(GitHub 릴리스 같은 곳)예요. 그래서 차트도 이 서버를 거쳐 받고 영구 캐시해요. `ext/` 요청은 캐시된 색인이 그 경로를
+  나열할 때만 받아서, 아무 호스트나 대신 받아 주지 않아요. 쿼리가 붙은 주소와 다른 호스트의 http 주소는 그대로 둬요.
+* **group**: `helm-index`로 차트 이름별 버전을 합쳐요. 같은 버전은 앞 멤버 것이에요. hosted 멤버에 있는 차트 이름(주소가 `charts/`)은
+  그 멤버의 항목만 남기고, 그 이름의 차트 파일도 proxy 멤버에게 묻지 않아요(3.1). 사내 차트와 같은 이름의 공개 차트가 섞이지 않아요.
+* **줄이기**: 색인의 상대 주소 중 이 저장소에 없는 파일의 항목을 빼요(hosted와 오프라인 proxy).
+* **버전·색인**: semver 순서예요. 차트 tgz가 그 버전의 파일이고, `Chart.yaml`의 `description`, `home`, `annotations`의
+  `artifacthub.io/license`가 프로젝트 정보예요.
+* **인증**: `helm repo add --username <사용자> --password <토큰>`이에요.
+* **콘솔 올리기**: `POST /api/admin/uploads`가 `<차트>/Chart.yaml`이 든 tar.gz를 `{ type: "helm", name, version, description, error }`로
+  알려 줘요. `register`에 `{ repo, as: "helm" }`을 보내면 `POST api/charts`와 같은 검사로 저장해요.
+
 ## 4. 계정
 
 admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관리 콘솔은 `admin` 전용이에요.

@@ -941,6 +941,19 @@ impl Service {
         Ok(goatgan_formats::go::publish(&access, file, None, &now).await?)
     }
 
+    /// Stores a Helm chart archive in a hosted helm repository, as `POST
+    /// api/charts` does. `Ok(Err((status, message)))` = refused.
+    pub async fn helm_publish(
+        &self,
+        r: &Arc<Repo>,
+        file: &Path,
+    ) -> Result<std::result::Result<goatgan_formats::helm::Published, (u16, String)>> {
+        let lock = self.repo_locks.get(&r.id.to_string());
+        let _guard = lock.lock().await;
+        let access = HostedAccess::hook(self, r);
+        Ok(goatgan_formats::helm::publish(&access, file).await?)
+    }
+
     pub async fn put<S, E>(&self, r: &Arc<Repo>, p: &str, body: S, origin: &str) -> Result<()>
     where
         S: Stream<Item = std::result::Result<Bytes, E>> + Unpin,

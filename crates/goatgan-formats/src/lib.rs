@@ -14,6 +14,7 @@ use tokio::io::AsyncRead;
 pub mod cargo;
 pub mod docker;
 pub mod go;
+pub mod helm;
 pub mod maven;
 pub mod npm;
 pub mod nuget;
@@ -380,6 +381,7 @@ pub const BUILTIN_RULES: &[&str] = &[
     include_str!("../../../formats/skill.yaml"),
     include_str!("../../../formats/pypi.yaml"),
     include_str!("../../../formats/go.yaml"),
+    include_str!("../../../formats/helm.yaml"),
 ];
 
 /// Builds a format from its (possibly user-supplied) rule set.
@@ -388,6 +390,7 @@ pub fn build(rules: RuleSet) -> Arc<dyn Format> {
         "cargo" => Arc::new(cargo::Cargo::new(rules)),
         "docker" => Arc::new(docker::Docker::new(rules)),
         "go" => Arc::new(go::GoModules::new(rules)),
+        "helm" => Arc::new(helm::Helm::new(rules)),
         "maven2" => Arc::new(maven::Maven::new(rules)),
         "npm" => Arc::new(npm::Npm::new(rules)),
         "nuget" => Arc::new(nuget::NuGet::new(rules)),

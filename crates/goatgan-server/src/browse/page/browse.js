@@ -96,6 +96,7 @@ function repoSnippets(r) {
     case "npm": return [["npm", ".npmrc", `registry=${url}`]];
     case "cargo": return [["Cargo", ".cargo/config.toml", `[registries.goatgan]\nindex = "sparse+${url}"`]];
     case "go": return [["Go", "터미널", `go env -w GOPROXY=${url.replace(/\/$/, "")}`]];
+    case "helm": return [["Helm", "터미널", `helm repo add ${r.name} ${url}\nhelm repo update`]];
     case "pypi": return [["pip", "pip.conf", `[global]\nindex-url = ${url}simple/`], ["uv", "pyproject.toml", `[[tool.uv.index]]\nname = "goatgan"\nurl = "${url}simple/"\ndefault = true`]];
     case "nuget": return [["NuGet", "터미널", `dotnet nuget add source ${url}${r.kind === "hosted" ? "v3/" : ""}index.json -n ${r.name}`]];
     case "docker": return [["Docker", "터미널", `docker login ${dockerRef(r).split("/")[0]}\ndocker pull ${dockerRef(r)}/${tr("이미지")}:${tr("태그")}`]];
@@ -122,6 +123,7 @@ function projectSnippets(r, p, v, files = []) {
     case "cargo": return [["Cargo", "터미널", `cargo add ${p.key}@${v} --registry goatgan`], ["Cargo.toml", "", `${p.key} = { version = "${v}", registry = "goatgan" }`]];
     case "nuget": return [["NuGet", "터미널", `dotnet add package ${p.name} --version ${v}`]];
     case "go": return [["Go", "터미널", `go get ${p.key}@${v}`]];
+    case "helm": return [["Helm", "터미널", `helm install ${p.key} ${r.name}/${p.key} --version ${v}`]];
     case "pypi": return [["pip", "터미널", `pip install ${p.key}==${v}`], ["requirements.txt", "", `${p.key}==${v}`]];
     case "docker": return [["Docker", "터미널", `docker pull ${dockerRef(r)}/${p.key}:${v}`]];
     case "skill": {
@@ -143,6 +145,7 @@ const FORMATS = {
   docker: ["Docker", "docker pull 이미지 이름 앞에 붙여요."],
   cargo: ["Cargo", ".cargo/config.toml의 레지스트리로 써요."],
   go: ["Go", "끝의 /를 빼고 GOPROXY로 써요."],
+  helm: ["Helm", "helm repo add로 더해요."],
   pypi: ["PyPI", "저장소 주소 뒤에 simple/을 붙여 pip의 index-url로 써요."],
   skill: ["Skill", "저장소 주소 뒤에 mcp를 붙여 MCP 서버로 연결해요."],
   raw: ["Raw", "curl이나 브라우저로 파일을 바로 받아요."],

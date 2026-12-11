@@ -531,13 +531,15 @@ goatgan-server/console/   index.html, console.css, console.js, 글꼴
     아래에 두고, 다이제스트 파일은 `sha256:앞 12자…`로 줄여요. 태그를 지우면 태그 파일만 지워지고 매니페스트와 레이어는 남는다고 알려줘요.
     이미지 목록을 한 번에 모으는 명령은 없어요. 이미지 이름이 여러 단계(`team/app`)라 폴더를 따라가는 편이 서버 명령을 늘리지 않아요.
   * Cargo 파일 탭은 저장 경로(`crates/…`, index 파일)를 그대로 보여줘요.
-* PyPI와 Go 저장소.
-  * 기본 원격 주소는 PyPI `https://pypi.org/simple/`, Go `https://proxy.golang.org/`예요.
-  * "올리기" 탭과 파일 등록 화면에 wheel·sdist, Go 모듈 zip을 놓으면 서버가 이름과 버전을 읽어 알려 주고(`detected.type`이 `pypi`, `go`),
-    같은 형식의 hosted 저장소만 고르게 해요. 등록은 `{ as: "pypi" }`, `{ as: "go" }`예요. 이 두 형식의 저장소에는 다른 파일을 넣지 않아요.
+* PyPI, Go, Helm 저장소.
+  * 기본 원격 주소는 PyPI `https://pypi.org/simple/`, Go `https://proxy.golang.org/`예요. Helm은 기본값이 없어서 차트 저장소 주소를 적어요.
+  * "올리기" 탭과 파일 등록 화면에 wheel·sdist, Go 모듈 zip, Helm 차트 tgz를 놓으면 서버가 이름과 버전을 읽어 알려 주고
+    (`detected.type`이 `pypi`, `go`, `helm`), 같은 형식의 hosted 저장소만 고르게 해요. 등록은 `{ as: "pypi" }`, `{ as: "go" }`,
+    `{ as: "helm" }`이에요. 이 형식의 저장소에는 다른 파일을 넣지 않아요.
   * 클라이언트 설정: PyPI는 `pip.conf`의 `index-url`(`…/simple/`), uv의 `[[tool.uv.index]]`, 비공개면 `__token__` 사용자와 토큰,
     hosted면 `~/.pypirc`와 `twine upload`. Go는 `GOPROXY`(끝의 `/` 없이)와 `GONOSUMDB`, 비공개면 `~/.netrc`, hosted면
-    `git archive --prefix=<모듈>@<버전>/`로 만든 zip을 `<모듈>/@v/<버전>.zip`에 PUT 하는 명령.
+    `git archive --prefix=<모듈>@<버전>/`로 만든 zip을 `<모듈>/@v/<버전>.zip`에 PUT 하는 명령. Helm은 `helm repo add`(비공개면
+    `--username`·`--password`), hosted면 `curl --data-binary @차트.tgz …/api/charts`.
 * 공개 범위와 비활성.
   * 새 저장소 대화상자와 설정 탭에서 공개, 숨김, 비공개를 골라요. 목록의 줄에는 공개 범위를, 비활성이면 빨간 "비활성"을 보여줘요.
   * 설정 탭의 "저장소 상태"에서 비활성화해요. 바로 클라이언트가 실패하니 한 번 더 눌러요. 다시 켜는 버튼은 한 번이에요.
