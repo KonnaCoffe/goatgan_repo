@@ -124,6 +124,7 @@ repositories:           # created at startup when absent (a deleted one comes ba
     format: helm
     kind: group
     group: { members: [helm-hosted, prometheus-community] }
+  - { name: mcp-servers, format: mcp-registry, kind: hosted }
   - { name: gradle-dist, format: raw, kind: proxy, anonymousRead: true, proxy: { url: "https://services.gradle.org/distributions/" } }
   - { name: files, format: raw, kind: hosted }
   - { name: skills, format: skill, kind: hosted }

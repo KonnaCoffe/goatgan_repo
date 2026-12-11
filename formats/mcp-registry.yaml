@@ -1,0 +1,18 @@
+# Paths are stored asset paths of an MCP server catalog:
+#   servers/<namespace>/<name>/<version>/server.json   a server version (server.json)
+#   index.json                                         the catalog (written by the server)
+# Clients read the catalog through the MCP registry API (v0.1/servers...),
+# which the format answers from index.json. Catalogs are hosted or groups.
+name: mcp-registry
+rules:
+  - id: catalog
+    match: 'index\.json'
+    kind: index
+    cache: { ttl: 10m, serveStaleOnError: true }
+    group: { merge: mcp-catalog }
+    write: { allow: false }
+  - id: server
+    match: 'servers/[A-Za-z0-9.-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._+-]+/server\.json'
+    kind: package
+    cache: { ttl: never }
+    write: { redeploy: deny }

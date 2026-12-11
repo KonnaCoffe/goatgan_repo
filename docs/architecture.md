@@ -905,6 +905,46 @@ ext/<호스트>/<경로>               proxy: upstream 색인이 가리키는 �
 * **콘솔 올리기**: `POST /api/admin/uploads`가 `<차트>/Chart.yaml`이 든 tar.gz를 `{ type: "helm", name, version, description, error }`로
   알려 줘요. `register`에 `{ repo, as: "helm" }`을 보내면 `POST api/charts`와 같은 검사로 저장해요.
 
+### 3.12 MCP 서버 카탈로그 (`mcp-registry` 포맷)
+
+사내에서 쓰도록 승인한 MCP 서버의 `server.json`을 모아 두고, MCP 레지스트리 API(`v0.1`)의 읽기 부분으로 내주는 저장소예요.
+레지스트리 API를 읽는 도구는 이 저장소 주소를 레지스트리 주소로 써요. 코드는 `goatgan-formats`의 `mcp_registry.rs`, 룰셋은
+`formats/mcp-registry.yaml`이에요. hosted와 group만 있고 proxy는 없어요(`proxyable() = false`). 외부 레지스트리의 서버는
+`server.json`을 받아 검토한 뒤 올리거나 반입 번들로 들여와요.
+
+```
+servers/<namespace>/<name>/<version>/server.json   서버 한 버전
+index.json                                         카탈로그 (서버가 써요)
+```
+
+* **server.json 검사**(`validate_upload`): `name`은 `<namespace>/<name>`(3~200자, namespace는 영문·숫자·`.`·`-`, 이름은 `_`도),
+  `description` 1~100자, `title`은 있으면 1~100자예요. `version`은 한 릴리스예요: 영문·숫자·`.`·`_`·`+`·`-`, 255자 이하이고
+  `latest`와 범위(`^1.2`, `1.x` 같은 것)는 받지 않아요. `packages[]`는 `registryType`·`identifier`·`transport.type`
+  (stdio, streamable-http, sse)이 있어야 하고 `version`이 `latest`면 안 돼요. `remotes[]`는 `type`(streamable-http, sse)과
+  http(s) `url`이 있어야 해요. 그 밖의 필드는 그대로 둬요. 경로의 이름·버전이 파일과 같아야 해요.
+* **올리기**: hosted에 `PUT servers/<이름>/<버전>/server.json`이나 콘솔 올리기로 넣어요. 같은 버전을 다른 내용으로 다시 올리면 409예요.
+  레지스트리의 `POST v0.1/publish`는 두지 않아요. 그 인증은 GitHub·DNS 소유 확인이라 저장소 토큰과 맞지 않아요.
+* **카탈로그**: `server.json`이 바뀌면 `on_changed`가 `index.json`의 그 버전 항목을 고쳐요. 항목은
+  `{ server, _meta: { "io.modelcontextprotocol.registry/official": { status, publishedAt, updatedAt, isLatest } } }`이고
+  `status`는 `active`예요. `isLatest`는 두 버전이 모두 semver면 semver 순서로, 아니면 늦게 올린 것으로 정해요.
+* **읽기 API**(`intercept`, `v0.1/`과 `v0/` 아래 GET):
+  * `servers?cursor=&limit=&search=&version=&updated_since=`: 모든 버전을 이름, 버전 문자열 순으로 줘요.
+    `version=latest`는 최신만, `search`는 이름의 부분 문자열(대소문자 무시), `updated_since`는 RFC 3339 시각이에요.
+    `limit`은 기본 30, 최대 100이고 그 밖이면 400이에요. 응답은 `{ servers, metadata: { count, nextCursor } }`이고
+    `nextCursor`는 다음 쪽이 있을 때만 있어요.
+  * `servers/<이름>/versions`: 그 서버의 버전을 올린 시각이 늦은 것부터. `servers/<이름>/versions/<버전|latest>`: 한 버전.
+    이름의 `/`는 `%2F`로 보내요. 없으면 404 `{"error":"Server not found"}`예요.
+  * 다른 메서드는 405예요. 읽기 권한은 저장소 읽기와 같아요.
+* **group**: `mcp-catalog`로 카탈로그를 합쳐요. 서버 이름은 그 이름이 있는 첫 멤버의 것이고 그 멤버의 버전만 보여요.
+* **색인**: 프로젝트 키는 서버 이름이에요. `description`과 `websiteUrl`(없으면 `repository.url`)이 프로젝트 정보예요.
+* **연결 설정**: 둘러보기의 서버 화면이 그 버전의 `server.json`으로 `.mcp.json`과 `claude mcp add` 명령을 만들어요.
+  `remotes`가 있으면 그 주소(http, sse)를, 없으면 stdio 패키지를 실행하는 명령(npm `npx`, pypi `uvx`, oci `docker run`,
+  nuget `dnx`)을 써요. 환경 변수와 헤더 값은 `<이름>` 자리표시자예요.
+* **콘솔 올리기**: `POST /api/admin/uploads`가 `server.json`으로 보이는 JSON 파일(`name`에 `/`가 있고 `packages`, `remotes`,
+  MCP `$schema` 중 하나가 있음)을 `{ type: "mcp", name, version, description, error }`로 알려 줘요.
+  `register`에 `{ repo, as: "mcp" }`를 보내면 `PUT`과 같은 검사로 저장해요.
+* skill 저장소의 MCP 서버(3.8)와는 따로예요. 카탈로그는 다른 MCP 서버를 찾는 목록이고, skill 저장소는 그 자체가 MCP 서버예요.
+
 ## 4. 계정
 
 admin이 아닌 사용자도 쓰는 계정 REST와 작은 화면이에요. 관리 콘솔은 `admin` 전용이에요.

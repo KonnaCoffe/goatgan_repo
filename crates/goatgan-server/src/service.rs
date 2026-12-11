@@ -954,6 +954,20 @@ impl Service {
         Ok(goatgan_formats::helm::publish(&access, file).await?)
     }
 
+    /// Stores a `server.json` in a hosted MCP server catalog.
+    /// `Ok(Err((status, message)))` = refused.
+    pub async fn mcp_publish(
+        &self,
+        r: &Arc<Repo>,
+        file: &Path,
+    ) -> Result<std::result::Result<goatgan_formats::mcp_registry::Published, (u16, String)>> {
+        let data = tokio::fs::read(file).await.map_err(anyhow::Error::from)?;
+        let lock = self.repo_locks.get(&r.id.to_string());
+        let _guard = lock.lock().await;
+        let access = HostedAccess::hook(self, r);
+        Ok(goatgan_formats::mcp_registry::publish(&access, &data).await?)
+    }
+
     pub async fn put<S, E>(&self, r: &Arc<Repo>, p: &str, body: S, origin: &str) -> Result<()>
     where
         S: Stream<Item = std::result::Result<Bytes, E>> + Unpin,

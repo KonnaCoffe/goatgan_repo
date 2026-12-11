@@ -509,14 +509,16 @@ const visibilityOf = (s) => s.visibility || (s.anonymousRead ? "public" : "priva
 const VIS_LABEL = Object.fromEntries(VISIBILITY);
 const VIS_HINT = "공개는 로그인 없이 읽어요. 숨김은 주소를 알면 로그인 없이 읽지만 익명 목록과 검색에는 안 나와요. 비공개는 로그인해야 읽어요.";
 const kindLetter = { hosted: "H", proxy: "P", group: "G" };
-/* 콘솔에서 파일을 올려 넣는 형식이에요(skill은 zip, tar.gz 패키지, pypi는 whl, sdist, go는 모듈 zip, helm은 차트 tgz). npm, NuGet, Docker, Cargo는 각자의 클라이언트로 배포해요(클라이언트 설정 탭). */
-const UPLOADABLE = ["maven2", "raw", "skill", "pypi", "go", "helm"];
+/* 콘솔에서 파일을 올려 넣는 형식이에요(skill은 zip, tar.gz 패키지, pypi는 whl, sdist, go는 모듈 zip, helm은 차트 tgz, mcp-registry는 server.json). npm, NuGet, Docker, Cargo는 각자의 클라이언트로 배포해요(클라이언트 설정 탭). */
+const UPLOADABLE = ["maven2", "raw", "skill", "pypi", "go", "helm", "mcp-registry"];
+/* proxy로 둘 수 없는 형식이에요. */
+const NO_PROXY = ["skill", "mcp-registry"];
 const DEFAULT_REMOTE = {
   maven2: "https://repo1.maven.org/maven2/", npm: "https://registry.npmjs.org/", nuget: "https://api.nuget.org/v3/index.json",
   docker: "https://registry-1.docker.io", cargo: "https://index.crates.io/", pypi: "https://pypi.org/simple/",
   go: "https://proxy.golang.org/",
 };
-const NAME_HINT = { maven2: "maven-thirdparty", npm: "npm-local", nuget: "nuget-local", docker: "docker-hub", cargo: "crates-io", raw: "files", skill: "skills", pypi: "pypi", go: "go-modules", helm: "charts" };
+const NAME_HINT = { maven2: "maven-thirdparty", npm: "npm-local", nuget: "nuget-local", docker: "docker-hub", cargo: "crates-io", raw: "files", skill: "skills", pypi: "pypi", go: "go-modules", helm: "charts", "mcp-registry": "mcp-servers" };
 /* Docker 이미지 주소의 앞부분이에요. 저장소 이름이 그다음에 와요(host:port/<저장소>/<이미지>). */
 const regHost = () => new URL(baseUrl()).host;
 function spark(series, on) {
@@ -1115,6 +1117,8 @@ function repoClient(r) {
     snips.push(...goClient(r, url));
   } else if (r.format === "helm") {
     snips.push(...helmClient(r, url));
+  } else if (r.format === "mcp-registry") {
+    snips.push(...mcpRegistryClient(r, url));
   } else {
     snips.push([tr("curl로 올리고 받기"), tr("터미널"), `curl -u ${trx("사용자|명령")}:${tr("goatgan_토큰")} -T agent.msi ${url}tools/agent/agent.msi
 curl -u ${trx("사용자|명령")}:${tr("goatgan_토큰")} -O ${url}tools/agent/agent.msi`]);
@@ -1186,6 +1190,15 @@ function helmClient(r, url) {
     tr("서버가 Chart.yaml을 읽어 charts/<이름>-<버전>.tgz에 두고 index.yaml에 더해요. 같은 버전은 다시 올릴 수 없어요. 올리기 탭에 tgz를 놓아도 돼요.")]);
   return out;
 }
+/* MCP 서버 카탈로그는 MCP 레지스트리 API(v0.1)의 읽기 부분을 줘요(architecture.md MCP 서버 카탈로그 절). */
+function mcpRegistryClient(r, url) {
+  const auth = r.settings.anonymousRead ? "" : ` -u ${trx("사용자|명령")}:${tr("goatgan_토큰")}`;
+  const out = [[tr("카탈로그 읽기"), tr("터미널"), `curl${auth} "${url}v0.1/servers?version=latest"\ncurl${auth} "${url}v0.1/servers/io.github.acme%2Fweather/versions/latest"`,
+    tr("레지스트리 API를 읽는 도구에는 이 저장소 주소를 레지스트리 주소로 줘요. 둘러보기 화면의 서버마다 .mcp.json과 claude mcp add 설정이 있어요.")]];
+  if (r.kind === "hosted") out.push([tr("이 저장소에 서버 더하기"), tr("터미널"), `curl -u ${trx("사용자|명령")}:${tr("goatgan_토큰")} -T server.json ${url}servers/io.github.acme/weather/1.0.0/server.json`,
+    tr("경로는 servers/<이름>/<버전>/server.json이고 server.json의 name·version과 같아야 해요. 같은 버전은 바꿀 수 없어요. 올리기 탭에 server.json을 놓아도 돼요.")]);
+  return out;
+}
 /* Docker는 /repository/ 주소가 아니라 /v2/를 써요. 이미지 이름의 첫 부분이 저장소예요(architecture.md Docker/OCI 절). */
 function dockerClient(r) {
   const h = regHost(), ref = `${h}/${r.name}`;
@@ -1249,8 +1262,8 @@ function drawNewRepo() {
     el("div", { class: "dlg-b" },
       field(tr("이름"), input("new.name", { placeholder: NAME_HINT[fmt] || "my-repo", spellcheck: "false", autocomplete: "off" }), fmt === "docker" ? tr("이미지 주소의 첫 부분이 돼요(host/이름/이미지). Docker는 소문자만 받아요.") : tr("주소에 들어가요. 소문자, 숫자, 점, 밑줄, 하이픈만 써요.")),
       el("div", { class: "inline", style: "align-items:flex-start" },
-        field(tr("형식"), el("select", { class: "in", id: "d-new_format", onchange: (e) => { S.draft["new.format"] = e.target.value; S.draft["new.members"] = []; delete S.draft["new.url"]; if (e.target.value === "skill" && S.draft["new.kind"] === "proxy") S.draft["new.kind"] = "hosted"; drawNewRepo(); } }, (S.hello?.formats?.length ? S.hello.formats : ["maven2", "npm", "nuget", "pypi", "go", "helm", "raw", "skill"]).map((v) => el("option", { value: v, selected: v === fmt ? "" : null }, v)))),
-        el("div", { class: "f" }, el("span", {}, tr("종류")), el("div", { class: "seg", role: "radiogroup", "aria-label": tr("종류") }, [["hosted", "hosted"], ["proxy", "proxy"], ["group", "group"]].filter(([v]) => !(fmt === "skill" && v === "proxy")).map(([v, l]) => el("button", { type: "button", role: "radio", "aria-checked": String(kind === v), onclick: () => { S.draft["new.kind"] = v; if (!S.ui.visTouched) delete S.draft["new.vis"]; drawNewRepo(); } }, l))))),
+        field(tr("형식"), el("select", { class: "in", id: "d-new_format", onchange: (e) => { S.draft["new.format"] = e.target.value; S.draft["new.members"] = []; delete S.draft["new.url"]; if (NO_PROXY.includes(e.target.value) && S.draft["new.kind"] === "proxy") S.draft["new.kind"] = "hosted"; drawNewRepo(); } }, (S.hello?.formats?.length ? S.hello.formats : ["maven2", "npm", "nuget", "pypi", "go", "helm", "raw", "skill", "mcp-registry"]).map((v) => el("option", { value: v, selected: v === fmt ? "" : null }, v)))),
+        el("div", { class: "f" }, el("span", {}, tr("종류")), el("div", { class: "seg", role: "radiogroup", "aria-label": tr("종류") }, [["hosted", "hosted"], ["proxy", "proxy"], ["group", "group"]].filter(([v]) => !(NO_PROXY.includes(fmt) && v === "proxy")).map(([v, l]) => el("button", { type: "button", role: "radio", "aria-checked": String(kind === v), onclick: () => { S.draft["new.kind"] = v; if (!S.ui.visTouched) delete S.draft["new.vis"]; drawNewRepo(); } }, l))))),
       el("p", { class: "note", style: "margin:-4px 0 12px" }, { hosted: tr("직접 올린 파일을 보관해요."), proxy: tr("원격 저장소에서 받은 파일을 캐시해요. 외부망이 끊겨도 캐시한 파일은 계속 내보내요."), group: tr("여러 저장소를 주소 하나로 묶어요.") }[kind]),
       ...extra,
       field(tr("공개 범위"), select("new.vis", VISIBILITY, defaultVisibility(kind), () => { S.ui.visTouched = true; }), tr(VIS_HINT)),
@@ -1503,9 +1516,9 @@ function jobRow(j, link) {
  * 압축 묶음은 import.archive 작업으로, 나머지는 POST /api/admin/uploads/{id}/register로 등록해요. */
 let regSeq = 0;
 const regItems = () => (S.ui.reg ||= []);
-const REG_KIND = { npm: "npm 패키지", maven: "Maven 파일", skill: "skill 패키지", pypi: "Python 패키지", go: "Go 모듈", helm: "Helm 차트", archive: "저장소 묶음", file: "일반 파일" };
+const REG_KIND = { npm: "npm 패키지", maven: "Maven 파일", skill: "skill 패키지", pypi: "Python 패키지", go: "Go 모듈", helm: "Helm 차트", mcp: "MCP 서버", archive: "저장소 묶음", file: "일반 파일" };
 /* 이 형식의 저장소는 자기 종류의 패키지만 받아요. 다른 파일을 경로로 넣으면 색인에 오르지 않아요. */
-const OWN_PACKAGES = { skill: "skill", pypi: "pypi", go: "go", helm: "helm" };
+const OWN_PACKAGES = { skill: "skill", pypi: "pypi", go: "go", helm: "helm", "mcp-registry": "mcp" };
 function regRepos(it) {
   const hosted = [...S.repos.values()].filter((r) => r.kind === "hosted" && r.format !== "docker");
   const type = it.det?.type;
@@ -1568,6 +1581,7 @@ function regPlacement(it, repo) {
   if (it.det.type === "pypi") return { as: "pypi" };
   if (it.det.type === "go") return { as: "go" };
   if (it.det.type === "helm") return { as: "helm" };
+  if (it.det.type === "mcp") return { as: "mcp" };
   if (repo.format === "maven2") {
     const [groupId, artifactId, version] = ["g", "a", "v"].map((n) => regVal(it, n));
     if (!groupId || !artifactId || !version) return null;
@@ -1613,6 +1627,9 @@ function regFields(it, repo) {
     el("small", { style: "display:block;white-space:normal" }, it.det.description),
     small("v", tr("버전"), { placeholder: "1.0.0", disabled: it.det.version ? "" : null })];
   if (it.det.type === "go") return el("span", { class: "mono" }, `${it.det.module} ${it.det.version}`);
+  if (it.det.type === "mcp") return [
+    el("span", { class: "mono" }, `${it.det.name} ${it.det.version}`),
+    it.det.description ? el("small", { style: "display:block;white-space:normal" }, it.det.description) : null];
   if (it.det.type === "helm") return [
     el("span", { class: "mono" }, `${it.det.name} ${it.det.version}`),
     it.det.description ? el("small", { style: "display:block;white-space:normal" }, it.det.description) : null];
@@ -1638,6 +1655,7 @@ function regRow(it) {
     body = [el("p", { class: "err" }, it.det.type === "pypi" ? tr("Python 패키지로 넣을 수 없어요: {why}", why)
       : it.det.type === "go" ? tr("Go 모듈로 넣을 수 없어요: {why}", why)
       : it.det.type === "helm" ? tr("Helm 차트로 넣을 수 없어요: {why}", why)
+      : it.det.type === "mcp" ? tr("MCP 서버로 넣을 수 없어요: {why}", why)
         : tr("skill 패키지로 넣을 수 없어요: {why}", why))];
   }
   else {
@@ -1657,7 +1675,7 @@ function regBox() {
   return el("div", { class: "sec" },
     el("div", { class: "drop", ondragover: over(true), ondragleave: over(false), ondrop: (e) => { over(false)(e); regAdd([...e.dataTransfer.files]); } },
       el("b", {}, tr("파일을 여기에 놓거나 선택해요")),
-      el("small", {}, tr("jar, pom, npm 패키지, Python 패키지(whl, sdist), Go 모듈 zip, Helm 차트(tgz), skill 패키지, 저장소 묶음(zip, tar.gz). 여러 개를 함께 넣을 수 있어요.")),
+      el("small", {}, tr("jar, pom, npm 패키지, Python 패키지(whl, sdist), Go 모듈 zip, Helm 차트(tgz), MCP server.json, skill 패키지, 저장소 묶음(zip, tar.gz). 여러 개를 함께 넣을 수 있어요.")),
       el("button", { type: "button", class: "btn", "data-mut": "", onclick: () => pick.click() }, tr("파일 선택")), pick),
     items.map(regRow),
     items.length ? el("div", { class: "inline", style: "justify-content:flex-end;margin-top:12px" },

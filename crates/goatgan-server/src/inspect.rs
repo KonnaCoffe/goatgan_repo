@@ -60,6 +60,14 @@ pub enum Detected {
         description: String,
         error: Option<String>,
     },
+    /// An MCP server description (`server.json`). `error` says why it cannot
+    /// be stored.
+    Mcp {
+        name: String,
+        version: String,
+        description: String,
+        error: Option<String>,
+    },
     /// A zip or tar.gz holding a repository tree.
     Archive {
         files: u64,
@@ -73,6 +81,11 @@ pub fn inspect(path: &Path, name: &str, kind: Option<Kind>) -> Detected {
     let ends = |exts: &[&str]| exts.iter().any(|e| lower.ends_with(e));
     if let Some(d) = pypi(path, name) {
         return d;
+    }
+    if kind.is_none() && lower.ends_with(".json") {
+        if let Some(d) = mcp_server(path) {
+            return d;
+        }
     }
     if kind == Some(Kind::Zip) {
         if let Some(d) = go_module(path) {
@@ -128,6 +141,28 @@ fn archive(path: &Path, kind: Kind) -> Detected {
         Ok(_) => Detected::Archive { files, sample },
         Err(_) => Detected::File,
     }
+}
+
+/// An MCP `server.json`, or `None` when the JSON file is something else.
+fn mcp_server(path: &Path) -> Option<Detected> {
+    use goatgan_formats::mcp_registry as mcp;
+    let data = std::fs::read(path).ok().filter(|d| d.len() <= 1 << 20)?;
+    let v: serde_json::Value = serde_json::from_slice(&data).ok()?;
+    if !mcp::looks_like_server(&v) {
+        return None;
+    }
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    Some(Detected::Mcp {
+        name: s("name"),
+        version: s("version"),
+        description: s("description"),
+        error: mcp::parse(&data).err(),
+    })
 }
 
 /// A Helm chart, or `None` when the archive has no `<chart>/Chart.yaml`.
