@@ -416,10 +416,17 @@ fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
+/// Version folders of a skill that have not been used for this long are
+/// removed when the skill is used again.
+const PRUNE_DAYS: u32 = 7;
+
 /// How an agent keeps a package on its own computer: a folder named by the
 /// package's sha256, so a new version lands in a new folder and an existing
 /// one never needs checking again. The commands download, verify the digest,
-/// unpack into a temporary folder and move it into place.
+/// unpack into a temporary folder and move it into place. Each run marks the
+/// folder as used (its modification time) and removes the skill's other
+/// version folders unused for [`PRUNE_DAYS`]; a version still in use elsewhere
+/// keeps being marked, so it stays.
 fn local_cache(url: &str, name: &str, stored: &Stored, pkg: &Package, token: bool) -> Value {
     let sha = &stored.sha256;
     let zip = stored.path.ends_with(".zip");
@@ -447,9 +454,12 @@ fn local_cache(url: &str, name: &str, stored: &Stored, pkg: &Package, token: boo
          [ \"$( (sha256sum \"$t/p\" 2>/dev/null || shasum -a 256 \"$t/p\") | cut -d' ' -f1)\" = {sha} ] && \
          mkdir -p \"$t/x\" && {unpack} && mkdir -p \"$(dirname \"$d\")\" && \
          {{ [ -d \"$d\" ] || mv \"$t/x\" \"$d\"; }}; s=$?; rm -rf \"$t\"; [ $s -eq 0 ]; }} && \
+         touch \"$d\" && {{ find \"$(dirname \"$d\")\" -mindepth 1 -maxdepth 1 -type d ! -name {sha} \
+         -mmin +{minutes} -exec rm -rf {{}} + 2>/dev/null; true; }} && \
          echo \"$d{root}\"",
         url = sh_quote(url),
         root = sub("/"),
+        minutes = PRUNE_DAYS * 24 * 60,
     );
     let headers = if token {
         " -Headers @{ Authorization = \"Bearer $env:GOATGAN_TOKEN\" }"
@@ -464,6 +474,10 @@ fn local_cache(url: &str, name: &str, stored: &Stored, pkg: &Package, token: boo
          if ((Get-FileHash \"$t\\p\" -Algorithm SHA256).Hash -ne '{sha}') {{ throw 'sha256 mismatch' }}; \
          tar -xf \"$t\\p\" -C \"$t\\x\"; New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null; \
          if (-not (Test-Path $d)) {{ Move-Item \"$t\\x\" $d }} }} finally {{ Remove-Item -Recurse -Force $t }} }}; \
+         (Get-Item $d).LastWriteTime = Get-Date; \
+         Get-ChildItem -Directory (Split-Path $d) | Where-Object {{ $_.Name -ne '{sha}' -and \
+         $_.LastWriteTime -lt (Get-Date).AddDays(-{PRUNE_DAYS}) }} | \
+         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; \
          \"$d{root}\"",
         url = ps_quote(url),
         root = sub("\\"),
