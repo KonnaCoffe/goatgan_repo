@@ -97,6 +97,7 @@ function repoSnippets(r) {
     case "cargo": return [["Cargo", ".cargo/config.toml", `[registries.goatgan]\nindex = "sparse+${url}"`]];
     case "go": return [["Go", "터미널", `go env -w GOPROXY=${url.replace(/\/$/, "")}`]];
     case "helm": return [["Helm", "터미널", `helm repo add ${r.name} ${url}\nhelm repo update`]];
+    case "mcp-registry": return [[tr("MCP 레지스트리"), tr("터미널"), `curl "${url}v0.1/servers?version=latest"`]];
     case "pypi": return [["pip", "pip.conf", `[global]\nindex-url = ${url}simple/`], ["uv", "pyproject.toml", `[[tool.uv.index]]\nname = "goatgan"\nurl = "${url}simple/"\ndefault = true`]];
     case "nuget": return [["NuGet", "터미널", `dotnet nuget add source ${url}${r.kind === "hosted" ? "v3/" : ""}index.json -n ${r.name}`]];
     case "docker": return [["Docker", "터미널", `docker login ${dockerRef(r).split("/")[0]}\ndocker pull ${dockerRef(r)}/${tr("이미지")}:${tr("태그")}`]];
@@ -126,12 +127,46 @@ function projectSnippets(r, p, v, files = []) {
     case "helm": return [["Helm", "터미널", `helm install ${p.key} ${r.name}/${p.key} --version ${v}`]];
     case "pypi": return [["pip", "터미널", `pip install ${p.key}==${v}`], ["requirements.txt", "", `${p.key}==${v}`]];
     case "docker": return [["Docker", "터미널", `docker pull ${dockerRef(r)}/${p.key}:${v}`]];
+    case "mcp-registry": return p.server ? mcpServerSnippets(p.server) : [];
     case "skill": {
       const pkg = files.map((f) => f.path).find((f) => /\.(zip|tar\.gz)$/.test(f)) || `${p.key}/${v}/${p.key}-${v}.zip`;
       return [["curl", "터미널", `curl -O ${clientUrl(r.path)}${pkg}`]];
     }
     default: return [];
   }
+}
+
+/* MCP 카탈로그의 server.json을 클라이언트 연결 설정으로 바꿔요. 원격 주소가 있으면 그것을, 없으면 stdio 패키지를
+ * 실행하는 명령을 써요. 환경 변수와 헤더 값은 자리표시자예요. */
+function mcpServerSnippets(s) {
+  const id = s.name.split("/").pop();
+  const hold = (n) => `<${n}>`;
+  const remote = (s.remotes || []).find((x) => x.url);
+  if (remote) {
+    const type = remote.type === "sse" ? "sse" : "http";
+    const headers = Object.fromEntries((remote.headers || []).map((h) => [h.name, h.value || hold(h.name)]));
+    const conf = { mcpServers: { [id]: { type, url: remote.url, ...(Object.keys(headers).length ? { headers } : {}) } } };
+    return [
+      ["MCP", ".mcp.json", JSON.stringify(conf, null, 2)],
+      ["Claude Code", tr("터미널"), `claude mcp add --transport ${type} ${id} ${remote.url}${Object.entries(headers).map(([k, v]) => ` --header "${k}: ${v}"`).join("")}`],
+    ];
+  }
+  const pkg = (s.packages || []).find((x) => x.transport?.type === "stdio");
+  if (!pkg) return [];
+  const ver = pkg.version ? pkg.version : "";
+  const env = Object.fromEntries((pkg.environmentVariables || []).map((e) => [e.name, e.value || e.default || hold(e.name)]));
+  const run = {
+    npm: ["npx", ["-y", ver ? `${pkg.identifier}@${ver}` : pkg.identifier]],
+    pypi: ["uvx", [ver ? `${pkg.identifier}==${ver}` : pkg.identifier]],
+    oci: ["docker", ["run", "-i", "--rm", ...Object.keys(env).flatMap((k) => ["-e", k]), ver && !pkg.identifier.includes(":") ? `${pkg.identifier}:${ver}` : pkg.identifier]],
+    nuget: ["dnx", [ver ? `${pkg.identifier}@${ver}` : pkg.identifier, "--yes"]],
+  }[pkg.registryType] || [pkg.runtimeHint || pkg.identifier, pkg.runtimeHint ? [pkg.identifier] : []];
+  const [command, args] = run;
+  const conf = { mcpServers: { [id]: { command, args, ...(Object.keys(env).length ? { env } : {}) } } };
+  return [
+    ["MCP", ".mcp.json", JSON.stringify(conf, null, 2)],
+    ["Claude Code", tr("터미널"), `claude mcp add ${id}${Object.entries(env).map(([k, v]) => ` -e ${k}=${v}`).join("")} -- ${[command, ...args].join(" ")}`],
+  ];
 }
 
 /* ---- 화면 ---- */
@@ -146,6 +181,7 @@ const FORMATS = {
   cargo: ["Cargo", ".cargo/config.toml의 레지스트리로 써요."],
   go: ["Go", "끝의 /를 빼고 GOPROXY로 써요."],
   helm: ["Helm", "helm repo add로 더해요."],
+  "mcp-registry": ["MCP", "MCP 레지스트리 API(v0.1/servers)로 승인한 MCP 서버 목록을 읽어요."],
   pypi: ["PyPI", "저장소 주소 뒤에 simple/을 붙여 pip의 index-url로 써요."],
   skill: ["Skill", "저장소 주소 뒤에 mcp를 붙여 MCP 서버로 연결해요."],
   raw: ["Raw", "curl이나 브라우저로 파일을 바로 받아요."],
@@ -335,6 +371,11 @@ async function projectPage(name, key, params) {
   const v = params.get("v") || p.latest || (p.versionList[0] && p.versionList[0].version);
   const base = `#/r/${enc(name)}/p/${enc(p.key)}`;
   const files = v ? await api(`../api/browse/repos/${enc(name)}/project/files?key=${enc(p.key)}&version=${enc(v)}`) : null;
+  /* MCP 카탈로그는 그 버전의 server.json으로 연결 설정을 만들어요. */
+  if (r.format === "mcp-registry" && v) {
+    const s = await api(`../repository/${enc(name)}/v0.1/servers/${enc(p.key)}/versions/${enc(v)}`);
+    if (s.ok) p.server = s.body.server;
+  }
   const meta = el("dl", { class: "meta" },
     p.scope ? [el("dt", {}, r.format === "maven2" ? "groupId" : tr("범위")), el("dd", { class: "mono" }, p.scope)] : null,
     el("dt", {}, tr("최신")), el("dd", { class: "mono" }, p.latest || "-"),

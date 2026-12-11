@@ -16,6 +16,7 @@ pub mod docker;
 pub mod go;
 pub mod helm;
 pub mod maven;
+pub mod mcp_registry;
 pub mod npm;
 pub mod nuget;
 pub mod project;
@@ -382,6 +383,7 @@ pub const BUILTIN_RULES: &[&str] = &[
     include_str!("../../../formats/pypi.yaml"),
     include_str!("../../../formats/go.yaml"),
     include_str!("../../../formats/helm.yaml"),
+    include_str!("../../../formats/mcp-registry.yaml"),
 ];
 
 /// Builds a format from its (possibly user-supplied) rule set.
@@ -391,6 +393,7 @@ pub fn build(rules: RuleSet) -> Arc<dyn Format> {
         "docker" => Arc::new(docker::Docker::new(rules)),
         "go" => Arc::new(go::GoModules::new(rules)),
         "helm" => Arc::new(helm::Helm::new(rules)),
+        "mcp-registry" => Arc::new(mcp_registry::McpRegistry::new(rules)),
         "maven2" => Arc::new(maven::Maven::new(rules)),
         "npm" => Arc::new(npm::Npm::new(rules)),
         "nuget" => Arc::new(nuget::NuGet::new(rules)),

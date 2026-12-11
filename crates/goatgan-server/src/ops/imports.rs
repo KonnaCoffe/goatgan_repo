@@ -263,6 +263,35 @@ pub enum Placement {
     /// Store a Helm chart archive as `charts/<name>-<version>.tgz` and add it
     /// to `index.yaml`.
     Helm,
+    /// Store an MCP `server.json` as `servers/<name>/<version>/server.json`
+    /// and add it to the catalog.
+    Mcp,
+}
+
+async fn place_mcp(
+    svc: &Arc<Service>,
+    who: &str,
+    r: &Arc<Repo>,
+    file: &std::path::Path,
+) -> OpResult<Vec<String>> {
+    if r.format.name() != "mcp-registry" {
+        return Err(bad(
+            "MCP server descriptions go to mcp-registry repositories",
+        ));
+    }
+    match svc.mcp_publish(r, file).await? {
+        Ok(p) => {
+            svc.audit(who, "asset.put", &format!("{}/{}", r.name, p.path))
+                .await;
+            publish_upsert(svc, r).await;
+            Ok(vec![
+                p.path,
+                goatgan_formats::mcp_registry::CATALOG.to_string(),
+            ])
+        }
+        Err((409, msg)) => Err(conflict(msg)),
+        Err((_, msg)) => Err(bad(msg)),
+    }
 }
 
 async fn place_helm(
@@ -429,6 +458,7 @@ async fn place(
         Placement::Pypi => place_pypi(svc, who, r, file, filename).await,
         Placement::Go => place_go(svc, who, r, file).await,
         Placement::Helm => place_helm(svc, who, r, file).await,
+        Placement::Mcp => place_mcp(svc, who, r, file).await,
         Placement::Path { path } => {
             let path = path.trim().trim_start_matches('/').to_string();
             if path.is_empty() || path.split('/').any(|p| matches!(p, "" | "." | "..")) {

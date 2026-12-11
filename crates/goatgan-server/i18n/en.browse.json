@@ -3,6 +3,8 @@
   "name": "English",
   "messages": {
     "페이지를 찾지 못했어요.": "Page not found.",
+    "MCP 레지스트리": "MCP registry",
+    "MCP 레지스트리 API(v0.1/servers)로 승인한 MCP 서버 목록을 읽어요.": "Read the approved MCP servers through the MCP registry API (v0.1/servers).",
     "helm repo add로 더해요.": "Add it with helm repo add.",
     "끝의 /를 빼고 GOPROXY로 써요.": "Use it as GOPROXY, without the trailing /.",
     "정식": "stable",
