@@ -191,7 +191,7 @@ claude mcp add --transport http skills http://localhost:8081/repository/skills/m
 
 스크립트나 CLI가 든 skill은 에이전트가 처음 쓸 때 패키지를 받아 `~/.cache/goatgan/skills/<이름>/<sha256>/`
 (Windows는 `%LOCALAPPDATA%\goatgan\skills\...`)에 풀어 두고 거기서 실행해요. 받기 명령은 `skills.get`이 함께 주고,
-그 폴더가 있으면 다시 받지 않아서 새 버전이 나왔을 때만 내려받아요.
+그 폴더가 있으면 다시 받지 않아서 새 버전이 나왔을 때만 내려받아요. 7일 넘게 쓰지 않은 옛 버전 폴더는 그 skill을 다시 쓸 때 지워요.
 </details>
 
 **둘러보기** 화면(`/browse/`)에서 NuGet, Cargo를 포함한 모든 포맷의 설정 조각을 복사할 수 있어요.

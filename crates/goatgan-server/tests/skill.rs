@@ -354,8 +354,15 @@ async fn mcp_serves_the_newest_skill() {
         cmd.contains(sha) && cmd.contains("unzip") && cmd.contains("$GOATGAN_TOKEN"),
         "{cmd}"
     );
+    // Each run marks its folder used and removes the skill's other versions
+    // unused for a week.
+    assert!(
+        cmd.contains("touch") && cmd.contains("-mmin +10080"),
+        "{cmd}"
+    );
     let win = old["localCache"]["windows"]["command"].as_str().unwrap();
     assert!(win.contains("Get-FileHash") && win.contains(sha), "{win}");
+    assert!(win.contains("AddDays(-7)"), "{win}");
 
     // A new version counts from the next call; a pre-release does not become the newest.
     put("1.1.0", "New instructions.").await;

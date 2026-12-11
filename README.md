@@ -198,7 +198,8 @@ claude mcp add --transport http skills http://localhost:8081/repository/skills/m
 
 Skills that ship scripts or CLIs are unpacked on first use into `~/.cache/goatgan/skills/<name>/<sha256>/`
 (`%LOCALAPPDATA%\goatgan\skills\...` on Windows) and run from there. `skills.get` returns the command; it downloads
-only when that folder is missing, so a package is fetched again only for a new version.
+only when that folder is missing, so a package is fetched again only for a new version. Version folders unused for
+seven days are removed the next time the skill is used.
 </details>
 
 The **Browse** page (`/browse/`) shows copy-ready snippets for every format, including NuGet and Cargo.

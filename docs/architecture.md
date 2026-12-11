@@ -2431,7 +2431,10 @@ skill 저장소(3.8)는 hosted든 group이든 저장소마다 MCP 서버예요. 
   (`localCache.*.dir`, 압축 파일 안 최상위 폴더 포함)를 출력해요.
 * 익명으로 읽는 저장소가 아니면 `GOATGAN_TOKEN` 환경 변수의 토큰을 `Authorization: Bearer`로 보내요. `.mcp.json`과 같은 변수예요.
 * 명령은 에이전트가 자기 쉘로 실행해요. 서버의 `instructions`가 `local: true`일 때 먼저 실행하고 출력된 폴더의 파일을 쓰라고 알려 줘요.
-* 오래된 버전 폴더는 지우지 않아요. 필요하면 `~/.cache/goatgan/skills`를 지워도 다음 호출에 다시 받아요.
+* 명령은 실행할 때마다 지금 쓰는 폴더의 수정 시각을 갱신하고, 같은 skill의 다른 버전 폴더 중 7일 넘게 쓰지 않은 것을 지워요.
+  다른 세션이 쓰고 있는 버전이나 `version`으로 고정해 쓰는 버전은 쓸 때마다 갱신되니 남아요. 지우지 못한 폴더(Windows에서 실행
+  중인 파일이 있을 때)는 다음 실행 때 다시 시도해요. 더 쓰지 않는 skill의 폴더는 남으니, 필요하면 `~/.cache/goatgan/skills`를
+  지워도 다음 호출에 다시 받아요.
 
 **연결 설정**: `GET /repository/<저장소>/mcp.json`이 클라이언트 설정(`.mcp.json`)을 돌려줘요. 주소는 `server.baseUrl`, 없으면 요청한 주소예요.
 익명으로 읽는 저장소는 `headers`가 없고, 그 밖에는 `GOATGAN_TOKEN` 환경 변수를 가리켜요. 이 경로는 콘솔 세션으로도 읽어서 콘솔 "클라이언트 설정"
