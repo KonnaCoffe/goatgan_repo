@@ -156,9 +156,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: stable
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
-        with:
-          tool: cargo-wix
+      # Built from source: the runner has no prebuilt cargo-wix, and the
+      # fallback installer needs unzip, which the Windows image lacks.
+      - name: cargo-wix
+        run: cargo install cargo-wix --version 0.3.9 --locked
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: WiX Toolset 3.14.1
         shell: pwsh
